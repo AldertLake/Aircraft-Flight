@@ -8,6 +8,7 @@
 #include "ChaosVehicleWheel.h"
 #include "Kismet/KismetMathLibrary.h"
 
+
 float AJetMovementCore::GetJetCurrentSpeed() const {
     return Speed;
 }
@@ -18,6 +19,16 @@ float AJetMovementCore::GetAppliedLift() const {
 
 bool AJetMovementCore::AreFlightWheelsEnabled() const {
     return bIsFlightWheelsEnabled;
+}
+
+float AJetMovementCore::GetAltitudeAboveSea() const {
+
+    if (!JetMesh) return 0.f;
+
+    // Z position minus sea level, still in cm (Unreal units)
+    float AltitudeUU = JetMesh->GetComponentLocation().Z - SeaLevel;
+    return FMath::Max(0.f, AltitudeUU); // clamp to >= 0
+
 }
 
 bool AJetMovementCore::IsJetFlying() const
@@ -90,14 +101,19 @@ void AJetMovementCore::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
+    // input
     DOREPLIFETIME(AJetMovementCore, Throttle);
+    DOREPLIFETIME(AJetMovementCore, YawInput);
+    DOREPLIFETIME(AJetMovementCore, RollInput);
+    DOREPLIFETIME(AJetMovementCore, PitchInput);
+    DOREPLIFETIME(AJetMovementCore, BrakeInput);
+
     DOREPLIFETIME(AJetMovementCore, JetAnimData);
     DOREPLIFETIME(AJetMovementCore, bIsFlying);
     DOREPLIFETIME(AJetMovementCore, bIsEngineOn);
     DOREPLIFETIME(AJetMovementCore, FlapMode);
     DOREPLIFETIME(AJetMovementCore, CustomFlap);
     DOREPLIFETIME(AJetMovementCore, CameraMode);
-    DOREPLIFETIME(AJetMovementCore, AirBrake);
     DOREPLIFETIME(AJetMovementCore, bAreWheelsRetracted);
 }
 
@@ -203,6 +219,7 @@ void AJetMovementCore::Tick(float DeltaTime)
 {
     Super::Tick(DeltaTime);
 
+    /*
     if (!bIsEngineOn) return;
 
     if (!bReplicates)
@@ -230,6 +247,8 @@ void AJetMovementCore::Tick(float DeltaTime)
             }
         }
     }
+    */
+
 }
 
 
@@ -344,3 +363,8 @@ void AJetMovementCore::ApplyDragForce()
 
     JetMesh->AddForceAtLocation(ForceVector, ForceLocation, FName(JetBodyBone));
 }
+
+
+
+
+
