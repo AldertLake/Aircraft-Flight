@@ -257,7 +257,7 @@ void AJetMovementCore::Tick(float DeltaTime)
         return;
 
     // Cache values from JetMesh once (fewer virtual calls)
-    const float MeshMass = JetMesh->GetMass();
+    const float MeshMass = JetMesh->CalculateMass();
     const FVector MeshVelocity = JetMesh->GetComponentVelocity();
     const FVector Forward = JetMesh->GetForwardVector();
     const FVector Up = JetMesh->GetUpVector();
@@ -276,13 +276,15 @@ void AJetMovementCore::Tick(float DeltaTime)
         AsyncInput->ThrustPower = ThrustPower;
         AsyncInput->MaxLiftForce = MaxLiftForce;
         AsyncInput->YawIntensity = YawStrength;
-        AsyncInput->Rolltensity = RollStrength;
-        AsyncInput->Pitchtensity = PitchStrength;
+        AsyncInput->RollIntensity = RollStrength;
+        AsyncInput->PitchIntensity = PitchStrength;
 
         // Core physics state
         AsyncInput->ShouldRunPhysics = bIsEngineOn;
         AsyncInput->Mass = MeshMass;
         AsyncInput->Velocity = MeshVelocity;
+        AsyncInput->AngularVelocity = JetMesh->GetPhysicsAngularVelocityInRadians();
+        AsyncInput->InertiaTensor = JetMesh->GetInertiaTensor();
         AsyncInput->ForwardVector = Forward;
         AsyncInput->UpVector = Up;
         AsyncInput->RightVector = Right;
@@ -424,7 +426,7 @@ void AJetMovementCore::ApplyDragForce()
     FVector ForceLocation = JetMesh->GetSkeletalCenterOfMass();
 
     JetMesh->AddForceAtLocation(ForceVector, ForceLocation, FName(JetBodyBone));
-}
+}   
 
 void FPhysicsJetAsync::OnPostInitialize_Internal()
 {
@@ -498,17 +500,16 @@ void FPhysicsJetAsync::OnPreSimulate_Internal(){
     // APPLY TORQUE AFTER CALCULATION - TORQUE IS ROTATORS LIKE ROLL, PITCH, YAW
     if (AsyncInput->ShouldRunPhysics){
 
-        const FVector TorqueForce = CalculateTorques_Internal(RollInput, PitchInput, YawInput);
-
+        const FVector TorqueForce = CalculateTorques_Internal(Particle->R(), Particle->I(), PitchInput, RollInput, YawInput);
+        
         if (!TorqueForce.IsZero()) {
 
-            Particle->AddTorque(Chaos::FVec3(TorqueForce), true);
+            Particle->AddTorque(Chaos::FVec3(TorqueForce));
         }
     }
+
+    //SENDING DATA BACK IS DONE IN RUNTIME OF FORCES APPLICATION - NOTE FOR ME SINCE IT WAS HERE BEFORE !
 }
-
-
-
 
 float FPhysicsJetAsync::CalculateThrust_Internal(float ThrustPower, float Mass) {
     return Mass * ThrustPower * 100.0f;
@@ -543,26 +544,13 @@ float FPhysicsJetAsync::CalculateLift_Internal(float MaxLiftForce, float Speed, 
     return CurveVal;
 }
 
-//CalculateTorques_Internal(RollInput, PitchInput, YawInput);
-FVector FPhysicsJetAsync::CalculateTorques_Internal(float Roll, float Pitch, float Yaw) {
-
-    // JUST FOR SAFETY SINCE WE ALREADY CLAMP THEM IN BLUEPRINT
-    Roll = FMath::Clamp(Roll, -1.f, 1.f);
-    Pitch = FMath::Clamp(Pitch, -1.f, 1.f);
-    Yaw = FMath::Clamp(Yaw, -1.f, 1.f);
-
-    // GETTING TOEQUES INTENSITY
+FVector FPhysicsJetAsync::CalculateTorques_Internal(FQuat R, Chaos::FVec3 I, float Pitch, float Roll, float Yaw)
+{
     const FJetAsyncInput* AsyncInput = GetConsumerInput_Internal();
-    const float Pitchtensity = AsyncInput->Pitchtensity;
-    const float Rolltensity = AsyncInput->Rolltensity;
-    const float YawIntensity = AsyncInput->YawIntensity;
-    const FVector JetForwardVector = AsyncInput->ForwardVector;
-    const FVector JetRightVector = AsyncInput->RightVector;
-    const FVector JetUpVector = AsyncInput->UpVector;
 
+    const float FinalRoll = FMath::Clamp(Roll, -1.f, 1.f) * AsyncInput->RollIntensity * I.X;
+    const float FinalPitch = FMath::Clamp(Pitch, -1.f, 1.f) * AsyncInput->PitchIntensity * I.Y;
+    const float FinalYaw = FMath::Clamp(Yaw, -1.f, 1.f) * AsyncInput->YawIntensity * I.Z;
 
-    return FVector::ZeroVector;
-
+    return (R.GetAxisX() * FinalRoll) + (R.GetAxisY() * FinalPitch) + (R.GetAxisZ() * FinalYaw);
 }
-
-
