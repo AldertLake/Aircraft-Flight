@@ -2,245 +2,24 @@
 
 #include "CoreMinimal.h"
 #include "WheeledVehiclePawn.h"
-#include "Chaos/SimCallbackObject.h" //for physics thread
+#include "JetDataTypes.h"
+#include "Chaos/SimCallbackObject.h"
 #include "JetMovementCore.generated.h"
-
-UENUM(BlueprintType)
-enum class ERotInterpMethode : uint8
-{
-    Speed     UMETA(DisplayName = "Speed"),
-    Altitude UMETA(DisplayName = "Altitude"),
-    Throttle UMETA(DisplayName = "Throttle"),
-    SpeedThrottle UMETA(DisplayName = "Speed & Throttle"),
-    AltitudeThrottle UMETA(DisplayName = "Altitude & Throttle"),
-    SpeedAltitude UMETA(DisplayName = "Speed & Altitude")
-};
-
-USTRUCT(BlueprintType)
-struct FRotationDirectionsList {
-
-    GENERATED_BODY()
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aerodynamics|Drag")
-    bool AffectRoll = true;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aerodynamics|Drag")
-    bool AffectPitch = true;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aerodynamics|Drag")
-    bool AffectYaw = true;
-};
-
-USTRUCT(BlueprintType)
-struct FSpeedRange {
-
-    GENERATED_BODY()
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aerodynamics|Drag")
-    float MinSpeed = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aerodynamics|Drag")
-    float MaxSpeed = 150.0f;
-};
-
-USTRUCT(BlueprintType)
-struct FAltitudeRange {
-
-    GENERATED_BODY()
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aerodynamics|Drag")
-    float MinAltitude = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aerodynamics|Drag")
-    float MaxAltitude =0.0f;
-};
-
-UENUM(BlueprintType)
-enum class EPhysRepMode : uint8
-{
-    //Simulate physics only on the server (clients get result at the end).
-    Server     UMETA(DisplayName = "Server Only (Recommanded)"),
-    //Simulate physics on both clients & server.
-    Local UMETA(DisplayName = "Local Client")
-};
-
-UENUM(BlueprintType)
-enum class ECameraMode : uint8
-{
-    FirstPerson     UMETA(DisplayName = "First Person"),
-    ThirdPerson UMETA(DisplayName = "Third Person")
-};
-
-UENUM(BlueprintType)
-enum class EFlapMode : uint8
-{
-    //Maximuim Speed & Drag With Lowest Lift (Used For Combat/Cruise/Flight).
-    FlapRetracted     UMETA(DisplayName = "Retracted (Flat)"),
-    //Incased Lift & Hight Drag But Lower Stall Speed (Best For TakeOff & Landing).
-    FlapExtended UMETA(DisplayName = "Extended (Down)"),
-    //Custom Flap Value That Range From 0 To 1 (Not Recommanded & need custom implementation).
-    FlapCustom   UMETA(DisplayName = "Custom Flap")
-};
-
-USTRUCT(BlueprintType)
-struct FJetAnimData
-{
-    GENERATED_BODY()
-
-    // --- Primary Flight Surfaces ---
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float Throttle = 0.0f; // for turbojets engines.
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float Turbofan = 0.0f; //for normal jets (rotators).
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float RudderAngle = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float CanardWingLAngle = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float CanardWingRAngle = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float StabilizerLAngle = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float StabilizerRAngle = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float AileronLAngle = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float AileronRAngle = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float Airbrake = 0.0f;
-
-    // --- Mechanisms / Body ---
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float WingsFoldAngle = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float CanopyOpen = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float Refill = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float HookAngle = 0.0f;
-
-    // --- Landing Gear ---
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float FrontWheelRetract = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float FlapRotation = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float RearWheelLRetract = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float RearWheelRRetract = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float FrontWheelSpeed = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float BackWheelSpeed = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float WheelSteering = 0.0f;
-};
-
-USTRUCT(BlueprintType)
-struct FDragSettings {
-
-    GENERATED_BODY()
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aerodynamics|Drag")
-    float MinDragCoefficient = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aerodynamics|Drag")
-    float MaxDragCoefficient = 0.0f;
-};
-
-USTRUCT(BlueprintType)
-struct FLiftSettings {
-
-    GENERATED_BODY()
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aerodynamics|Lift")
-    float LiftMultiplier = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aerodynamics|Lift")
-    UCurveFloat* LiftCurve;
-};
-
-
-USTRUCT(BlueprintType)
-struct FFlapSetting {
-
-    GENERATED_BODY()
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aerodynamics|Drag")
-    FDragSettings DragProperties;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aerodynamics|Lift")
-    FLiftSettings LiftProperties;
-};
-
-
-
-USTRUCT(BlueprintType)
-struct FFlapsEffects {
-
-    GENERATED_BODY()
-
-    //The default flaps state.
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flaps Multiplier")
-    FFlapSetting RetractedFlaps;
-
-    //The flaps are extanded.
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flaps Multiplier")
-    FFlapSetting ExtandedFlaps;
-
-    //Multiplier for custom flaps settings - highly unrecommanded ! (leave 0)
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flaps Multiplier")
-    FFlapSetting Custom;
-};
-
-
 
 struct FJetAsyncInput : public Chaos::FSimCallbackInput
 {
-    //MAIN INPUTS ALL NOOOOOOOOOOOOO
-    float Throttle;
+    float ThrottleInput;
     float YawInput;
     float RollInput;
     float PitchInput;
+    float DampingFactor;
 
-    //CONSTANTES THAT DO NOT CHANGE THAT MUCH
     float ThrustPower;
-    float Mass;
-    float MaxLiftForce;
+    float MaxLiftAcceleration;
     float YawIntensity;
     float RollIntensity;
     float PitchIntensity;
-
-    //MAIN FLIGHT CONSTRUCTION VARIABLES
     bool ShouldRunPhysics;
-    FVector Velocity;
-    FVector InertiaTensor;
-    float RotationDamping;
-    FVector AngularVelocity;
-    FVector ForwardVector;
-    FVector UpVector;
-    FVector RightVector;
-
-    //LIFT & DRAG VALUES READY AFTER FLAP FACTOR
     UCurveFloat* LiftCurve;  
     float LiftMultiplier;
     float MinDragCoefficient;
@@ -248,9 +27,22 @@ struct FJetAsyncInput : public Chaos::FSimCallbackInput
 
     void Reset()
     {
-        Throttle = 0.0f;
+        ThrottleInput = 0.0f;
+        YawInput = 0.0f;
+        RollInput = 0.0f;
+        PitchInput = 0.0f;
+        DampingFactor = 0.0f;
+
         ThrustPower = 0.0f;
-        Velocity = FVector::ZeroVector;
+        MaxLiftAcceleration = 0.0f;
+        YawIntensity = 0.0f;
+        RollIntensity = 0.0f;
+        PitchIntensity = 0.0f;
+        ShouldRunPhysics = false;
+        LiftCurve = nullptr;
+        LiftMultiplier = 0.0f;
+        MinDragCoefficient = 0.0f;
+        MaxDragCoefficient = 0.0f;
     }
 };
 
@@ -266,8 +58,7 @@ struct FJetAsyncOutput : public Chaos::FSimCallbackOutput
     }
 };
 
-
-// Classe gérant la logique sur la Physics Thread
+/** Physics thread class that handle flight & apply forces & torques. */
 class FPhysicsJetAsync : public Chaos::TSimCallbackObject<FJetAsyncInput, FJetAsyncOutput, Chaos::ESimCallbackOptions::Presimulate>
 {
 public:
@@ -278,45 +69,124 @@ public:
     virtual void OnPreSimulate_Internal() override;
     virtual void OnPostInitialize_Internal() override;
 
-    //Function used for flight calculation.
+    //FUNCTIONS USED FOR FLIGHT
     float CalculateThrust_Internal(float ThrustPower, float Mass);
     float CalculateAOA_Internal(FVector Velocity, FVector ForwardVector, FVector UpVector);
     float CalculateLift_Internal(float MaxLiftForce, float Speed, float LiftMultiplier, const UCurveFloat* LiftCurve, float AOA);
-    FVector CalculateTorques_Internal(FQuat R, Chaos::FVec3 I, float Pitch, float Roll, float Yaw);
+    FVector CalculateTorques_Internal(FQuat R, Chaos::FVec3 I, Chaos::FVec3 CurrentAngularVel, float Pitch, float Roll, float Yaw, float DF);
 };
-
-
-
-
-
 
 class UJetAnimationInstance;
 class UChaosWheeledVehicleMovementComponent;
 class UChaosVehicleWheel;
+//struct FJetAnimData;
 
+/** The Jet Core class that handle everthing starting from animations & reaching physics forces & torques. */
 UCLASS()
 class JETFLIGHT_API AJetMovementCore : public AWheeledVehiclePawn
 {
     GENERATED_BODY()
 
-protected:
-
-
-    FPhysicsJetAsync* PhysicsJetAsync = nullptr; /////////PS
-
-
 public:
 
     AJetMovementCore();
 
+    /** Physics thread running all forces & torques */
+    FPhysicsJetAsync* PhysicsJetAsync = nullptr;
+
+    /** Animations main structure - used by anime instance to animate jet */
     UPROPERTY(Replicated, BlueprintReadWrite, Category = "Jet Animation", Transient)
     FJetAnimData JetAnimData;
 
-    UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Jet State")
-    bool bIsFlying = false;
+    /** Used to cache wheels & apply a fake calss when wheels retracted */
+    TObjectPtr<UChaosWheeledVehicleMovementComponent> ChaosRef;
+    TArray<TSubclassOf<UChaosVehicleWheel>> DefaultWheelClasses;
 
-    UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Jet State")
-    bool bIsEngineOn = false;
+    /** Refference to the skeletal mesh of the jet */
+    USkeletalMeshComponent* JetMesh = GetMesh();
+
+    /** Refference to the jet animation instance */
+    TWeakObjectPtr<UJetAnimationInstance> JetAnimationInstance;
+
+    // ------------------------ INPUT SECTION ------------------------ //
+
+protected: //FUNCTION USED TO REGISTER INPUT
+
+    /** Set input for throttle (range 0 to 1) */
+    UFUNCTION(BlueprintCallable, Server, Unreliable, WithValidation, Category = "Jet Flight Plugin|Input")
+    void SetThrottleInput(float input);
+
+    /** Set input for Pitch Rotator (range -1 to 1) */
+    UFUNCTION(BlueprintCallable, Server, Unreliable, WithValidation, Category = "Jet Flight Plugin|Input")
+    void SetPitchInput(float Input);
+
+    /** Set input for Roll Rotator (range -1 to 1) */
+    UFUNCTION(BlueprintCallable, Server, Unreliable, WithValidation, Category = "Jet Flight Plugin|Input")
+    void SetRollInput(float Input);
+
+    /** Set input for Yaw Rotator (range -1 to 1) */
+    UFUNCTION(BlueprintCallable, Server, Unreliable, WithValidation, Category = "Jet Flight Plugin|Input")
+    void SetYawInput(float Input);
+
+    /** Set input for WheelBrake & AirBrake (range 0 to 1) */
+    UFUNCTION(BlueprintCallable, Server, Unreliable, WithValidation, Category = "Jet Flight Plugin|Input")
+    void SetBrakeInput(float Input);
+
+private: //VARIABLES THAT STORE INPUT
+
+    UPROPERTY(Replicated)
+    float Throttle = 0.0f;
+
+    //UPROPERTY(Replicated)
+    float TargetThrottle = 0.0f;
+
+    UPROPERTY(Replicated)
+    float YawInput = 0.0f;
+
+    UPROPERTY(Replicated)
+    float RollInput = 0.0f;
+
+    UPROPERTY(Replicated)
+    float PitchInput = 0.0f;
+
+    UPROPERTY(Replicated)  ////// NEEEEEEEED IMPLEMENTATION USING COUNTER  FORCE + BOTH AIRBRAKE & TAXI BRAKE
+    float BrakeInput = 0.0f;
+
+protected: //FUNCTION TO GET CURRENT INPUT IN BP
+
+    /*Return the current throtte used by jet & */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    float GetJetCurrentThrottle() const;
+
+    /*Retunr the jet direction & speed (speed is the length of the vector). */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    FVector GetJetVelocity() const;
+
+    /** Return target throttle that user want to reach when interpolation is enabled */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    float GetJetTargetThrottle() const;
+
+    /** Return the input value of Pitch rotator (range -1 to 1) */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Input")
+    float GetJetPitchInput() const;
+
+    /** Return the input value of Roll rotator (range -1 to 1) */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Input")
+    float GetJetRollInput() const;
+
+    /** Return the input value of Yaw rotator (range -1 to 1) */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Input")
+    float GetJetYawInput() const;
+
+    /** Return the brake & airbrake input (range 0 to 1) */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Input")
+    float GetJetBrakeInput() const;
+
+
+
+
+
+    /// E N D
 
 
 
@@ -350,15 +220,6 @@ protected:
     UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Camera Properties")
     bool bSupportThirdPerson = true;
 
-    //rotation bs
-    UPROPERTY(EditAnywhere, Category = "Torque")
-    float PitchStrength = 3.0f;
-
-    UPROPERTY(EditAnywhere, Category = "Torque")
-    float RollStrength = 2.0f;
-
-    UPROPERTY(EditAnywhere, Category = "Torque")
-    float YawStrength = 0.3f;
 
 
 
@@ -369,7 +230,14 @@ protected:
 
 
 
+    public:
 
+
+        UPROPERTY(Replicated)
+        bool bIsFlying = false;
+
+        UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Jet State")
+        bool bIsEngineOn = false;
 
 
 
@@ -410,60 +278,119 @@ protected:
 
 
 
-    //---------  JET COMPONENETS ---------\\
+
+    // ----------------------------------- THRUST PROPERTIES ----------------------------------- //
 
 protected:
 
-    TObjectPtr<UChaosWheeledVehicleMovementComponent> ChaosRef;
-    TArray<TSubclassOf<UChaosVehicleWheel>> DefaultWheelClasses;
-    USkeletalMeshComponent* JetMesh = GetMesh();
-
-    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Componenets")
-    TWeakObjectPtr<UJetAnimationInstance> JetAnimationInstance;
-
-
-    //input 
-    UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Flight Controls")
-    float YawInput = 0.0f;
-
-    UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Flight Controls")
-    float RollInput = 0.0f;
-
-    UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Flight Controls")
-    float PitchInput = 0.0f;
-
-    UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Flight Controls")
-    float BrakeInput = 0.0f;
-
-
-
-    //--------- FLIGHT CONTROL ---------\\
-
-protected:
-
-    UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Flight Controls")
-    FName JetBodyBone;
-
-    UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Flight Controls")
-    float Throttle = 0.0f;
-
-    //The Power generated by your jet thrust, higher value result in higher speed, less stability & hard rotation angle.
-    //Warning: If you set this to extreme hight values, you may crash the physics engine or at least get jitter & collision non respnsoability.
-    //For exemple ThrustPower of 1500 Unit will generate at default drag & lift conditions 16700UU/s (Equivalent of around 601KM/S).
-    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Flight Controls")
+    /*The Power generated by your jet thrust — higher values give higher speed but reduce stability and make rotation harder.
+    Extreme values can destabilize the physics (may cause jitter or collision issues). Example: 1500 -> ~16700 UU/s (~601 km/s) under default drag/lift. */
+    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Throttle Properties")
     float ThrustPower = 1500.0f;
 
-    UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Flight Controls")
-    float AOA = 0.0f;
-    
+    /** Acceleration curve used to map throttle input to acceleration over time. */
+    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Throttle Properties")
+    UCurveFloat* AccelerationCurve;
 
-    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Flight Controls")
-    UCurveFloat* ThrottleCurve;
+    /** If true, use the same curve for both acceleration and deceleration. */
+    UPROPERTY(BlueprintReadWrite, EditAnywhere, DisplayName = "Use Same Curve For Both", Category = "Mesh|Throttle Properties")
+    bool bUseOneThrottleCurve;
+
+    /** Deceleration curve used when not sharing the same curve (used when !bUseOneThrottleCurve). */
+    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Throttle Properties", meta = (EditCondition = "!bUseOneThrottleCurve"))
+    UCurveFloat* DecelerationCurve;
+
+    /** If true, throttle value is smoothed/interpolated rather than instant. */
+    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Throttle Properties")
+    bool bInterpolateThrottle = false;
+
+    /** Speed of throttle interpolation when bInterpolateThrottle is true (clamped 0.0001 - 20.0). */
+    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Throttle Properties", meta = (EditCondition = "bInterpolateThrottle", EditConditionHides, ClampMin = "0.0001", ClampMax = "20.0", UIMin = "0.0001", UIMax = "20.0"))
+    float ThrottleInterpolationSpeed = 2.0f;
+
+    // --------------------------- TORQUE SECTION - MAIN TORQUE SETTINGS --------------------------- //
+
+    /** Pitch torque intensity applied to the mesh (Class Defaults only). */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties")
+    float PitchStrength = 3.0f;
+
+    /** Roll torque intensity applied to the mesh (Class Defaults only). */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties")
+    float RollStrength = 2.0f;
+
+    /** Yaw torque intensity applied to the mesh (Class Defaults only). */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties")
+    float YawStrength = 0.3f;
+
+    /** Angular damping factor applied to rotational torque (Class Defaults only). */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties")
+    float DampingFactor = 0.5f;
+
+    // ------------------------------ TORQUE SECTION - ROTATION FACTOR ------------------------------ //
+
+    /** Enables rotation factor scaling to modulate jet rotation intensity using speed, throttle, and/or altitude. */
+    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Torque Properties|Rotation Factor")
+    bool bRotationFactorEnabled = false;
+
+    /** Specifies which rotation axes are affected by the rotation factor (recommended: all axes). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh|Torque Properties|Rotation Factor", meta = (EditCondition = "bRotationFactorEnabled"))
+    FRotationDirectionsList AffectedRotations;
+
+    /** Defines the method used to drive rotation intensity (Speed, Throttle, Altitude, or combined modes). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh|Torque Properties|Rotation Factor", meta = (EditCondition = "bRotationFactorEnabled"))
+    ERotInterpMethode RotationFactor = ERotInterpMethode::Throttle;
+
+    /** Throttle range used to remap jet speed to rotation intensity when a throttle-based method is selected. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh|Torque Properties|Rotation Factor", meta = (EditCondition = "(RotationFactor == ERotInterpMethode::Throttle  || RotationFactor == ERotInterpMethode::AltitudeThrottle  || RotationFactor == ERotInterpMethode::SpeedThrottle) && bRotationFactorEnabled", EditConditionHides))
+    FThrottleRange ThrottleRange;
+
+    /** Speed range used to remap jet speed to rotation intensity when a speed-based method is selected. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh|Torque Properties|Rotation Factor", meta = (EditCondition = "(RotationFactor == ERotInterpMethode::Speed  || RotationFactor == ERotInterpMethode::SpeedAltitude  || RotationFactor == ERotInterpMethode::SpeedThrottle) && bRotationFactorEnabled", EditConditionHides))
+    FSpeedRange JetSpeedRange;
+
+    /** Altitude range used to remap altitude to rotation intensity when an altitude-based method is selected (Z origin in centimeters). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh|Torque Properties|Rotation Factor", meta = (EditCondition = "(RotationFactor == ERotInterpMethode::Altitude || RotationFactor == ERotInterpMethode::AltitudeThrottle || RotationFactor == ERotInterpMethode::SpeedAltitude) && bRotationFactorEnabled", EditConditionHides))
+    FAltitudeRange JetAltitudeRange;
+
+    /** Weight given to the speed factor when combining multiple rotation factors (0.0 ignores speed, 1.0 gives full priority). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh|Torque Properties|Rotation Factor", meta = (EditCondition = "(RotationFactor == ERotInterpMethode::SpeedThrottle || RotationFactor == ERotInterpMethode::SpeedAltitude) && bRotationFactorEnabled", EditConditionHides, ClampMin = "0.0", ClampMax = "1.0", UIMin = "0.0", UIMax = "1.0"))
+    float SpeedPriority = 0.5f;
+
+    /** Weight given to the altitude factor when combining multiple rotation factors (0.0 ignores altitude, 1.0 gives full priority). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh|Torque Properties|Rotation Factor", meta = (EditCondition = "RotationFactor == ERotInterpMethode::AltitudeThrottle && bRotationFactorEnabled", EditConditionHides, ClampMin = "0.0", ClampMax = "1.0", UIMin = "0.0", UIMax = "1.0"))
+    float AltitudePriority = 0.5f;
+
+    // ----------------------------------- LIFT PROPERTIES ----------------------------------- //
 
 
 
     UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Flight Controls")
     float MaxLiftAcceleration = 3000.0f;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    
 
 public:
 
@@ -475,39 +402,54 @@ public:
 
 private:
 
-    float CalculateThrustForce(float Acceleration);
-    void ApplyThrustForce(float ThrottleInput);
-    float GetAngleOfAttack();
-    float CalculateLiftForce(UCurveFloat* Curve);
-    void ApplyLiftForce();
-    void ApplyDragForce();
-    void ApplyJetPhysics();
-
-    //Set In Runtime
-    float MaxLiftForce = 5.0f;
-
-    //In cm/s (UU/S - divide 100 to get m/s nigga)
-    UPROPERTY(Replicated)
-    float Speed = 0.0f;
-
-    //For debuging
-    UPROPERTY(Replicated)
+    /* Variables used for const functions to return debug informations */
     float AppliedLift = 0;
+    bool bIsFlightWheelsEnabled = false;
+    float AOA = 0.0f;
 
-    bool bIsFlightWheelsEnabled;
+public:
 
-    
+    /** Returns the current jet angle of attack in degrees. */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    float GetJetAngleOfAttack() const;
+
+    /** Returns the lift force currently applied to the jet. */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    float GetJetAppliedLift() const;
+
+    /** Returns true if the jet is currently considered airborne and flying. */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    bool IsJetFlying() const;
+
+    /** Returns true if the flight wheels (landing gear logic) are currently enabled. */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    bool AreFlightWheelsEnabled() const;
+
+    /** Returns the current jet speed in cm/s (UU/s, divide by 100 to get m/s). */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    float GetJetCurrentSpeed() const;
+
+    /** Returns the forward speed component of the jet in cm/s (UU/s). */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    float GetJetForwardSpeed() const;
+
+    /* Return a refference to the jet animation instance - should be child of UJetAnimationInstance ! */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Animation")
+    UJetAnimationInstance* GetJetAnimationInstance() const;
+
+    /* Return the current animation structue available in the Animation instance (Used for interpolation). */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Animation")
+    FJetAnimData GetJetCurrentAnimationData() const;
+
+    /* Return altitude above sea level(you must configure the sea level variable). */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    float GetAltitudeAboveSea() const;
 
 
 
     //--------- DEBUG BULLSHIT ---------\\
 
 protected:
-
-    //Verify if the jet is currenly flying or not (touching land or not).
-//Require Simulate Physics To Work.
-//Will always return false if jet is not powered On !
-
 
     UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Optimization")
     bool EnableDebugMode = false;
@@ -516,33 +458,12 @@ protected:
     FLinearColor DebugColor;
 
 
-    UFUNCTION(BlueprintPure, Category = "Jet State")
-    bool IsJetFlying() const;
 
-    UFUNCTION(BlueprintPure, Category = "Jet State")
-    bool AreFlightWheelsEnabled() const;
-
-    //In cm/s (UU/S - divide 100 to get m/s nigga)
-    UFUNCTION(BlueprintPure, Category = "IDK", DisplayName = "Get Jet Current Speed")
-    float GetJetCurrentSpeed() const;
-
-    //Return forward speed in cm/s (UU/S)
-    UFUNCTION(BlueprintPure, Category = "IDK", DisplayName = "Get Jet Forward Speed")
-    float GetJetForwardSpeed() const;
-     
-    //Return altitude above sea level (you must configure the sea level variable).
-    UFUNCTION(BlueprintPure, Category = "IDK", DisplayName = "Get Jet Forward Speed")
-    float GetAltitudeAboveSea() const;
 
     //The Sea level is like the origin Z axis of your world.
     //Used to calculate altitude above sea for jet systems & rotation factor.
     UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Flight Controls")
     float SeaLevel = 0.0f;
-
-
-
-    UFUNCTION(BlueprintPure, Category = "IDK")
-    float GetAppliedLift() const;
 
     UFUNCTION(BlueprintCallable, Category = "Debug Tools")
     void PrintError(FString ErrorText);
@@ -569,8 +490,7 @@ protected:
 
 
 
-    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "NIGGER", meta = (ClampMin = "0.0", ClampMax = "10.0", UIMin = "0.0", UIMax = "10.0"))
-    float ThrottleInterpolationSpeed = 2.0f;
+
 
 
 
@@ -591,47 +511,6 @@ protected:
     UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Animation", meta = (ClampMin = "0.0", ClampMax = "10.0", UIMin = "0.0", UIMax = "10.0"))
     float AnimationInterpolationSpeed = 2.0f;
 
-
-    //-------------------------- ROTATION FACTOR --------------------------\\
-
-    //Rotation factor is used to control the roation intensity of your jet, you have a specific rotation intensity selected but it make no sense
-    //for the jet to always rotate at this rate, this is why you can make a factor like speed, throttle & altitude to control this intensity.
-    //meaning your selected rotation rate is considered the "maximuim" rate, minimuim is 0 (jet will not rotate).
-    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Flight Controls|Rotation Factor")
-    bool bRotationFactorEnabled = true;
-
-    //The rotations affected by the rotationf actor.
-    //Recommanded to select all rotations.
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh|Flight Controls|Rotation Factor", meta = (EditCondition = "bRotationFactorEnabled"))
-    FRotationDirectionsList AffectedRotations;
-    
-    //The methode on wich the jet rotation intensity will depend.
-    //Speed require you to set maximuim & minuim speed.
-    //Throttle mean the more throttle is added, the more the jet rotation intensity is hight (0.0 = No Rotation).
-    //Altitude is calculated Using The Distance From Z Axis.
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh|Flight Controls|Rotation Factor", meta = (EditCondition = "bRotationFactorEnabled"))
-    ERotInterpMethode RotationFactor = ERotInterpMethode::Throttle;
-
-    //Speed range that will be used to change the rotation intensity.
-    //At min the jet will use the nul rotation intensity on selected Axis but at max it will use full rotation intensity.
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh|Flight Controls|Rotation Factor", meta = (EditCondition = "(RotationFactor == ERotInterpMethode::Speed  || RotationFactor == ERotInterpMethode::SpeedAltitude  || RotationFactor == ERotInterpMethode::SpeedThrottle) && bRotationFactorEnabled", EditConditionHides))
-    FSpeedRange JetSpeedRange;
-
-    //The altitude range will be used to change rotation intensity.
-    //At min altitude the jet will not rotate & at max altitude the jet will rotate at full intensity.
-    //Note that the Starting Z axis value is the origin from where the logic will start counting altitudein centimeters.
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh|Flight Controls|Rotation Factor", meta = (EditCondition = "(RotationFactor == ERotInterpMethode::Altitude || RotationFactor == ERotInterpMethode::AltitudeThrottle || RotationFactor == ERotInterpMethode::SpeedAltitude) && bRotationFactorEnabled", EditConditionHides))
-    FAltitudeRange JetAltitudeRange;
-
-    //Higher values mean that speed factor is more preffered & prioritized.
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh|Flight Controls|Rotation Factor", meta = (EditCondition = "(RotationFactor == ERotInterpMethode::SpeedThrottle || RotationFactor == ERotInterpMethode::SpeedAltitude) && bRotationFactorEnabled", EditConditionHides, ClampMin = "0.0", ClampMax = "1.0", UIMin = "0.0", UIMax = "1.0"))
-    float SpeedPriority = 0.5f; 
-
-    //Higher values mean that altitude factor is more preffered & prioritized.
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh|Flight Controls|Rotation Factor", meta = (EditCondition = "RotationFactor == ERotInterpMethode::AltitudeThrottle && bRotationFactorEnabled", EditConditionHides, ClampMin = "0.0", ClampMax = "1.0", UIMin = "0.0", UIMax = "1.0"))
-    float AltitudePriority = 0.5f;
-
-
     //-------------------------- REPLICATION (EXPERIMENTAL) --------------------------\\
 
 protected:
@@ -649,15 +528,6 @@ protected:
 };
 
 
-/*
-GUIDE OF CATEGORIES LOOOL
-
-Mesh|Flight Controls|Rotation Factor
-Mesh|Flight Physics|
-
-
-
-*/
 
 
 

@@ -1,0 +1,116 @@
+// ---------------------------------------------------
+// Copyright (c) 2025 AldertLake. All Rights Reserved.
+// GitHub:   https://github.com/AldertLake/
+// Support:  https://ko-fi.com/aldertlake
+// ---------------------------------------------------
+
+//THIS FILE IS USED TO DEFINE STATIC FUNCTIONS 
+//RETURNING A SPECIFIC DATA OR STATE ABOUT THE JET
+
+#include "JetMovementCore.h"
+#include "JetAnimationInstance.h"
+#include "ChaosWheeledVehicleMovementComponent.h"
+
+// GET STATE OF THROTTLE INPUT ------ //
+
+float AJetMovementCore::GetJetCurrentThrottle() const {
+    return Throttle;
+}
+
+float AJetMovementCore::GetJetTargetThrottle() const {
+    return TargetThrottle;
+}
+
+// GET STATE OF ROTATORS INPUT ------ //
+
+float AJetMovementCore::GetJetPitchInput() const {
+	return PitchInput;
+}
+
+float AJetMovementCore::GetJetRollInput() const {
+	return RollInput;
+}
+
+float AJetMovementCore::GetJetYawInput() const {
+	return YawInput;
+}
+
+// GET STATE OF BRAKE INPUT ------ //
+
+float AJetMovementCore::GetJetBrakeInput() const {
+	return BrakeInput;
+}
+
+// GET ANIMATION INSTANCE ------ //
+
+UJetAnimationInstance* AJetMovementCore::GetJetAnimationInstance() const {
+	return JetAnimationInstance.IsValid() ? JetAnimationInstance.Get() : nullptr;
+}
+
+// GET JET PHYSICS RESULT ------ //
+
+float AJetMovementCore::GetJetAngleOfAttack() const {
+	return AOA;
+}
+
+FVector AJetMovementCore::GetJetVelocity() const {
+    const FVector speed = JetMesh->GetComponentVelocity();
+    return speed;
+}
+
+float AJetMovementCore::GetJetAppliedLift() const {
+	return AppliedLift;
+}
+
+bool AJetMovementCore::IsJetFlying() const
+{
+    if (!ChaosRef) return false;
+
+    if (ChaosRef->Wheels.Num() == 0) return false;
+
+    for (const UChaosVehicleWheel* Wheel : ChaosRef->Wheels)
+    {
+        if (Wheel && !Wheel->IsInAir())
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool AJetMovementCore::AreFlightWheelsEnabled() const {
+    return bIsFlightWheelsEnabled;
+}
+
+float AJetMovementCore::GetJetForwardSpeed() const
+{
+    if (!JetMesh) return 0.0f;
+
+    const float ForwardCmPerSec = FVector::DotProduct(JetMesh->GetComponentVelocity(), JetMesh->GetForwardVector());
+    return FMath::Max(ForwardCmPerSec, 0.0f);
+}
+
+float AJetMovementCore::GetJetCurrentSpeed() const {
+    const float speed = JetMesh->GetComponentVelocity().Size();
+    return speed;
+}
+
+FJetAnimData AJetMovementCore::GetJetCurrentAnimationData() const
+{
+    if (JetAnimationInstance.IsValid())
+    {
+        return JetAnimationInstance.Get()->JetAnimCache;
+    }
+
+    return FJetAnimData{};
+}
+
+float AJetMovementCore::GetAltitudeAboveSea() const {
+
+    if (!JetMesh) return 0.f;
+
+    float AltitudeUU = JetMesh->GetComponentLocation().Z - SeaLevel;
+    return FMath::Max(0.f, AltitudeUU);
+
+}
