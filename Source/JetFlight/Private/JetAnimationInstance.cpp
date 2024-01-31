@@ -44,11 +44,11 @@ void UJetAnimationInstance::NativeUpdateAnimation(float DeltaTime)
     if (FighterJetInstance.IsValid())
     {
 
-        JetAnimCache = FighterJetInstance.Get()->JetAnimData;
+        JetAnimCache = FighterJetInstance->GetJetLocalAnimationData();
 
-        bIsFlying = FighterJetInstance.Get()->bIsFlying;
+        bIsFlying = FighterJetInstance->IsJetFlying();
 
-        bIsEngineOn = FighterJetInstance.Get()->bIsEngineOn;
+        bIsEngineOn = FighterJetInstance->GetJetEngineState();
 
  
     }

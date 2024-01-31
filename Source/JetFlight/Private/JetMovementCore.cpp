@@ -13,7 +13,6 @@
 #include "Chaos/PhysicsObjectInternalInterface.h"
 
 
-
 AJetMovementCore::AJetMovementCore()
 {
     PrimaryActorTick.bCanEverTick = true;
@@ -146,14 +145,11 @@ void AJetMovementCore::EnableFlightWheels(bool bEnable)
     }
 }
 
-void AJetMovementCore::BeginPlay()
-{
+void AJetMovementCore::BeginPlay(){
+
     Super::BeginPlay();
 
-    if (JetMesh)
-    {
-
-        //MaxLiftForce = JetMesh->GetMass() * MaxLiftAcceleration * 100.0f;
+    if (JetMesh){
 
         JetAnimationInstance = Cast<UJetAnimationInstance>(JetMesh->GetAnimInstance());
 
@@ -161,36 +157,12 @@ void AJetMovementCore::BeginPlay()
         {
             PrintError("Error: Your Animation Instance Is Not A Child Of UJetAnimationInstance. Please Reparent Your Animation Instance & Follow The Documentation!");
         }
-
-        if (!bReplicates)
-        {
-            JetMesh->SetSimulatePhysics(true);
-            JetMesh->SetEnableGravity(true);
-        }
-        else
-        {
-            if (SimulatePhysicsIn == EPhysRepMode::Server)
-            {
-                JetMesh->SetSimulatePhysics(bKeepSimulationEnabled);
-
-                if (HasAuthority())
-                {
-                    JetMesh->SetSimulatePhysics(true);
-                }
-            }
-            else if (SimulatePhysicsIn == EPhysRepMode::Local)
-            {
-                JetMesh->SetSimulatePhysics(true);
-            }
-        }
-
     }
 }
 
 void AJetMovementCore::Tick(float DeltaTime)
 {
     Super::Tick(DeltaTime);
-
 
     // INTERPOLATE THE THROTTLE IF ENABLED BY USER
     if (bInterpolateThrottle && IsLocallyControlled()) {
