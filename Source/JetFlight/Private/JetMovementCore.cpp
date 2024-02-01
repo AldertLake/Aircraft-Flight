@@ -171,13 +171,13 @@ void AJetMovementCore::Tick(float DeltaTime)
     }
 
     //UPDATE THIS FOR THE ANIMATION INSTANCE TO READ IT 
-    if (IsLocallyControlled()) {
+    if (HasAuthority()) {
 
         bIsFlying = IsJetFlying();
     }
     
     //TRANSFER REQUIRED VALUES TO PHYSICS THREAD FROM GAME THREAD
-    if (!PhysicsJetAsync || !IsLocallyControlled() || !JetMesh) return;
+    if (!PhysicsJetAsync || !HasAuthority() || !JetMesh) return;
 
     // Produce input to physics thread (single retrieval)
     if (auto AsyncInput = PhysicsJetAsync->GetProducerInputData_External())

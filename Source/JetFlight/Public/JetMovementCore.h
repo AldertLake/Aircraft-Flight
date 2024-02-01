@@ -104,32 +104,59 @@ public:
     /** Refference to the jet animation instance */
     TWeakObjectPtr<UJetAnimationInstance> JetAnimationInstance;
 
-    // ------------------------ INPUT SECTION ------------------------ //
+    // ------------------------ INPUT SECTION - REGISTER INPUT ------------------------ //
 
 protected: //FUNCTION USED TO REGISTER INPUT
 
     /** Set input for throttle (range 0 to 1) */
-    UFUNCTION(BlueprintCallable, Server, Unreliable, WithValidation, Category = "Jet Flight Plugin|Input")
+    UFUNCTION(BlueprintCallable, Server, Unreliable, Category = "Jet Flight Plugin|Input")
     void SetThrottleInput(float input);
 
+    /** Rotation factor will reduce rotation intensity depending on a factor (Logic Implemented in BP) */
+    UFUNCTION(BlueprintNativeEvent, Category = "Jet Input Functions")
+    float ApplyRotationFactor(float Input) const;
+    
     /** Set input for Pitch Rotator (range -1 to 1) */
-    UFUNCTION(BlueprintCallable, Server, Unreliable, WithValidation, Category = "Jet Flight Plugin|Input")
+    UFUNCTION(BlueprintCallable, Server, Unreliable, Category = "Jet Flight Plugin|Input")
     void SetPitchInput(float Input);
 
     /** Set input for Roll Rotator (range -1 to 1) */
-    UFUNCTION(BlueprintCallable, Server, Unreliable, WithValidation, Category = "Jet Flight Plugin|Input")
+    UFUNCTION(BlueprintCallable, Server, Unreliable, Category = "Jet Flight Plugin|Input")
     void SetRollInput(float Input);
 
     /** Set input for Yaw Rotator (range -1 to 1) */
-    UFUNCTION(BlueprintCallable, Server, Unreliable, WithValidation, Category = "Jet Flight Plugin|Input")
+    UFUNCTION(BlueprintCallable, Server, Unreliable, Category = "Jet Flight Plugin|Input")
     void SetYawInput(float Input);
 
     /** Set input for WheelBrake & AirBrake (range 0 to 1) */
-    UFUNCTION(BlueprintCallable, Server, Unreliable, WithValidation, Category = "Jet Flight Plugin|Input")
+    UFUNCTION(BlueprintCallable, Server, Unreliable, Category = "Jet Flight Plugin|Input")
     void SetBrakeInput(float Input);
 
-    UFUNCTION(BlueprintCallable, Server, Unreliable, WithValidation, Category = "Jet Flight Plugin|Input")
+    /** Turn jet engine on or off */
+    UFUNCTION(BlueprintCallable, Server, Unreliable, Category = "Jet Flight Plugin|Input")
     void SetJetEngineState(bool bEnabled);
+
+    // ------------------------ INPUT SECTION - BLUEPRINT NOTIFIERS ------------------------ //
+
+    /*Event fire in blueprint once player set throttle input (Run On Server & Require Engine On To Run). */
+    UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions", DisplayName = "On Throttle Input Received")
+    void OnThrottleInputReceived(float Input);
+    /*Event fire in blueprint once player set Pitch input (Run On Server & Require Engine On To Run). */
+    UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions", DisplayName = "On Pitch Input Received")
+    void OnPitchInputReceived(float Input);
+    /*Event fire in blueprint once player set Roll input (Run On Server & Require Engine On To Run). */
+    UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions", DisplayName = "On Roll Input Received")
+    void OnRollInputReceived(float Input);
+    /*Event fire in blueprint once player set Yaw input (Run On Server & Require Engine On To Run). */
+    UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions", DisplayName = "On Yaw Input Received")
+    void OnYawInputReceived(float Input);
+    /*Event fire in blueprint once player set Brake input (Run On Server & Require Engine On To Run). */
+    UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions", DisplayName = "On Brake Input Received")
+    void OnBrakeInputReceived(float Input);
+    /*Event fire in blueprint once player power on or off the jet (Run On Server). */
+    UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions", DisplayName = "On Engine State Changed")
+    void OnEngineStateChanged(bool bEnabled);
+
 
 private: //VARIABLES THAT STORE INPUT
 

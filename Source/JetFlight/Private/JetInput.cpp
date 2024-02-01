@@ -12,64 +12,66 @@
 // ---------- REGISTER INPUT LOGIC (WITH VALIDATION) ---------- //
 
 void AJetMovementCore::SetPitchInput_Implementation(float input) {
+
     const float Result = FMath::Clamp(input, -1.0f, 1.0f);
-    PitchInput = input;
-}
-
-bool AJetMovementCore::SetPitchInput_Validate(float input) {
-    //PROTECTION FROM CHEATERS WHO SEND BIG INPUT AMOUNT
-    //USELESS TBH BECAUSE WE ALWAYS CLAMP INPUT AT EACH STEP
-    if (FMath::Abs(input) > 1.1f)
+    if (AffectedRotations.AffectPitch)
     {
-        return false;
+        PitchInput = ApplyRotationFactor(Result);
     }
-    return true;
-}
+    else
+    {
+        PitchInput = Result;
+    }
 
+    //REPORT TO BLUEPRINT MAIN CLASS
+    OnPitchInputReceived(input);
+}
 
 void AJetMovementCore::SetRollInput_Implementation(float input) {
+
     const float Result = FMath::Clamp(input, -1.0f, 1.0f);
-    RollInput = input;
-}
-
-bool AJetMovementCore::SetRollInput_Validate(float input) {
-    //PROTECTION FROM CHEATERS WHO SEND BIG INPUT AMOUNT
-    //USELESS TBH BECAUSE WE ALWAYS CLAMP INPUT AT EACH STEP
-    if (FMath::Abs(input) > 1.1f)
+    if (AffectedRotations.AffectRoll)
     {
-        return false;
+        RollInput = ApplyRotationFactor(Result);
     }
-    return true;
-}
+    else
+    {
+        RollInput = Result;
+    }
 
+    //REPORT TO BLUEPRINT MAIN CLASS
+    OnRollInputReceived(input);
+}
 
 void AJetMovementCore::SetYawInput_Implementation(float input) {
+
     const float Result = FMath::Clamp(input, -1.0f, 1.0f);
-    YawInput = input;
-}
-
-bool AJetMovementCore::SetYawInput_Validate(float input) {
-    //PROTECTION FROM CHEATERS WHO SEND BIG INPUT AMOUNT
-    //USELESS TBH BECAUSE WE ALWAYS CLAMP INPUT AT EACH STEP
-    if (FMath::Abs(input) > 1.1f)
+    if (AffectedRotations.AffectYaw)
     {
-        return false;
+        YawInput = ApplyRotationFactor(Result);
     }
-    return true;
-}
+    else
+    {
+        YawInput = Result;
+    }
 
+    //REPORT TO BLUEPRINT MAIN CLASS
+    OnYawInputReceived(input);
+}
 
 void AJetMovementCore::SetThrottleInput_Implementation(float input) {
 
-    if (!bIsEngineOn) return;
+    if (!bIsEngineOn || input == 0.f) return;
+
+    const float ThrottleInput = FMath::Clamp(input, -1.0f, 1.0f);
 
     //SELECT WICH VALUE TO UPDATE DEPENDING ON IF INTERPOLATION IS ON OR OFF
     float& ValueToUpdate = bInterpolateThrottle ? TargetThrottle : Throttle;
 
-    if (input > 0.0f)
+    if (ThrottleInput > 0.0f)
     {
         // ACCELERATION - AUGMENTE THROTTLE
-        float AccelVal = AccelerationCurve ? AccelerationCurve->GetFloatValue(ValueToUpdate) : input;
+        float AccelVal = AccelerationCurve ? AccelerationCurve->GetFloatValue(ValueToUpdate) : ThrottleInput;
         ValueToUpdate = FMath::Clamp(ValueToUpdate + AccelVal, 0.0f, 1.0f);
     }
     else
@@ -86,32 +88,19 @@ void AJetMovementCore::SetThrottleInput_Implementation(float input) {
     {
         TargetThrottle = Throttle;
     }
-}
 
-bool AJetMovementCore::SetThrottleInput_Validate(float input) {
-    //PROTECTION FROM CHEATERS WHO SEND BIG INPUT AMOUNT
-    //USELESS TBH BECAUSE WE ALWAYS CLAMP INPUT AT EACH STEP
-    if (FMath::Abs(input) > 1.1f)
-    {
-        return false;
-    }
-    return true;
-}
+    //REPORT TO BLUEPRINT MAIN CLASS
+    OnThrottleInputReceived(ThrottleInput);
 
+}
 
 void AJetMovementCore::SetBrakeInput_Implementation(float input) {
+
     const float Result = FMath::Clamp(input, 0.0f, 1.0f);
     BrakeInput = input;
-}
 
-bool AJetMovementCore::SetBrakeInput_Validate(float input) {
-    //PROTECTION FROM CHEATERS WHO SEND BIG INPUT AMOUNT
-    //USELESS TBH BECAUSE WE ALWAYS CLAMP INPUT AT EACH STEP
-    if (input > 1.1f || input < 0.0f)
-    {
-        return false;
-    }
-    return true;
+    //REPORT TO BLUEPRINT MAIN CLASS
+    OnBrakeInputReceived(input);
 }
 
 void AJetMovementCore::SetJetEngineState_Implementation(bool bEnabled) {
@@ -126,6 +115,7 @@ void AJetMovementCore::SetJetEngineState_Implementation(bool bEnabled) {
 
         bIsEngineOn = true;
         PrintError("SetJetEnabled: Engine turned ON");
+        OnEngineStateChanged(true);  //REPORT TO BP NOTIFIER
         return;
     }
 
@@ -142,10 +132,12 @@ void AJetMovementCore::SetJetEngineState_Implementation(bool bEnabled) {
     }
 
     bIsEngineOn = false;
+    OnEngineStateChanged(false); //REPORT TO BP NOTIFIER
     PrintError("SetJetEnabled: Engine turned OFF");
 }
 
-bool AJetMovementCore::SetJetEngineState_Validate(bool bEnabled) {
+// ---------- INPUT HELPERS ---------- //
 
-    return true;
+float AJetMovementCore::ApplyRotationFactor_Implementation(float Input) const {
+    return 0; //IMPLEMENTED IN THE BP CHILD
 }
