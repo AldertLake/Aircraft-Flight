@@ -20,7 +20,7 @@ struct FJetAsyncInput : public Chaos::FSimCallbackInput
     float RollIntensity;
     float PitchIntensity;
     bool ShouldRunPhysics;
-    UCurveFloat* LiftCurve;  
+    FRichCurve LiftCurve;
     float LiftMultiplier;
     float MinDragCoefficient;
     float MaxDragCoefficient;
@@ -39,7 +39,7 @@ struct FJetAsyncInput : public Chaos::FSimCallbackInput
         RollIntensity = 0.0f;
         PitchIntensity = 0.0f;
         ShouldRunPhysics = false;
-        LiftCurve = nullptr;
+        LiftCurve.Reset();
         LiftMultiplier = 0.0f;
         MinDragCoefficient = 0.0f;
         MaxDragCoefficient = 0.0f;
@@ -72,7 +72,7 @@ public:
     //FUNCTIONS USED FOR FLIGHT
     float CalculateThrust_Internal(float ThrustPower, float Mass);
     float CalculateAOA_Internal(FVector Velocity, FVector ForwardVector, FVector UpVector);
-    float CalculateLift_Internal(float MaxLiftForce, float Speed, float LiftMultiplier, const UCurveFloat* LiftCurve, float AOA);
+    float CalculateLift_Internal(float MaxLiftForce, float Speed, float LiftMultiplier, const FRichCurve& LiftCurve, float AOA);
     FVector CalculateTorques_Internal(FQuat R, Chaos::FVec3 I, Chaos::FVec3 CurrentAngularVel, float Pitch, float Roll, float Yaw, float DF);
 };
 
@@ -109,7 +109,7 @@ public:
 protected: //FUNCTION USED TO REGISTER INPUT
 
     /** Set input for throttle (range 0 to 1) */
-    UFUNCTION(BlueprintCallable, Server, Unreliable, Category = "Jet Flight Plugin|Input")
+    UFUNCTION(BlueprintCallable, Server, Reliable, Category = "Jet Flight Plugin|Input")
     void SetThrottleInput(float input);
 
     /** Rotation factor will reduce rotation intensity depending on a factor (Logic Implemented in BP) */
@@ -117,19 +117,19 @@ protected: //FUNCTION USED TO REGISTER INPUT
     float ApplyRotationFactor(float Input) const;
     
     /** Set input for Pitch Rotator (range -1 to 1) */
-    UFUNCTION(BlueprintCallable, Server, Unreliable, Category = "Jet Flight Plugin|Input")
+    UFUNCTION(BlueprintCallable, Server, Reliable, Category = "Jet Flight Plugin|Input")
     void SetPitchInput(float Input);
 
     /** Set input for Roll Rotator (range -1 to 1) */
-    UFUNCTION(BlueprintCallable, Server, Unreliable, Category = "Jet Flight Plugin|Input")
+    UFUNCTION(BlueprintCallable, Server, Reliable, Category = "Jet Flight Plugin|Input")
     void SetRollInput(float Input);
 
     /** Set input for Yaw Rotator (range -1 to 1) */
-    UFUNCTION(BlueprintCallable, Server, Unreliable, Category = "Jet Flight Plugin|Input")
+    UFUNCTION(BlueprintCallable, Server, Reliable, Category = "Jet Flight Plugin|Input")
     void SetYawInput(float Input);
 
     /** Set input for WheelBrake & AirBrake (range 0 to 1) */
-    UFUNCTION(BlueprintCallable, Server, Unreliable, Category = "Jet Flight Plugin|Input")
+    UFUNCTION(BlueprintCallable, Server, Reliable, Category = "Jet Flight Plugin|Input")
     void SetBrakeInput(float Input);
 
     /** Turn jet engine on or off */
@@ -163,7 +163,7 @@ private: //VARIABLES THAT STORE INPUT
     UPROPERTY(Replicated)
     float Throttle = 0.0f;
 
-    //UPROPERTY(Replicated)
+    UPROPERTY(Replicated)
     float TargetThrottle = 0.0f;
 
     UPROPERTY(Replicated)
@@ -436,8 +436,8 @@ private:
     UPROPERTY(Replicated)
     bool bIsEngineOn = false;
 
-    UPROPERTY(Replicated)
-    bool bIsFlying = false;
+    //UPROPERTY(Replicated)
+    //bool bIsFlying = false;
 
 public:
 
