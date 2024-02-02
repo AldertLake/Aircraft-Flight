@@ -59,15 +59,23 @@ struct FJetAsyncOutput : public Chaos::FSimCallbackOutput
 };
 
 /** Physics thread class that handle flight & apply forces & torques. */
-class FPhysicsJetAsync : public Chaos::TSimCallbackObject<FJetAsyncInput, FJetAsyncOutput, Chaos::ESimCallbackOptions::Presimulate>
+//class FPhysicsJetAsync : public Chaos::TSimCallbackObject<FJetAsyncInput, FJetAsyncOutput, Chaos::ESimCallbackOptions::Presimulate>
+class FPhysicsJetAsync : public Chaos::TSimCallbackObject<FJetAsyncInput, FJetAsyncOutput,
+(Chaos::ESimCallbackOptions::Presimulate | Chaos::ESimCallbackOptions::PhysicsObjectUnregister)>
 {
 public:
 
     Chaos::FConstPhysicsObjectHandle PhysicsObject = nullptr;
+    Chaos::FConstPhysicsObjectHandle CachedHandle = nullptr;
+
+    //Cache the rigid particle to avoid lookups
+    Chaos::FPBDRigidParticleHandle* RigidParticle = nullptr;
+
 
     // PHYSICS TICK LOGIC - FLIGHT CORE ON THE PHYSICS THREAD
     virtual void OnPreSimulate_Internal() override;
     virtual void OnPostInitialize_Internal() override;
+    virtual void OnPhysicsObjectUnregistered_Internal(Chaos::FConstPhysicsObjectHandle InPhysicsObject) override; //GET NOTIFIED WHEN UNREGISTRED
 
     //FUNCTIONS USED FOR FLIGHT
     float CalculateThrust_Internal(float ThrustPower, float Mass);
@@ -133,7 +141,7 @@ protected: //FUNCTION USED TO REGISTER INPUT
     void SetBrakeInput(float Input);
 
     /** Turn jet engine on or off */
-    UFUNCTION(BlueprintCallable, Server, Unreliable, Category = "Jet Flight Plugin|Input")
+    UFUNCTION(BlueprintCallable, Server, Reliable, Category = "Jet Flight Plugin|Input")
     void SetJetEngineState(bool bEnabled);
 
     // ------------------------ INPUT SECTION - BLUEPRINT NOTIFIERS ------------------------ //
@@ -160,7 +168,6 @@ protected: //FUNCTION USED TO REGISTER INPUT
 
 private: //VARIABLES THAT STORE INPUT
 
-    UPROPERTY(Replicated)
     float Throttle = 0.0f;
 
     UPROPERTY(Replicated)
@@ -424,7 +431,7 @@ public:
     virtual void BeginPlay() override;
     virtual void PostInitializeComponents() override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
-    //virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+    virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
 
@@ -532,7 +539,13 @@ protected:
     /** Animations main structure - used by anime instance to animate jet */
     UPROPERTY(Replicated, BlueprintReadWrite, Category = "Animation", Transient)
     FJetAnimData JetAnimData;
+
+    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Destruction")
+    FTransform CachedPosition;
 };
+
+
+//IMPLEMENT THE STRUCTURE TO PHYSICS ENGINE
 
 
 

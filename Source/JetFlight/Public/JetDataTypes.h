@@ -3,7 +3,6 @@
 #include "CoreMinimal.h"
 #include "JetDataTypes.generated.h"
 
-
 UENUM(BlueprintType)
 enum class ERotInterpMethode : uint8
 {
