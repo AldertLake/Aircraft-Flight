@@ -12,26 +12,27 @@
 #include "PBDRigidsSolver.h"
 #include "Chaos/PhysicsObjectInternalInterface.h"
 
+// ----------------------------------------------------------------------------------
+//                               MAIN ACTOR CLASS
+// ----------------------------------------------------------------------------------
 
 AJetMovementCore::AJetMovementCore()
 {
     PrimaryActorTick.bCanEverTick = true;
-    JetMesh->SetSimulatePhysics(true);
-    JetMesh->SetEnableGravity(true);
+
+    if (JetMesh)
+    {
+        JetMesh->SetSimulatePhysics(true);
+        JetMesh->SetEnableGravity(true);
+    }
 }
 
 void AJetMovementCore::PrintError(FString ErrorText)
 {
 #if WITH_EDITOR
-
     if (GEngine && EnableDebugMode)
     {
-        GEngine->AddOnScreenDebugMessage(
-            -1,
-            15.f,
-            FColor::Red,
-            ErrorText
-        );
+        GEngine->AddOnScreenDebugMessage(-1, 15.f, FColor::Red, ErrorText);
     }
 #endif
 }
@@ -40,19 +41,19 @@ void AJetMovementCore::PostInitializeComponents()
 {
     Super::PostInitializeComponents();
 
-
-    if (UWorld* World = GetWorld())
+    UWorld* World = GetWorld();
+    if (World)
     {
         if (FPhysScene* PhysScene = World->GetPhysicsScene())
         {
             if (Chaos::FPhysicsSolver* Solver = PhysScene->GetSolver())
             {
-                // REGISTERING OBJECT ON THE PHYSICS THREAD
+                // Register the physics callback
                 PhysicsJetAsync = Solver->CreateAndRegisterSimCallbackObject_External<FPhysicsJetAsync>();
 
                 if (PhysicsJetAsync && JetMesh)
                 {
-                    //LINKING IT WITH THE MESH HANDLE
+                    // Bind the simulation to this mesh's physics handle
                     PhysicsJetAsync->PhysicsObject = JetMesh->GetPhysicsObjectByName(NAME_None);
                 }
             }
@@ -60,16 +61,14 @@ void AJetMovementCore::PostInitializeComponents()
     }
 
     ChaosRef = Cast<UChaosWheeledVehicleMovementComponent>(GetVehicleMovementComponent());
-
     JetMesh = GetMesh();
 
-
+    // Cache default wheels for retraction logic
     if (ChaosRef)
     {
         DefaultWheelClasses.Empty();
         for (const FChaosWheelSetup& Setup : ChaosRef->WheelSetups)
         {
-
             DefaultWheelClasses.Add(Setup.WheelClass);
         }
     }
@@ -95,7 +94,6 @@ void AJetMovementCore::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 void AJetMovementCore::EnableFlightWheels(bool bEnable)
 {
     if (bIsFlightWheelsEnabled == bEnable) return;
-
     if (!ChaosRef) return;
 
     bIsFlightWheelsEnabled = bEnable;
@@ -104,6 +102,7 @@ void AJetMovementCore::EnableFlightWheels(bool bEnable)
     FVector SavedLinearVel = FVector::ZeroVector;
     FVector SavedAngularVel = FVector::ZeroVector;
 
+    // Cache velocities to prevent loss during state recreation
     if (PrimComp)
     {
         SavedLinearVel = PrimComp->GetPhysicsLinearVelocity();
@@ -112,49 +111,45 @@ void AJetMovementCore::EnableFlightWheels(bool bEnable)
 
     if (DefaultWheelClasses.Num() != ChaosRef->WheelSetups.Num()) return;
 
+    // Swap wheel classes
     for (int32 i = 0; i < ChaosRef->WheelSetups.Num(); i++)
     {
-        if (bEnable)
-        {
-            ChaosRef->WheelSetups[i].WheelClass = UFlightWheel::StaticClass();
-        }
-        else
-        {
-            ChaosRef->WheelSetups[i].WheelClass = DefaultWheelClasses[i];
-        }
+        // Fixed C2445 Ambiguity: Explicitly get the UClass* from the TSubclassOf to match types
+        ChaosRef->WheelSetups[i].WheelClass = bEnable ? UFlightWheel::StaticClass() : DefaultWheelClasses[i].Get();
     }
 
+    // Safety: Clear physics object reference before recreation to avoid stale pointers
     if (PhysicsJetAsync)
     {
         PhysicsJetAsync->PhysicsObject = nullptr;
-        //PhysicsJetAsync->RigidParticle = nullptr;
     }
 
-    ChaosRef->RecreatePhysicsState(); //bech rwayd ytaplikaw (bedlha mnb3d 7itax vurnable.)
+    ChaosRef->RecreatePhysicsState();
 
+    // Restore velocities
     if (PrimComp)
     {
         PrimComp->SetPhysicsLinearVelocity(SavedLinearVel);
         PrimComp->SetPhysicsAngularVelocityInDegrees(SavedAngularVel);
     }
 
+    // Re-bind physics object
     if (PhysicsJetAsync && JetMesh)
     {
         PhysicsJetAsync->PhysicsObject = JetMesh->GetPhysicsObjectByName(NAME_None);
     }
 }
 
-void AJetMovementCore::BeginPlay() {
-
+void AJetMovementCore::BeginPlay()
+{
     Super::BeginPlay();
 
-    if (JetMesh) {
-
+    if (JetMesh)
+    {
         JetAnimationInstance = Cast<UJetAnimationInstance>(JetMesh->GetAnimInstance());
-
         if (!JetAnimationInstance.IsValid())
         {
-            PrintError("Error: Your Animation Instance Is Not A Child Of UJetAnimationInstance. Please Reparent Your Animation Instance & Follow The Documentation!");
+            PrintError("Error: Your Animation Instance Is Not A Child Of UJetAnimationInstance.");
         }
     }
 }
@@ -171,13 +166,10 @@ void AJetMovementCore::EndPlay(const EEndPlayReason::Type EndPlayReason)
             {
                 if (Chaos::FPhysicsSolver* Solver = PhysScene->GetSolver())
                 {
-                    // TELLING THE PHYS THREAD TO STOP USING THE CALLBACK & DELETING IT FROM MEMORY
                     Solver->UnregisterAndFreeSimCallbackObject_External(PhysicsJetAsync);
                 }
             }
         }
-
-        // JUST TO PREVENT ACCIDENTAL ACCES (WHO KNOWS LOL).
         PhysicsJetAsync = nullptr;
     }
 }
@@ -186,23 +178,22 @@ void AJetMovementCore::Tick(float DeltaTime)
 {
     Super::Tick(DeltaTime);
 
-    // INTERPOLATE THE THROTTLE IF ENABLED BY USER
-    if (bInterpolateThrottle) {
-
+    // 1. Handle Throttle Interpolation
+    if (bInterpolateThrottle)
+    {
         Throttle = FMath::FInterpTo(Throttle, TargetThrottle, DeltaTime, ThrottleInterpolationSpeed);
     }
-    else {
-
+    else
+    {
         Throttle = TargetThrottle;
     }
 
-    //TRANSFER REQUIRED VALUES TO PHYSICS THREAD FROM GAME THREAD
+    // 2. Prepare Data for Physics Thread
     if (!PhysicsJetAsync || !HasAuthority() || !JetMesh) return;
 
-    // Produce input to physics thread (single retrieval)
     if (auto AsyncInput = PhysicsJetAsync->GetProducerInputData_External())
     {
-        // Player inputs
+        // Player Inputs
         AsyncInput->ThrottleInput = Throttle;
         AsyncInput->YawInput = YawInput;
         AsyncInput->RollInput = RollInput;
@@ -211,27 +202,35 @@ void AJetMovementCore::Tick(float DeltaTime)
         AsyncInput->AirBrakeInput = BrakeInput;
         AsyncInput->AirBrakeIntensity = AirBrakeIntensity;
 
-        // Jet Constantes
+        // Configuration
         AsyncInput->ThrustPower = ThrustPower;
         AsyncInput->DragInterpolationSpeed = DragInterpolationSpeed;
         AsyncInput->MaxLiftAcceleration = MaxLiftAcceleration;
         AsyncInput->YawIntensity = YawStrength;
         AsyncInput->RollIntensity = RollStrength;
         AsyncInput->PitchIntensity = PitchStrength;
-        AsyncInput->SideSlipIntensity = SideSlipIntensity; // Pass new variable
+        AsyncInput->SideSlipIntensity = SideSlipIntensity;
         AsyncInput->ShouldRunPhysics = bIsEngineOn;
-        const FFlapSetting& Current = (FlapMode == EFlapMode::FlapRetracted) ? FlapsEffectsOnJet.RetractedFlaps : (FlapMode == EFlapMode::FlapExtended) ? FlapsEffectsOnJet.ExtandedFlaps : FlapsEffectsOnJet.Custom;
+
+        // Flaps & Aerodynamics
+        const FFlapSetting& Current = (FlapMode == EFlapMode::FlapRetracted) ? FlapsEffectsOnJet.RetractedFlaps :
+            (FlapMode == EFlapMode::FlapExtended) ? FlapsEffectsOnJet.ExtandedFlaps :
+            FlapsEffectsOnJet.Custom;
+
         const float FlapAlpha = (FlapMode == EFlapMode::FlapCustom) ? CustomFlap : 1.0f;
-        if (Current.LiftProperties.LiftCurve) {
+
+        if (Current.LiftProperties.LiftCurve)
+        {
             AsyncInput->LiftCurve = Current.LiftProperties.LiftCurve->FloatCurve;
         }
+
         AsyncInput->LiftMultiplier = Current.LiftProperties.LiftMultiplier * FlapAlpha;
         AsyncInput->MinDragCoefficient = Current.DragProperties.MinDragCoefficient * FlapAlpha;
         AsyncInput->MaxDragCoefficient = Current.DragProperties.MaxDragCoefficient * FlapAlpha;
         AsyncInput->InducedDragMultiplier = InducedDragMultiplier;
     }
 
-    //GET PHYSICS THREAD DATA - FOR DEBUGING
+    // 3. Retrieve Data from Physics Thread (Visuals/Debug)
     auto AsyncOutput = PhysicsJetAsync->PopOutputData_External();
     if (AsyncOutput)
     {
@@ -241,7 +240,9 @@ void AJetMovementCore::Tick(float DeltaTime)
     }
 }
 
-// PHYSICS THREAD OPERATIONS & LOGIC ------ //
+// ----------------------------------------------------------------------------------
+//                             PHYSICS THREAD LOGIC
+// ----------------------------------------------------------------------------------
 
 void FPhysicsJetAsync::OnPostInitialize_Internal()
 {
@@ -250,7 +251,6 @@ void FPhysicsJetAsync::OnPostInitialize_Internal()
         Chaos::FWritePhysicsObjectInterface_Internal Interface = Chaos::FPhysicsObjectInternalInterface::GetWrite();
         if (Chaos::FPBDRigidParticleHandle* Particle = Interface.GetRigidParticle(PhysicsObject))
         {
-            //PREVENT PAWN FROM GOING TO SLEEP IN PHYSICS
             Particle->SetSleepType(Chaos::ESleepType::NeverSleep);
         }
     }
@@ -258,27 +258,23 @@ void FPhysicsJetAsync::OnPostInitialize_Internal()
 
 void FPhysicsJetAsync::OnPhysicsObjectUnregistered_Internal(Chaos::FConstPhysicsObjectHandle InPhysicsObject)
 {
-    //IF THE OBJECT WE ARE USING IS BEING UNREGISRED THEN WE SHOULD CLEAR IT
     if (PhysicsObject == InPhysicsObject)
     {
         PhysicsObject = nullptr;
-
-        //CLEARING CACHED HANDLE & PARTICLE
         CachedHandle = nullptr;
         RigidParticle = nullptr;
     }
 }
-
-
 
 void FPhysicsJetAsync::OnPreSimulate_Internal()
 {
     const FJetAsyncInput* AsyncInput = GetConsumerInput_Internal();
     FJetAsyncOutput& AsyncOutput = GetProducerOutputData_Internal();
 
-    // 1. SAFETY & SETUP
+    // --- SAFETY CHECKS ---
     if (!AsyncInput || !PhysicsObject) return;
 
+    // Refresh particle handle if changed
     if (!RigidParticle || PhysicsObject != CachedHandle)
     {
         auto Interface = Chaos::FPhysicsObjectInternalInterface::GetWrite();
@@ -288,154 +284,159 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         if (!RigidParticle) return;
         RigidParticle->SetSleepType(Chaos::ESleepType::NeverSleep);
 
-        // Reset History
+        // Reset tracking variables
         SmoothedDragCoeff = AsyncInput->MinDragCoefficient;
-        PreviousVelocity = RigidParticle->GetV(); // Prevent G-Force spike on spawn
+        PreviousVelocity = RigidParticle->GetV();
     }
 
+    // Critical Nan Check - Abort if simulation is corrupt
     if (RigidParticle->GetV().ContainsNaN() || RigidParticle->GetR().ContainsNaN()) return;
 
-    const float bShouldRunPhysics = AsyncInput->ShouldRunPhysics;
+    // --- DATA CACHING ---
     const float DeltaTime = GetDeltaTime_Internal();
+    const float bShouldRunPhysics = AsyncInput->ShouldRunPhysics;
 
-    // -------- CACHE INPUTS -------- \\
-    
+    // Inputs
     const float ThrottleInput = AsyncInput->ThrottleInput;
     const float YawInput = AsyncInput->YawInput;
     const float RollInput = AsyncInput->RollInput;
     const float PitchInput = AsyncInput->PitchInput;
-    const float DampingFactor = AsyncInput->DampingFactor;
-
-    const float AirBrakeInput = FMath::Clamp(AsyncInput->AirBrakeInput, 0.0f, 1.0f);
-    const float AirBrakeIntensity = AsyncInput->AirBrakeIntensity;
-    const float DragInterpSpeed = AsyncInput->DragInterpolationSpeed;
-    const float InducedDragMultiplier = AsyncInput->InducedDragMultiplier;
     const float SideSlipIntensity = AsyncInput->SideSlipIntensity;
 
-    const FRichCurve& CurrentLiftCurve = AsyncInput->LiftCurve;
-    const float CurrentLiftMultiplier = AsyncInput->LiftMultiplier;
-    const float MaxDragCoefficient = AsyncInput->MaxDragCoefficient;
-    const float MinDragCoefficient = AsyncInput->MinDragCoefficient;
-    const float ThrustPower = AsyncInput->ThrustPower;
-
-    // -------- STATE -------- \\
-
+    // Config
+    const float Mass = RigidParticle->M();
     const FVector JetVelocity = RigidParticle->GetV();
-    const FQuat   JetRotation = RigidParticle->GetR();
+    const FQuat JetRotation = RigidParticle->GetR();
     const FVector JetForwardVector = JetRotation.GetAxisX();
     const FVector JetUpVector = JetRotation.GetAxisZ();
-
-    const float Mass = RigidParticle->M();
     const float Speed = JetVelocity.Size();
 
-    // -------- G-FORCE -------- \\
-    
-    if (DeltaTime > 0.0001f)
+    // --- G-FORCE CALCULATION ---
+    if (DeltaTime > 1e-6f)
     {
         FVector Acceleration = (JetVelocity - PreviousVelocity) / DeltaTime;
+        // Project acceleration onto Up vector and normalize by Gravity (980 cm/s^2)
+        // Add 1.0G to account for gravity compensation
         float VerticalG = (FVector::DotProduct(Acceleration, JetUpVector) / 980.0f) + 1.0f;
         AsyncOutput.AppliedGForce = VerticalG;
     }
     PreviousVelocity = JetVelocity;
 
-    // -------- FORCES -------- \\
+
+    // --------------------------------------------------------------------------
+    //                               FLIGHT PHYSICS
+    // --------------------------------------------------------------------------
 
     if (bShouldRunPhysics)
     {
-        // --- 1. THRUST (F = m * a) ---
-        // ThrustPower is treated as Acceleration in m/s^2.
-        // We multiply by Mass to get Force, and by 100 to convert meters to centimeters.
-        float ThrustVal = CalculateThrust_Internal(ThrustPower, Mass);
+        // 1. THRUST (Newton: F = ma)
+        float ThrustVal = CalculateThrust_Internal(AsyncInput->ThrustPower, Mass);
         FVector ThrustForce = JetForwardVector * ThrustVal * ThrottleInput;
 
-        if (!ThrustForce.ContainsNaN()) {
+        if (!ThrustForce.ContainsNaN())
+        {
             RigidParticle->AddForce(Chaos::FVec3(ThrustForce));
         }
 
-        // --- 2. LIFT ---
+        // 2. LIFT (Aerodynamics)
         const float AOA = CalculateAOA_Internal(JetVelocity, JetForwardVector, JetUpVector);
         AsyncOutput.AOA = AOA;
 
         const float MaxLiftForce = Mass * AsyncInput->MaxLiftAcceleration * 100.0f;
-        float LiftForceResult = CalculateLift_Internal(MaxLiftForce, Speed, CurrentLiftMultiplier, CurrentLiftCurve, AOA);
+        float LiftForceResult = CalculateLift_Internal(MaxLiftForce, Speed, AsyncInput->LiftMultiplier, AsyncInput->LiftCurve, AOA);
         AsyncOutput.AppliedLift = LiftForceResult;
 
         FVector LiftForce = JetUpVector * LiftForceResult;
 
-        if (!LiftForce.ContainsNaN()) {
+        if (!LiftForce.ContainsNaN())
+        {
             RigidParticle->AddForce(Chaos::FVec3(LiftForce));
         }
 
-        // --- 3. DRAG (FIXED: V^2 instead of V^3) ---
+        // 3. DRAG (V^2 Air Resistance)
+        // A. Base Throttle Drag
+        float BaseDrag = FMath::Lerp(AsyncInput->MinDragCoefficient, AsyncInput->MaxDragCoefficient, ThrottleInput);
 
-        // A. Base Drag (Throttle)
-        float BaseDrag = FMath::Lerp(MinDragCoefficient, MaxDragCoefficient, ThrottleInput);
+        // B. Airbrake Drag
+        float AirBrakeDrag = FMath::Clamp(AsyncInput->AirBrakeInput, 0.0f, 1.0f) * AsyncInput->AirBrakeIntensity;
 
-        // B. Airbrake
-        float AirBrakeDrag = AirBrakeInput * AirBrakeIntensity;
+        // C. Induced Drag (G-Load based Bleeding)
+        // Only bleed energy when actually turning (Generating Lift Gs), not just pitching.
+        float LiftGs = FMath::Abs(LiftForceResult) / (Mass * 980.0f);
+        float BleedDrag = FMath::Max(0.0f, LiftGs - 1.0f) * AsyncInput->InducedDragMultiplier;
 
-        // C. Induced Drag (Energy Bleed)
-        float BleedDrag = FMath::Abs(AOA) * InducedDragMultiplier;
-
-        // Combine
+        // Apply Total Drag
         float TotalTargetDrag = BaseDrag + AirBrakeDrag + BleedDrag;
+        SmoothedDragCoeff = FMath::FInterpTo(SmoothedDragCoeff, TotalTargetDrag, DeltaTime, AsyncInput->DragInterpolationSpeed);
 
-        // Interpolate (Smooth the transition)
-        SmoothedDragCoeff = FMath::FInterpTo(SmoothedDragCoeff, TotalTargetDrag, DeltaTime, DragInterpSpeed);
+        // Calculate Drag Force: F = -V * Speed * Coeff
+        // (Speed * 0.01) creates the V^2 scaling relative to meters
+        float SpeedScaled = Speed * 0.01f;
+        FVector DragForce = JetVelocity * -1.0f * SpeedScaled * SmoothedDragCoeff;
 
-        // Apply Force
-        float SpeedScaled = Speed * 0.01f; // Speed in m/s
-
-        // FIXED LOGIC: Reduced order from SpeedScaled^2 to SpeedScaled.
-        // JetVelocity(cm/s) * SpeedScaled(m/s) corresponds to V^2 physics.
-        // Old: JetVelocity * SpeedScaled^2 (V^3 physics -> Required massive thrust).
-        FVector VelocityFactor = JetVelocity * -1.0f * SpeedScaled;
-
-        FVector DragForce = VelocityFactor * SmoothedDragCoeff;
-
-        if (!DragForce.ContainsNaN()) {
+        if (!DragForce.ContainsNaN())
+        {
             RigidParticle->AddForce(Chaos::FVec3(DragForce));
         }
 
-        // --- 4. SIDE SLIP CORRECTION (Arcade Grip) ---
-        // Calculates lateral velocity and applies counter-force to eliminate drift.
-        // If SideSlipIntensity is 0, this block does nothing (Drift Mode).
-        if (SideSlipIntensity > 0.0f)
+        // 4. SIDE SLIP (Arcade Grip Logic)
+        // If speed > 50 cm/s (not parked)
+        if (Speed > 50.0f)
         {
-            FVector RightVector = JetRotation.GetAxisY();
-            float SideSpeed = FVector::DotProduct(JetVelocity, RightVector);
+            // Transform velocity to Local Space (Forward, Right, Up)
+            FVector LocalVelocity = JetRotation.UnrotateVector(JetVelocity);
 
-            // Force = Mass * Acceleration (Correction)
-            FVector SideCorrectionForce = -RightVector * SideSpeed * SideSlipIntensity * Mass;
+            // Calculate Grip Factor
+            // Intensity 0.0  -> 0 / 10 = 0.0 Retention (Rail)
+            // Intensity 10.0 -> 10 / 20 = 0.5 Retention (Hybrid)
+            // Intensity High -> ~1.0 Retention (Drift)
+            float SlipRetention = SideSlipIntensity / (SideSlipIntensity + 10.0f);
 
-            if (!SideCorrectionForce.ContainsNaN()) {
-                RigidParticle->AddForce(Chaos::FVec3(SideCorrectionForce));
+            // Apply Retention to Y component (Side)
+            LocalVelocity.Y *= SlipRetention;
+
+            // Transform back to World Space
+            FVector CorrectedVelocity = JetRotation.RotateVector(LocalVelocity);
+
+            // Direct Velocity Modification (The "Rail" Fix)
+            if (!CorrectedVelocity.ContainsNaN())
+            {
+                RigidParticle->SetV(Chaos::FVec3(CorrectedVelocity));
             }
         }
     }
 
-    // --- 5. TORQUE ---
+    // 5. TORQUE (Rotation)
     if (bShouldRunPhysics)
     {
-        const FVector TorqueForce = CalculateTorques_Internal(JetRotation, RigidParticle->I(), RigidParticle->GetW(), PitchInput, RollInput, YawInput, DampingFactor);
+        const FVector TorqueForce = CalculateTorques_Internal(
+            JetRotation,
+            RigidParticle->I(),
+            RigidParticle->GetW(),
+            PitchInput,
+            RollInput,
+            YawInput,
+            AsyncInput->DampingFactor,
+            AsyncInput->PitchIntensity,
+            AsyncInput->RollIntensity,
+            AsyncInput->YawIntensity
+        );
 
-        if (!TorqueForce.IsZero() && !TorqueForce.ContainsNaN()) {
+        if (!TorqueForce.IsZero() && !TorqueForce.ContainsNaN())
+        {
             RigidParticle->AddTorque(Chaos::FVec3(TorqueForce));
         }
     }
 }
 
-
-
-// --------------------------------------------------------
-// HELPERS
-// --------------------------------------------------------
+// ----------------------------------------------------------------------------------
+//                                 HELPER FUNCTIONS
+// ----------------------------------------------------------------------------------
 
 float FPhysicsJetAsync::CalculateThrust_Internal(float ThrustPower, float Mass)
 {
-    // Returns Force (Mass * Acceleration).
-    // ThrustPower = Desired Acceleration (m/s^2).
-    // 100.0f = Conversion from m/s^2 to cm/s^2.
+    // Force = Mass * Acceleration
+    // 100.0f converts m/s^2 to cm/s^2
     return Mass * ThrustPower * 100.0f;
 }
 
@@ -445,10 +446,11 @@ float FPhysicsJetAsync::CalculateAOA_Internal(FVector Velocity, FVector ForwardV
 
     FVector Vn = Velocity.GetSafeNormal();
 
-    // Acos protection
+    // Acos requires clamped input [-1, 1]
     float Dot = FMath::Clamp(FVector::DotProduct(ForwardVector, Vn), -1.0f, 1.0f);
     float AngleDeg = FMath::RadiansToDegrees(FMath::Acos(Dot));
 
+    // Determine sign based on relation to Up Vector
     float UpDot = FVector::DotProduct(Vn, UpVector);
     float Sign = (UpDot < 0.0f) ? 1.0f : -1.0f;
 
@@ -457,48 +459,40 @@ float FPhysicsJetAsync::CalculateAOA_Internal(FVector Velocity, FVector ForwardV
 
 float FPhysicsJetAsync::CalculateLift_Internal(float MaxLiftForce, float Speed, float LiftMultiplier, const FRichCurve& LiftCurve, float AOA)
 {
+    // Lift Formula approx: L = V^2 * Cl * Coeff
     float PoweredSpeed = Speed * Speed;
     float BaseLift = (PoweredSpeed * 0.01f) * LiftMultiplier;
 
     float ClampedBase = FMath::Clamp(BaseLift, 0.0f, MaxLiftForce);
 
+    // Evaluate Curve safely
     return LiftCurve.Eval(AOA) * ClampedBase;
 }
 
-FVector FPhysicsJetAsync::CalculateTorques_Internal(FQuat R, Chaos::FVec3 I, Chaos::FVec3 CurrentAngularVel, float Pitch, float Roll, float Yaw, float DF)
+FVector FPhysicsJetAsync::CalculateTorques_Internal(FQuat R, Chaos::FVec3 I, Chaos::FVec3 CurrentAngularVel, float Pitch, float Roll, float Yaw, float DF, float PitchInt, float RollInt, float YawInt)
 {
-    const FJetAsyncInput* AsyncInput = GetConsumerInput_Internal();
-
-    // 1. Get Local Angular Velocity & Sanitize
+    // 1. Get Local Angular Velocity
     Chaos::FVec3 LocalAngularVel = R.UnrotateVector(CurrentAngularVel);
 
-    // Safety against NaN crashes
+    // Sanitize to prevent NaN propagation
     if (LocalAngularVel.ContainsNaN())
     {
         LocalAngularVel = Chaos::FVec3(0.0f);
     }
 
-    // 2. Calculate Desired Acceleration (Input * Intensity)
-    // We strictly use your Intensity variables (YawStrength, RollStrength, PitchStrength)
+    // 2. Calculate Desired Angular Acceleration
     Chaos::FVec3 LocalAccel(
-        Roll * AsyncInput->RollIntensity,
-        Pitch * AsyncInput->PitchIntensity,
-        Yaw * AsyncInput->YawIntensity
+        Roll * RollInt,
+        Pitch * PitchInt,
+        Yaw * YawInt
     );
 
     // 3. Apply Damping (Stabilization)
     LocalAccel -= LocalAngularVel * DF;
 
-    // 4. Compute Torque (Torque = Inertia * Alpha)
-    // Multiplying by Inertia (I) ensures the jet rotates at the acceleration defined 
-    // by your intensity variables, regardless of the mesh's mass or shape.
+    // 4. Calculate Torque: Tau = I * Alpha
     Chaos::FVec3 LocalTorque = LocalAccel * I;
 
-    // 5. Final Safety Check
-    if (LocalTorque.ContainsNaN())
-    {
-        return FVector::ZeroVector;
-    }
-
+    // 5. Transform back to World Space
     return R.RotateVector(LocalTorque);
 }
