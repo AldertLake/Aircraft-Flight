@@ -124,7 +124,8 @@ public:
 
     FPhysicsJetAsync* PhysicsJetAsync = nullptr;
 
-    TObjectPtr<UChaosWheeledVehicleMovementComponent> ChaosRef;
+    TObjectPtr<UChaosWheeledVehicleMovementComponent> ChaosWheeledVehicleComponent;
+
     TArray<TSubclassOf<UChaosVehicleWheel>> DefaultWheelClasses;
 
     USkeletalMeshComponent* JetMesh = nullptr;
