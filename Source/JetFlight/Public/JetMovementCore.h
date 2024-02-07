@@ -442,7 +442,4 @@ protected:
 // FIX WHEEL ACCELERATION AFTER RETRACT.
 // FIX REPLICATION LAG
 
-    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Destruction")
-    FTransform CachedPosition;
-};
 //ADD LOGIC LIKE STEERING & BRAKE & HANDBRAKE
