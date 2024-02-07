@@ -239,10 +239,14 @@ void AJetMovementCore::SendDataToPhysicsThread() {
         {
             AsyncInput->LiftCurve = Current.LiftProperties.LiftCurve->FloatCurve;
         }
+        else
+        {
+            AsyncInput->LiftCurve.Reset();
+        }
 
         AsyncInput->LiftMultiplier = Current.LiftProperties.LiftMultiplier * FlapAlpha;
-        AsyncInput->MinDragCoefficient = Current.DragProperties.MinDragCoefficient * FlapAlpha;
-        AsyncInput->MaxDragCoefficient = Current.DragProperties.MaxDragCoefficient * FlapAlpha;
+        AsyncInput->MinDragCoefficient = FMath::Max(0.0f, Current.DragProperties.MinDragCoefficient * FlapAlpha);
+        AsyncInput->MaxDragCoefficient = FMath::Max(0.0f, Current.DragProperties.MaxDragCoefficient * FlapAlpha);
         AsyncInput->InducedDragMultiplier = InducedDragMultiplier;
     }
 }
@@ -446,13 +450,14 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
 
         // C. DRAG (V^2 Air Resistance)
         float BaseDrag = FMath::Lerp(AsyncInput->MinDragCoefficient, AsyncInput->MaxDragCoefficient, ThrottleInput);
+        BaseDrag = FMath::Max(0.0f, BaseDrag);
         float AirBrakeDrag = FMath::Clamp(AsyncInput->AirBrakeInput, 0.0f, 1.0f) * AsyncInput->AirBrakeIntensity;
 
         // Induced Drag (G-Load based Bleeding)
         float LiftGs = FMath::Abs(LiftForceResult) / (Mass * 980.0f);
         float BleedDrag = FMath::Max(0.0f, LiftGs - 1.0f) * AsyncInput->InducedDragMultiplier;
 
-        float TotalTargetDrag = BaseDrag + AirBrakeDrag + BleedDrag;
+        float TotalTargetDrag = FMath::Max(0.0f, BaseDrag + AirBrakeDrag + BleedDrag);
 
         // FIX: Use Constant Interpolation instead of Exponential (FInterpTo).
         // Exponential interp moves extremely fast when differences are large (Airbrake ON), causing "Instant" feel.
