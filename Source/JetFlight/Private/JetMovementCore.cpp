@@ -20,26 +20,37 @@ AJetMovementCore::AJetMovementCore()
 {
     PrimaryActorTick.bCanEverTick = true;
 
-    if (JetMesh)
-    {
-        JetMesh->SetSimulatePhysics(true);
-        JetMesh->SetEnableGravity(true);
-    }
-    /*
-    // Ensure standard replication is on
     bReplicates = true;
     SetReplicateMovement(true);
-    */
+    JetMesh = GetMesh();
+    bAlwaysRelevant = true;
+    SetNetUpdateFrequency(500.f);
+    SetMinNetUpdateFrequency(400.f);
+    NetPriority = 100.f;
+    SetPhysicsReplicationMode(EPhysicsReplicationMode::Default);
+
+    if (JetMesh) {
+        JetMesh->SetSimulatePhysics(true);
+        JetMesh->SetEnableGravity(true);
+        JetMesh->SetIsReplicated(true);
+    }
 }
 
-void AJetMovementCore::PrintError(FString ErrorText)
+void AJetMovementCore::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
-#if WITH_EDITOR
-    if (GEngine && EnableDebugMode)
-    {
-        GEngine->AddOnScreenDebugMessage(-1, 15.f, FColor::Red, ErrorText);
-    }
-#endif
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+    DOREPLIFETIME(AJetMovementCore, TargetThrottle);
+    DOREPLIFETIME(AJetMovementCore, YawInput);
+    DOREPLIFETIME(AJetMovementCore, RollInput);
+    DOREPLIFETIME(AJetMovementCore, PitchInput);
+    DOREPLIFETIME(AJetMovementCore, BrakeInput);
+    DOREPLIFETIME(AJetMovementCore, JetAnimData);
+    DOREPLIFETIME(AJetMovementCore, bIsEngineOn);
+    DOREPLIFETIME(AJetMovementCore, FlapMode);
+    DOREPLIFETIME(AJetMovementCore, CustomFlap);
+    DOREPLIFETIME(AJetMovementCore, CameraMode);
+    DOREPLIFETIME(AJetMovementCore, bAreWheelsRetracted);
 }
 
 void AJetMovementCore::PostInitializeComponents()
@@ -53,12 +64,10 @@ void AJetMovementCore::PostInitializeComponents()
         {
             if (Chaos::FPhysicsSolver* Solver = PhysScene->GetSolver())
             {
-                // Register the physics callback
                 PhysicsJetAsync = Solver->CreateAndRegisterSimCallbackObject_External<FPhysicsJetAsync>();
 
                 if (PhysicsJetAsync && JetMesh)
                 {
-                    // Bind the simulation to this mesh's physics handle
                     PhysicsJetAsync->PhysicsObject = JetMesh->GetPhysicsObjectByName(NAME_None);
                 }
             }
@@ -79,21 +88,64 @@ void AJetMovementCore::PostInitializeComponents()
     }
 }
 
-void AJetMovementCore::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+void AJetMovementCore::BeginPlay()
 {
-    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    Super::BeginPlay();
 
-    DOREPLIFETIME(AJetMovementCore, TargetThrottle);
-    DOREPLIFETIME(AJetMovementCore, YawInput);
-    DOREPLIFETIME(AJetMovementCore, RollInput);
-    DOREPLIFETIME(AJetMovementCore, PitchInput);
-    DOREPLIFETIME(AJetMovementCore, BrakeInput);
-    DOREPLIFETIME(AJetMovementCore, JetAnimData);
-    DOREPLIFETIME(AJetMovementCore, bIsEngineOn);
-    DOREPLIFETIME(AJetMovementCore, FlapMode);
-    DOREPLIFETIME(AJetMovementCore, CustomFlap);
-    DOREPLIFETIME(AJetMovementCore, CameraMode);
-    DOREPLIFETIME(AJetMovementCore, bAreWheelsRetracted);
+    if (JetMesh)
+    {
+        JetAnimationInstance = Cast<UJetAnimationInstance>(JetMesh->GetAnimInstance());
+        if (!JetAnimationInstance.IsValid())
+        {
+            PrintError("Error: Your Animation Instance Is Not A Child Of UJetAnimationInstance.");
+        }
+    }
+    else {
+        PrintError("Jet Mesh Is Not Valid, Reffear To Docs To Setup The Plugin Correctly !");
+    }
+}
+
+void AJetMovementCore::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+    Super::EndPlay(EndPlayReason);
+
+    if (PhysicsJetAsync)
+    {
+        if (UWorld* World = GetWorld())
+        {
+            if (FPhysScene* PhysScene = World->GetPhysicsScene())
+            {
+                if (Chaos::FPhysicsSolver* Solver = PhysScene->GetSolver())
+                {
+                    Solver->UnregisterAndFreeSimCallbackObject_External(PhysicsJetAsync);
+                }
+            }
+        }
+        PhysicsJetAsync = nullptr;
+    }
+}
+
+void AJetMovementCore::Tick(float DeltaTime)
+{
+    Super::Tick(DeltaTime);
+
+    if (!PhysicsJetAsync || !JetMesh) return;
+
+    if (bInterpolateThrottle)
+    {
+        Throttle = FMath::FInterpTo(Throttle, TargetThrottle, DeltaTime, ThrottleInterpolationSpeed);
+    }
+    else
+    {
+        Throttle = TargetThrottle;
+    }
+
+    if (HasAuthority()) {
+
+        SendDataToPhysicsThread();
+        ReceiveDataFromPhysicsThread();
+
+    }
 }
 
 void AJetMovementCore::EnableFlightWheels(bool bEnable)
@@ -145,68 +197,13 @@ void AJetMovementCore::EnableFlightWheels(bool bEnable)
     }
 }
 
-void AJetMovementCore::BeginPlay()
-{
-    Super::BeginPlay();
+void AJetMovementCore::SendDataToPhysicsThread() {
 
-    if (JetMesh)
-    {
-        JetAnimationInstance = Cast<UJetAnimationInstance>(JetMesh->GetAnimInstance());
-        if (!JetAnimationInstance.IsValid())
-        {
-            PrintError("Error: Your Animation Instance Is Not A Child Of UJetAnimationInstance.");
-        }
-    }
-}
-
-void AJetMovementCore::EndPlay(const EEndPlayReason::Type EndPlayReason)
-{
-    Super::EndPlay(EndPlayReason);
-
-    if (PhysicsJetAsync)
-    {
-        if (UWorld* World = GetWorld())
-        {
-            if (FPhysScene* PhysScene = World->GetPhysicsScene())
-            {
-                if (Chaos::FPhysicsSolver* Solver = PhysScene->GetSolver())
-                {
-                    Solver->UnregisterAndFreeSimCallbackObject_External(PhysicsJetAsync);
-                }
-            }
-        }
-        PhysicsJetAsync = nullptr;
-    }
-}
-
-void AJetMovementCore::Tick(float DeltaTime)
-{
-    Super::Tick(DeltaTime);
-
-    // 1. Handle Throttle Interpolation
-    if (bInterpolateThrottle)
-    {
-        Throttle = FMath::FInterpTo(Throttle, TargetThrottle, DeltaTime, ThrottleInterpolationSpeed);
-    }
-    else
-    {
-        Throttle = TargetThrottle;
-    }
-
-    // 2. Prepare Data for Physics Thread
     if (!PhysicsJetAsync || !JetMesh) return;
-
-    // NETWORK OPTIMIZATION:
-    // Only run physics on the Server (Authority) OR the Local Pilot (AutonomousProxy).
-    // Do NOT run physics on Simulated Proxies (other players you see), as they should just follow
-    // the replicated location/rotation from the server to avoid jitter/fighting.
-    bool bCanSimulate = HasAuthority() || IsLocallyControlled();
-
-    if (!bCanSimulate) return;
 
     if (auto AsyncInput = PhysicsJetAsync->GetProducerInputData_External())
     {
-        // Player Inputs
+        // SEND PLAYER INPUT
         AsyncInput->ThrottleInput = Throttle;
         AsyncInput->YawInput = YawInput;
         AsyncInput->RollInput = RollInput;
@@ -215,7 +212,7 @@ void AJetMovementCore::Tick(float DeltaTime)
         AsyncInput->AirBrakeInput = BrakeInput;
         AsyncInput->AirBrakeIntensity = AirBrakeIntensity;
 
-        // Configuration
+        // SEND CONFIGURATION
         AsyncInput->ThrustPower = ThrustPower;
         AsyncInput->DragInterpolationSpeed = DragInterpolationSpeed;
         AsyncInput->MaxLiftAcceleration = MaxLiftAcceleration;
@@ -225,7 +222,7 @@ void AJetMovementCore::Tick(float DeltaTime)
         AsyncInput->SideSlipIntensity = SideSlipIntensity;
         AsyncInput->ShouldRunPhysics = bIsEngineOn;
 
-        // Flaps & Aerodynamics
+        // SEND FLAP MODE CONFIGURATION
         const FFlapSetting& Current = (FlapMode == EFlapMode::FlapRetracted) ? FlapsEffectsOnJet.RetractedFlaps :
             (FlapMode == EFlapMode::FlapExtended) ? FlapsEffectsOnJet.ExtandedFlaps :
             FlapsEffectsOnJet.Custom;
@@ -242,8 +239,12 @@ void AJetMovementCore::Tick(float DeltaTime)
         AsyncInput->MaxDragCoefficient = Current.DragProperties.MaxDragCoefficient * FlapAlpha;
         AsyncInput->InducedDragMultiplier = InducedDragMultiplier;
     }
+}
 
-    // 3. Retrieve Data from Physics Thread (Visuals/Debug)
+void AJetMovementCore::ReceiveDataFromPhysicsThread() {
+
+    if (!PhysicsJetAsync || !JetMesh) return;
+
     auto AsyncOutput = PhysicsJetAsync->PopOutputData_External();
     if (AsyncOutput)
     {
@@ -252,6 +253,18 @@ void AJetMovementCore::Tick(float DeltaTime)
         AppliedGForce = AsyncOutput->AppliedGForce;
     }
 }
+
+
+
+
+
+
+
+
+
+
+
+
 
 // ----------------------------------------------------------------------------------
 //                             PHYSICS THREAD LOGIC

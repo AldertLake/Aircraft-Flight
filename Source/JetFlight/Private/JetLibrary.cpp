@@ -11,6 +11,18 @@
 #include "JetAnimationInstance.h"
 #include "ChaosWheeledVehicleMovementComponent.h"
 
+// DEBUG FUNCTIONS ------ //
+
+void AJetMovementCore::PrintError(FString ErrorText)
+{
+#if WITH_EDITOR
+    if (GEngine && EnableDebugMode)
+    {
+        GEngine->AddOnScreenDebugMessage(-1, 15.f, FColor::Red, ErrorText);
+    }
+#endif
+}
+
 // GET STATE OF THROTTLE INPUT ------ //
 
 float AJetMovementCore::GetJetCurrentThrottle() const {
