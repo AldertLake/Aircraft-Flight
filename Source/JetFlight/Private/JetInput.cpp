@@ -8,6 +8,7 @@
 //DOES FUNCTIONS JOB IS SEND INPUT INFORMATIONS FROM BP CHILD TO CORE CPP CLASS
 
 #include "JetMovementCore.h"
+#include "ChaosWheeledVehicleMovementComponent.h"
 
 // ---------- REGISTER INPUT LOGIC (WITH VALIDATION) ---------- //
 
@@ -54,6 +55,8 @@ void AJetMovementCore::SetYawInput_Implementation(float input) {
     {
         YawInput = Result;
     }
+
+    GetVehicleMovementComponent()->SetSteeringInput(input);
 
     //REPORT TO BLUEPRINT MAIN CLASS
     OnYawInputReceived(input);
