@@ -97,10 +97,10 @@ void AJetMovementCore::SetThrottleInput_Implementation(float input) {
 void AJetMovementCore::SetBrakeInput_Implementation(float input) {
 
     const float Result = FMath::Clamp(input, 0.0f, 1.0f);
-    BrakeInput = input;
+    BrakeInput = Result;
 
     //REPORT TO BLUEPRINT MAIN CLASS
-    OnBrakeInputReceived(input);
+    OnBrakeInputReceived(Result);
 }
 
 void AJetMovementCore::SetJetEngineState_Implementation(bool bEnabled) {
