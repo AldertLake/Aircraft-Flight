@@ -211,7 +211,6 @@ void AJetMovementCore::SendDataToPhysicsThread() {
         AsyncInput->PitchInput = PitchInput;
         AsyncInput->DampingFactor = DampingFactor;
         AsyncInput->AirBrakeInput = BrakeInput;
-        AsyncInput->AirBrakeIntensity = AirBrakeIntensity;
 
         // SEND CONFIGURATION
         AsyncInput->ThrustPower = ThrustPower;
@@ -221,6 +220,10 @@ void AJetMovementCore::SendDataToPhysicsThread() {
         AsyncInput->RollIntensity = RollStrength;
         AsyncInput->PitchIntensity = PitchStrength;
         AsyncInput->SideSlipIntensity = SideSlipIntensity;
+        AsyncInput->AirBrakeIntensity = FMath::Max(0.0f, AirBrakeIntensity);
+        AsyncInput->InducedDragMultiplier = FMath::Max(0.0f, InducedDragMultiplier);
+        AsyncInput->InducedDragAOA = FMath::Max(0.0f, InducedDragAOA);
+        AsyncInput->StallAOA = FMath::Max(0.0f, StallAOA);
         AsyncInput->MaxPitchRate = MaxPitchRate;
         AsyncInput->MaxRollRate = MaxRollRate;
         AsyncInput->MaxYawRate = MaxYawRate;
@@ -246,9 +249,10 @@ void AJetMovementCore::SendDataToPhysicsThread() {
         }
 
         AsyncInput->LiftMultiplier = Current.LiftProperties.LiftMultiplier * FlapAlpha;
-        AsyncInput->MinDragCoefficient = FMath::Max(0.0f, Current.DragProperties.MinDragCoefficient * FlapAlpha);
-        AsyncInput->MaxDragCoefficient = FMath::Max(0.0f, Current.DragProperties.MaxDragCoefficient * FlapAlpha);
-        AsyncInput->InducedDragMultiplier = InducedDragMultiplier;
+        const float MinDrag = FMath::Max(0.0f, Current.DragProperties.MinDragCoefficient * FlapAlpha);
+        const float MaxDrag = FMath::Max(MinDrag, Current.DragProperties.MaxDragCoefficient * FlapAlpha);
+        AsyncInput->MinDragCoefficient = MinDrag;
+        AsyncInput->MaxDragCoefficient = MaxDrag;
     }
 }
 
@@ -262,6 +266,10 @@ void AJetMovementCore::ReceiveDataFromPhysicsThread() {
         AOA = AsyncOutput->AOA;
         AppliedLift = AsyncOutput->AppliedLift;
         AppliedGForce = AsyncOutput->AppliedGForce;
+        TurnRateDeg = AsyncOutput->TurnRateDeg;
+        SlipAngleDeg = AsyncOutput->SlipAngleDeg;
+        StallAlpha = AsyncOutput->StallAlpha;
+        bIsStalling = AsyncOutput->bIsStalling;
     }
 }
 
@@ -344,6 +352,8 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
     const float RollInput = AsyncInput->RollInput;
     const float PitchInput = AsyncInput->PitchInput;
     const float SideSlipIntensity = FMath::Max(0.0f, AsyncInput->SideSlipIntensity);
+    const float StallAOA = FMath::Max(0.0f, AsyncInput->StallAOA);
+    const float InducedDragAOA = FMath::Max(0.0f, AsyncInput->InducedDragAOA);
 
     // Config (Initial Fetch)
     const float Mass = RigidParticle->M();
@@ -362,6 +372,7 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         const float TargetG = 1.0f + (CentripetalAccel / 980.0f);
         SmoothedGForce = FMath::FInterpTo(SmoothedGForce, TargetG, DeltaTime, 6.0f);
         AsyncOutput.AppliedGForce = FMath::Clamp(SmoothedGForce, 0.0f, 12.0f);
+        AsyncOutput.TurnRateDeg = FMath::RadiansToDegrees(TurnRateRad);
     }
     PreviousVelocity = JetVelocity;
 
@@ -428,28 +439,46 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         // B. LIFT (Aerodynamics)
         const float AOA = CalculateAOA_Internal(JetVelocity, JetForwardVector, JetUpVector);
         AsyncOutput.AOA = AOA;
+        const float AbsAOA = FMath::Abs(AOA);
+        if (StallAOA > 0.0f)
+        {
+            AsyncOutput.bIsStalling = AbsAOA >= StallAOA;
+            AsyncOutput.StallAlpha = FMath::Clamp((AbsAOA - StallAOA) / StallAOA, 0.0f, 1.0f);
+        }
+        else
+        {
+            AsyncOutput.bIsStalling = false;
+            AsyncOutput.StallAlpha = 0.0f;
+        }
 
         const float MaxLiftForce = Mass * AsyncInput->MaxLiftAcceleration * 100.0f;
         float LiftForceResult = CalculateLift_Internal(MaxLiftForce, Speed, AsyncInput->LiftMultiplier, AsyncInput->LiftCurve, AOA);
         AsyncOutput.AppliedLift = LiftForceResult;
+        const FVector LocalVelocityForSlip = JetRotation.UnrotateVector(JetVelocity);
+        AsyncOutput.SlipAngleDeg = FMath::RadiansToDegrees(FMath::Atan2(LocalVelocityForSlip.Y, LocalVelocityForSlip.X));
 
         FVector LiftForce = JetUpVector * LiftForceResult;
 
         // C. DRAG (V^2 Air Resistance)
         float BaseDrag = FMath::Lerp(AsyncInput->MinDragCoefficient, AsyncInput->MaxDragCoefficient, ThrottleInput);
         BaseDrag = FMath::Max(0.0f, BaseDrag);
-        float AirBrakeDrag = FMath::Clamp(AsyncInput->AirBrakeInput, 0.0f, 1.0f) * AsyncInput->AirBrakeIntensity;
+        const float AirBrakeDrag = FMath::Clamp(AsyncInput->AirBrakeInput, 0.0f, 1.0f) * AsyncInput->AirBrakeIntensity;
 
-        // Induced Drag (G-Load based Bleeding)
-        const float EffectiveG = FMath::Max(0.0f, SmoothedGForce - 1.0f);
-        float BleedDrag = EffectiveG * AsyncInput->InducedDragMultiplier;
+        // Induced Drag (AOA based bleeding)
+        float BleedDrag = 0.0f;
+        if (InducedDragAOA > 0.0f)
+        {
+            const float InducedAlpha = FMath::Max(0.0f, AbsAOA - InducedDragAOA);
+            const float InducedScale = InducedAlpha / InducedDragAOA;
+            BleedDrag = (InducedScale * InducedScale) * AsyncInput->InducedDragMultiplier;
+        }
 
-        float TotalTargetDrag = FMath::Max(0.0f, BaseDrag + AirBrakeDrag + BleedDrag);
+        const float TotalTargetDrag = FMath::Max(0.0f, BaseDrag + AirBrakeDrag + BleedDrag);
 
         const float DragInterpSpeed = FMath::Max(0.0f, AsyncInput->DragInterpolationSpeed);
         SmoothedDragCoeff = FMath::FInterpConstantTo(SmoothedDragCoeff, TotalTargetDrag, DeltaTime, DragInterpSpeed);
 
-        float SpeedScaled = Speed * 0.01f;
+        const float SpeedScaled = Speed * 0.01f;
         FVector DragForce = JetVelocity * -1.0f * SpeedScaled * SmoothedDragCoeff;
 
         if (DragForce.SizeSquared() > UE_SMALL_NUMBER && !DragForce.ContainsNaN())
@@ -507,7 +536,8 @@ float FPhysicsJetAsync::CalculateAOA_Internal(FVector Velocity, FVector ForwardV
 
     const FQuat Rotation = FRotationMatrix::MakeFromXZ(ForwardVector, UpVector).ToQuat();
     const FVector LocalVelocity = Rotation.UnrotateVector(Velocity);
-    const float AoaRad = FMath::Atan2(LocalVelocity.Z, LocalVelocity.X);
+    const float ForwardSpeed = FMath::Max(1e-3f, FVector2D(LocalVelocity.X, LocalVelocity.Y).Size());
+    const float AoaRad = FMath::Atan2(LocalVelocity.Z, ForwardSpeed);
 
     return FMath::RadiansToDegrees(AoaRad);
 }

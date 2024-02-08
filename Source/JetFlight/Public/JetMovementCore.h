@@ -49,6 +49,8 @@ struct FJetAsyncInput : public Chaos::FSimCallbackInput
     float MinDragCoefficient;
     float MaxDragCoefficient;
     float InducedDragMultiplier;
+    float InducedDragAOA;
+    float StallAOA;
 
     void Reset()
     {
@@ -80,6 +82,8 @@ struct FJetAsyncInput : public Chaos::FSimCallbackInput
         MinDragCoefficient = 0.0f;
         MaxDragCoefficient = 0.0f;
         InducedDragMultiplier = 0.0f;
+        InducedDragAOA = 0.0f;
+        StallAOA = 0.0f;
     }
 };
 
@@ -88,11 +92,19 @@ struct FJetAsyncOutput : public Chaos::FSimCallbackOutput
     float AOA;
     float AppliedLift;
     float AppliedGForce;
+    float TurnRateDeg;
+    float SlipAngleDeg;
+    float StallAlpha;
+    bool bIsStalling;
 
     void Reset() {
         AOA = 0;
         AppliedLift = 0;
         AppliedGForce = 0;
+        TurnRateDeg = 0;
+        SlipAngleDeg = 0;
+        StallAlpha = 0;
+        bIsStalling = false;
     }
 };
 
@@ -262,6 +274,10 @@ protected:
     UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Camera Properties")
     float InducedDragMultiplier = 1.0f;
 
+    /** Reference AOA (deg) where induced drag starts to ramp up. */
+    UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Camera Properties", meta = (ClampMin = "0.0", UIMin = "0.0"))
+    float InducedDragAOA = 12.0f;
+
     /** How fast drag responds to changes in throttle/airbrake input (units/sec). */
     UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Camera Properties")
     float DragInterpolationSpeed = 1.0f;
@@ -390,6 +406,10 @@ protected:
     UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Mesh|Flaps Properties")
     float MaxLiftAcceleration = 3000.0f;
 
+    /** Angle of attack (deg) where stall begins in arcade mode. */
+    UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Mesh|Flaps Properties", meta = (ClampMin = "0.0", UIMin = "0.0"))
+    float StallAOA = 20.0f;
+
     /** Sea level reference for altitude calculations. */
     UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Flaps Properties")
     float SeaLevel = 0.0f;
@@ -424,6 +444,10 @@ private:
     float AppliedLift = 0;
     bool bIsFlightWheelsEnabled = false;
     float AOA = 0.0f;
+    float TurnRateDeg = 0.0f;
+    float SlipAngleDeg = 0.0f;
+    float StallAlpha = 0.0f;
+    bool bIsStalling = false;
 
     UPROPERTY(Replicated)
     bool bIsEngineOn = false;
@@ -455,6 +479,18 @@ public:
 
     UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
     float GetJetAltitudeAboveSea() const;
+
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    float GetJetTurnRate() const;
+
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    float GetJetSlipAngle() const;
+
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    bool IsJetStalling() const;
+
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    float GetJetStallAlpha() const;
 
     UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
     FJetAnimData GetJetLocalAnimationData() const;
