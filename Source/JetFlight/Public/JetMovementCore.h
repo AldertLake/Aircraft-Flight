@@ -523,8 +523,4 @@ protected:
     /** Replicated animation data updated by the physics thread. */
     UPROPERTY(Replicated, BlueprintReadWrite, Category = "Animation", Transient)
     FJetAnimData JetAnimData;
-
-    /** Cached transform used for destruction/respawn logic. */
-    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Destruction")
-    FTransform CachedPosition;
 };
