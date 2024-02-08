@@ -40,17 +40,15 @@ void UJetAnimationInstance::NativeInitializeAnimation()
 
 void UJetAnimationInstance::NativeUpdateAnimation(float DeltaTime)
 {
-
-    if (FighterJetInstance.IsValid())
+    // Validate pawn reference is still valid - handles dynamic possession changes
+    if (!FighterJetInstance.IsValid())
     {
-
-        JetAnimCache = FighterJetInstance->GetJetLocalAnimationData();
-
-        bIsFlying = FighterJetInstance->IsJetFlying();
-
-        bIsEngineOn = FighterJetInstance->GetJetEngineState();
-
- 
+        // Pawn was destroyed or reassigned - return with cached data
+        return;
     }
 
+    // Safe to access jet pawn data now
+    JetAnimCache = FighterJetInstance->GetJetLocalAnimationData();
+    bIsFlying = FighterJetInstance->IsJetFlying();
+    bIsEngineOn = FighterJetInstance->GetJetEngineState();
 }
