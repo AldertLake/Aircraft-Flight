@@ -327,7 +327,6 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
             AsyncInput->ThrottleInput
         );
         SmoothedDragCoeff = BaseDrag;
-
         PreviousVelocity = RigidParticle->GetV();
     }
 
@@ -459,10 +458,8 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
 
         float TotalTargetDrag = FMath::Max(0.0f, BaseDrag + AirBrakeDrag + BleedDrag);
 
-        // FIX: Use Constant Interpolation instead of Exponential (FInterpTo).
-        // Exponential interp moves extremely fast when differences are large (Airbrake ON), causing "Instant" feel.
-        // Constant interp guarantees a fixed slide speed (Units/Sec) for consistent deployment feel up and down.
-        SmoothedDragCoeff = FMath::FInterpConstantTo(SmoothedDragCoeff, TotalTargetDrag, DeltaTime, AsyncInput->DragInterpolationSpeed);
+        const float DragInterpSpeed = FMath::Max(0.0f, AsyncInput->DragInterpolationSpeed);
+        SmoothedDragCoeff = FMath::FInterpConstantTo(SmoothedDragCoeff, TotalTargetDrag, DeltaTime, DragInterpSpeed);
 
         float SpeedScaled = Speed * 0.01f;
         FVector DragForce = JetVelocity * -1.0f * SpeedScaled * SmoothedDragCoeff;
@@ -580,8 +577,15 @@ FVector FPhysicsJetAsync::CalculateTorques_Internal(
     const float YawRateRad = FMath::DegreesToRadians(MaxYawRate) * Yaw * YawInt;
     const Chaos::FVec3 DesiredRate(RollRateRad, PitchRateRad, YawRateRad);
 
-    // 3. Rate Error -> Acceleration
-    Chaos::FVec3 LocalAccel = (DesiredRate - LocalAngularVel) * RateResponse;
+    const float InputMag = FMath::Max3(FMath::Abs(Roll), FMath::Abs(Pitch), FMath::Abs(Yaw));
+    const bool bHasInput = InputMag > 0.05f;
+
+    Chaos::FVec3 LocalAccel = Chaos::FVec3(0.0f);
+    if (bHasInput)
+    {
+        // 3. Rate Error -> Acceleration
+        LocalAccel = (DesiredRate - LocalAngularVel) * RateResponse;
+    }
 
     // 4. Apply Damping (Stabilization)
     LocalAccel -= LocalAngularVel * DF;
