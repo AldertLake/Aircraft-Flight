@@ -343,7 +343,7 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
     const float YawInput = AsyncInput->YawInput;
     const float RollInput = AsyncInput->RollInput;
     const float PitchInput = AsyncInput->PitchInput;
-    const float SideSlipIntensity = AsyncInput->SideSlipIntensity;
+    const float SideSlipIntensity = FMath::Max(0.0f, AsyncInput->SideSlipIntensity);
 
     // Config (Initial Fetch)
     const float Mass = RigidParticle->M();
@@ -360,8 +360,8 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         const float TurnRateRad = FVector2D(LocalAngularVel.Y, LocalAngularVel.Z).Size();
         const float CentripetalAccel = Speed * TurnRateRad;
         const float TargetG = 1.0f + (CentripetalAccel / 980.0f);
-        //SmoothedGForce = FMath::FInterpTo(SmoothedGForce, TargetG, DeltaTime, 6.0f);
-        AsyncOutput.AppliedGForce = FMath::Clamp(TargetG, 0.0f, 12.0f);
+        SmoothedGForce = FMath::FInterpTo(SmoothedGForce, TargetG, DeltaTime, 6.0f);
+        AsyncOutput.AppliedGForce = FMath::Clamp(SmoothedGForce, 0.0f, 12.0f);
     }
     PreviousVelocity = JetVelocity;
 
@@ -373,7 +373,7 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
     if (bShouldRunPhysics)
     {
         // -----------------------------------------------------------------
-        // 1. ARCADE GRIP CORRECTION (CONFLICT FIX: RUN FIRST)
+        // 1. ARCADE GRIP CORRECTION
         // We correct the velocity BEFORE calculating Aerodynamics (Lift/Drag).
         // This ensures drag doesn't fight the side-slip correction or generate
         // "ghost forces" from lateral components we are about to delete.
@@ -387,9 +387,15 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
             // Intensity 10.0 -> 10 / 20 = 0.5 Retention (Hybrid)
             // Intensity High -> ~1.0 Retention (Drift)
             float SlipRetention = SideSlipIntensity / (SideSlipIntensity + 10.0f);
+            float SlipResponse = FMath::GetMappedRangeValueClamped(
+                FVector2D(0.0f, 10.0f),
+                FVector2D(12.0f, 4.0f),
+                SideSlipIntensity
+            );
 
-            // Apply Retention to Y component (Side)
-            LocalVelocity.Y *= SlipRetention;
+            // Apply Retention to Y component (Side) with response smoothing
+            const float TargetSide = LocalVelocity.Y * SlipRetention;
+            LocalVelocity.Y = FMath::FInterpTo(LocalVelocity.Y, TargetSide, DeltaTime, SlipResponse);
 
             FVector CorrectedVelocity = JetRotation.RotateVector(LocalVelocity);
 
@@ -435,8 +441,8 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         float AirBrakeDrag = FMath::Clamp(AsyncInput->AirBrakeInput, 0.0f, 1.0f) * AsyncInput->AirBrakeIntensity;
 
         // Induced Drag (G-Load based Bleeding)
-        float LiftGs = FMath::Abs(LiftForceResult) / (Mass * 980.0f);
-        float BleedDrag = FMath::Max(0.0f, LiftGs - 1.0f) * AsyncInput->InducedDragMultiplier;
+        const float EffectiveG = FMath::Max(0.0f, SmoothedGForce - 1.0f);
+        float BleedDrag = EffectiveG * AsyncInput->InducedDragMultiplier;
 
         float TotalTargetDrag = FMath::Max(0.0f, BaseDrag + AirBrakeDrag + BleedDrag);
 
