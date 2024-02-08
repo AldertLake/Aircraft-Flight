@@ -420,7 +420,7 @@ protected:
     UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Mesh|Flaps Properties")
     FFlapsEffects FlapsEffectsOnJet;
 
-    /** Controls how tightly the jet grips the air in turns. 0 = Drift/Physics, 10+ = Arcade/Rail. */
+    /** Controls how tightly the jet grips the air in turns. 0 = Arcade/Rail (no drift), higher = more drift/slide. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh|Flight Physics")
     float SideSlipIntensity = 10.0f;
 
