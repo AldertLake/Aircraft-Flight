@@ -334,7 +334,10 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
             AsyncInput->MaxDragCoefficient,
             AsyncInput->ThrottleInput
         );
-        SmoothedDragCoeff = BaseDrag;
+        if (!FMath::IsFinite(SmoothedDragCoeff) || SmoothedDragCoeff <= 0.0f)
+        {
+            SmoothedDragCoeff = BaseDrag;
+        }
         PreviousVelocity = RigidParticle->GetV();
     }
 
@@ -370,14 +373,17 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         Accel = (JetVelocity - PreviousVelocity) / DeltaTime;
     }
 
-    const FVector LateralAccel = Accel - (FVector::DotProduct(Accel, JetForwardVector) * JetForwardVector);
-    const float LateralAccelMag = LateralAccel.Size();
-    const float TargetG = 1.0f + (LateralAccelMag / 980.0f);
+    const FVector Gravity = FVector(0.0f, 0.0f, -980.0f);
+    const FVector ProperAccel = Accel - Gravity;
+    const float LoadFactor = FVector::DotProduct(ProperAccel, JetUpVector) / 980.0f;
+    const float TargetG = LoadFactor;
     SmoothedGForce = bHasValidDt ? FMath::FInterpTo(SmoothedGForce, TargetG, DeltaTime, 6.0f) : TargetG;
-    SmoothedGForce = FMath::Clamp(SmoothedGForce, 0.0f, 12.0f);
+    SmoothedGForce = FMath::Clamp(SmoothedGForce, -3.0f, 12.0f);
     AsyncOutput.AppliedGForce = SmoothedGForce;
 
-    const float TurnRateRad = (Speed > 1.0f) ? (LateralAccelMag / Speed) : 0.0f;
+    const FVector LateralProperAccel = ProperAccel - (FVector::DotProduct(ProperAccel, JetForwardVector) * JetForwardVector);
+    const float LateralProperAccelMag = LateralProperAccel.Size();
+    const float TurnRateRad = (Speed > 1.0f) ? (LateralProperAccelMag / Speed) : 0.0f;
     AsyncOutput.TurnRateDeg = FMath::RadiansToDegrees(TurnRateRad);
 
 
