@@ -499,16 +499,12 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
             AsyncInput->MaxAngularAccel,
             AsyncInput->TorqueControlMethod
         );
-        /*
-        if (!TorqueForce.IsZero() && !TorqueForce.ContainsNaN())
-        {
-            RigidParticle->AddTorque(Chaos::FVec3(TorqueForce));
-        }
-        */
+
         if (TorqueForce.SizeSquared() > UE_SMALL_NUMBER && !TorqueForce.ContainsNaN())
         {
             RigidParticle->AddTorque(TorqueForce, true);
         }
+
     }
 }
 
