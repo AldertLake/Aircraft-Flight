@@ -222,3 +222,44 @@ struct FFlapsEffects {
     FFlapSetting Custom;
 };
 //For structs & enums used in both C++ and Blueprints
+
+// STRUCT TO STORE TORQUE INFORMATIONS
+struct FTorqueSettings {
+    FQuat R;
+    FVector I;
+    FVector CurrentAngularVel;
+    float Pitch;
+    float Roll;
+    float Yaw;
+    float DF;
+    float PitchInt;
+    float RollInt;
+    float YawInt;;
+    float MaxPitchRate;
+    float MaxRollRate;
+    float MaxYawRate;
+    float RateResponse;
+    float MaxAngularAccel;
+    ETorqueControlMethod TorqueControlMethod;
+};
+
+
+/*
+
+    FQuat R,
+    Chaos::FVec3 I,
+    Chaos::FVec3 CurrentAngularVel,
+    float Pitch,
+    float Roll,
+    float Yaw,
+    float DF,
+    float PitchInt,
+    float RollInt,
+    float YawInt,
+    float MaxPitchRate,
+    float MaxRollRate,
+    float MaxYawRate,
+    float RateResponse,
+    float MaxAngularAccel,
+    ETorqueControlMethod TorqueControlMethod
+    */

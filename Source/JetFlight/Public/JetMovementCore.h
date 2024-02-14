@@ -523,4 +523,6 @@ protected:
     /** Replicated animation data updated by the physics thread. */
     UPROPERTY(Replicated, BlueprintReadWrite, Category = "Animation", Transient)
     FJetAnimData JetAnimData;
+
+
 };
