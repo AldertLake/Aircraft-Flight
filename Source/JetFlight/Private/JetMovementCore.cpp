@@ -11,9 +11,6 @@
 #include "PBDRigidsSolver.h"
 #include "Chaos/PhysicsObjectInternalInterface.h"
 
-// ----------------------------------------------------------------------------------
-//                               MAIN ACTOR CLASS
-// ----------------------------------------------------------------------------------
 
 AJetMovementCore::AJetMovementCore()
 {
@@ -112,17 +109,29 @@ void AJetMovementCore::Tick(float DeltaTime)
 
     if (!JetMesh) return;
 
-    // --- 1. LOCAL INTERPOLATION (Keep Existing) ---
     if (bInterpolateThrottle)
     {
-        Throttle = FMath::FInterpTo(Throttle, TargetThrottle, DeltaTime, ThrottleInterpolationSpeed);
+        Throttle = FMath::FInterpConstantTo(Throttle, TargetThrottle, DeltaTime, ThrottleInterpolationSpeed);
     }
     else
     {
         Throttle = TargetThrottle;
     }
 
-    // APPLY PHYSICS ON SERVER ONLY
+    auto AssignRotationInput = [&](float& Out, bool bAffected, float In)
+        {
+            Out = (bRotationFactorEnabled && bAffected) ? ApplyRotationFactor(In) : In;
+        };
+
+    AssignRotationInput(PlayerInput.PitchInput, AffectedRotations.AffectPitch, PitchInput);
+    AssignRotationInput(PlayerInput.RollInput, AffectedRotations.AffectRoll, RollInput);
+    AssignRotationInput(PlayerInput.YawInput, AffectedRotations.AffectYaw, YawInput);
+
+    // Throttle & brake
+    PlayerInput.ThrottleInput = Throttle;
+    PlayerInput.BrakeInput = BrakeInput;
+
+
     if (HasAuthority()) {
         SendDataToPhysicsThread();
         ReceiveDataFromPhysicsThread();
@@ -140,7 +149,6 @@ void AJetMovementCore::EnableFlightWheels(bool bEnable)
     FVector SavedLinearVel = FVector::ZeroVector;
     FVector SavedAngularVel = FVector::ZeroVector;
 
-    // Cache velocities to prevent loss during state recreation
     if (PrimComp)
     {
         SavedLinearVel = PrimComp->GetPhysicsLinearVelocity();
@@ -149,14 +157,11 @@ void AJetMovementCore::EnableFlightWheels(bool bEnable)
 
     if (DefaultWheelClasses.Num() != ChaosWheeledVehicleComponent->WheelSetups.Num()) return;
 
-    // Swap wheel classes
     for (int32 i = 0; i < ChaosWheeledVehicleComponent->WheelSetups.Num(); i++)
     {
-        // Fixed C2445 Ambiguity: Explicitly get the UClass* from the TSubclassOf to match types
         ChaosWheeledVehicleComponent->WheelSetups[i].WheelClass = bEnable ? UFlightWheel::StaticClass() : DefaultWheelClasses[i].Get();
     }
 
-    // Safety: Clear physics object reference before recreation to avoid stale pointers
     if (PhysicsJetAsync)
     {
         PhysicsJetAsync->PhysicsObject = nullptr;
@@ -164,14 +169,12 @@ void AJetMovementCore::EnableFlightWheels(bool bEnable)
 
     ChaosWheeledVehicleComponent->RecreatePhysicsState();
 
-    // Restore velocities
     if (PrimComp)
     {
         PrimComp->SetPhysicsLinearVelocity(SavedLinearVel);
         PrimComp->SetPhysicsAngularVelocityInDegrees(SavedAngularVel);
     }
 
-    // Re-bind physics object
     if (PhysicsJetAsync && JetMesh)
     {
         PhysicsJetAsync->PhysicsObject = JetMesh->GetPhysicsObjectByName(NAME_None);

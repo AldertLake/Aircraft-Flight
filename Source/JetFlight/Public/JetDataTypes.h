@@ -66,22 +66,6 @@ struct FAltitudeRange {
 };
 
 UENUM(BlueprintType)
-enum class EPhysRepMode : uint8
-{
-    //Simulate physics only on the server (clients get result at the end).
-    Server     UMETA(DisplayName = "Server Only (Recommanded)"),
-    //Simulate physics on both clients & server.
-    Local UMETA(DisplayName = "Local Client")
-};
-
-UENUM(BlueprintType)
-enum class ECameraMode : uint8
-{
-    FirstPerson     UMETA(DisplayName = "First Person"),
-    ThirdPerson UMETA(DisplayName = "Third Person")
-};
-
-UENUM(BlueprintType)
 enum class EFlapMode : uint8
 {
     //Maximuim Speed & Drag With Lowest Lift (Used For Combat/Cruise/Flight).
@@ -203,7 +187,6 @@ struct FFlapSetting {
 };
 
 
-
 USTRUCT(BlueprintType)
 struct FFlapsEffects {
 
@@ -221,45 +204,15 @@ struct FFlapsEffects {
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flaps Multiplier")
     FFlapSetting Custom;
 };
-//For structs & enums used in both C++ and Blueprints
 
-// STRUCT TO STORE TORQUE INFORMATIONS
-struct FTorqueSettings {
-    FQuat R;
-    FVector I;
-    FVector CurrentAngularVel;
-    float Pitch;
-    float Roll;
-    float Yaw;
-    float DF;
-    float PitchInt;
-    float RollInt;
-    float YawInt;;
-    float MaxPitchRate;
-    float MaxRollRate;
-    float MaxYawRate;
-    float RateResponse;
-    float MaxAngularAccel;
-    ETorqueControlMethod TorqueControlMethod;
+// STRCUTRE THAT STORE BASIC INPUT
+struct FJetPhysicsInput {
+
+    float ThrottleInput;
+    float PitchInput;
+    float RollInput;
+    float YawInput;
+
+    float BrakeInput;
 };
 
-
-/*
-
-    FQuat R,
-    Chaos::FVec3 I,
-    Chaos::FVec3 CurrentAngularVel,
-    float Pitch,
-    float Roll,
-    float Yaw,
-    float DF,
-    float PitchInt,
-    float RollInt,
-    float YawInt,
-    float MaxPitchRate,
-    float MaxRollRate,
-    float MaxYawRate,
-    float RateResponse,
-    float MaxAngularAccel,
-    ETorqueControlMethod TorqueControlMethod
-    */

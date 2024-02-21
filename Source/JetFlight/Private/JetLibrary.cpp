@@ -109,6 +109,10 @@ bool AJetMovementCore::AreFlightWheelsEnabled() const {
     return bIsFlightWheelsEnabled;
 }
 
+bool AJetMovementCore::AreWheelsRetracted() const {
+    return bAreWheelsRetracted;
+}
+
 float AJetMovementCore::GetJetForwardSpeed() const
 {
     if (!JetMesh) return 0.0f;
@@ -149,6 +153,11 @@ bool AJetMovementCore::IsJetStalling() const
 float AJetMovementCore::GetJetStallAlpha() const
 {
     return StallAlpha;
+}
+
+float AJetMovementCore::GetAppliedGForce() const
+{
+    return AppliedGForce;
 }
 
 bool AJetMovementCore::GetJetEngineState() const {

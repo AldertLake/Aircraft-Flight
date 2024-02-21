@@ -13,19 +13,20 @@ enum class ETorqueControlMethod : uint8
     AdvancedTorque UMETA(DisplayName = "Advanced Torque"),
 };
 
-// ----------------------------------------------------------------------------------
-//                            ASYNC PHYSICS INPUT/OUTPUT
-// ----------------------------------------------------------------------------------
-
 struct FJetAsyncInput : public Chaos::FSimCallbackInput
 {
+
+    /*
     // Player Inputs
     float ThrottleInput;
     float AirBrakeInput;
     float YawInput;
     float RollInput;
     float PitchInput;
+    */
     float DampingFactor;
+
+    FJetPhysicsInput PlayerInput;
 
     // Configs
     float ThrustPower;
@@ -53,11 +54,13 @@ struct FJetAsyncInput : public Chaos::FSimCallbackInput
 
     void Reset()
     {
+        /*
         ThrottleInput = 0.0f;
         AirBrakeInput = 0.0f;
         YawInput = 0.0f;
         RollInput = 0.0f;
         PitchInput = 0.0f;
+        */
         DampingFactor = 0.0f;
 
         ThrustPower = 0.0f;
@@ -106,9 +109,6 @@ struct FJetAsyncOutput : public Chaos::FSimCallbackOutput
     }
 };
 
-// ----------------------------------------------------------------------------------
-//                               PHYSICS CALLBACK
-// ----------------------------------------------------------------------------------
 
 class FPhysicsJetAsync : public Chaos::TSimCallbackObject<FJetAsyncInput, FJetAsyncOutput,
     (Chaos::ESimCallbackOptions::Presimulate | Chaos::ESimCallbackOptions::PhysicsObjectUnregister)>
@@ -133,33 +133,13 @@ public:
     float CalculateThrust_Internal(float ThrustPower, float Mass);
     float CalculateAOA_Internal(FVector Velocity, FVector ForwardVector, FVector UpVector);
     float CalculateLift_Internal(float MaxLiftForce, float Speed, float LiftMultiplier, const FRichCurve& LiftCurve, float AOA);
-    FVector CalculateTorques_Internal(
-        FQuat R,
-        Chaos::FVec3 I,
-        Chaos::FVec3 CurrentAngularVel,
-        float Pitch,
-        float Roll,
-        float Yaw,
-        float DF,
-        float PitchInt,
-        float RollInt,
-        float YawInt,
-        float MaxPitchRate,
-        float MaxRollRate,
-        float MaxYawRate,
-        float RateResponse,
-        float MaxAngularAccel,
-        ETorqueControlMethod TorqueControlMethod
-    );
+    FVector CalculateTorques_Internal(const FJetAsyncInput* Input);
 };
 
 class UJetAnimationInstance;
 class UChaosWheeledVehicleMovementComponent;
 class UChaosVehicleWheel;
 
-// ----------------------------------------------------------------------------------
-//                               MAIN ACTOR CLASS
-// ----------------------------------------------------------------------------------
 
 UCLASS()
 class JETFLIGHT_API AJetMovementCore : public AWheeledVehiclePawn
@@ -180,63 +160,117 @@ public:
 
     // ... (Inputs) ...
 protected:
+    /*
     UFUNCTION(BlueprintCallable, Server, Reliable, Category = "Jet Flight Plugin|Input")
     void SetThrottleInput(float input);
+    */
 
-    UFUNCTION(BlueprintNativeEvent, Category = "Jet Input Functions")
-    float ApplyRotationFactor(float Input) const;
 
-    UFUNCTION(BlueprintCallable, Server, Reliable, Category = "Jet Flight Plugin|Input")
-    void SetPitchInput(float Input);
-
-    UFUNCTION(BlueprintCallable, Server, Reliable, Category = "Jet Flight Plugin|Input")
-    void SetRollInput(float Input);
-
-    UFUNCTION(BlueprintCallable, Server, Reliable, Category = "Jet Flight Plugin|Input")
-    void SetYawInput(float Input);
-
-    UFUNCTION(BlueprintCallable, Server, Reliable, Category = "Jet Flight Plugin|Input")
-    void SetBrakeInput(float Input);
 
     UFUNCTION(BlueprintCallable, Server, Reliable, Category = "Jet Flight Plugin|Input")
     void SetJetEngineState(bool bEnabled);
 
-    // ... (Events) ...
-    UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions", DisplayName = "On Throttle Input Received")
-    void OnThrottleInputReceived(float Input);
-    UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions", DisplayName = "On Pitch Input Received")
-    void OnPitchInputReceived(float Input);
-    UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions", DisplayName = "On Roll Input Received")
-    void OnRollInputReceived(float Input);
-    UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions", DisplayName = "On Yaw Input Received")
-    void OnYawInputReceived(float Input);
-    UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions", DisplayName = "On Brake Input Received")
-    void OnBrakeInputReceived(float Input);
-    UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions", DisplayName = "On Engine State Changed")
-    void OnEngineStateChanged(bool bEnabled);
 
-private:
+    // LOCAL INPUT
+    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input") void SetLandingWheelsState(bool bRetracted);
+    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input") void SetBrakeInput(float Input);
+    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input")void SetPitchInput(float Input);
+    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input")void SetYawInput(float Input);
+    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input")void SetRollInput(float Input);
+
+
+    // SEND INPUT TO THE SERVER (AUTORITY)
+    UFUNCTION(Server, Reliable) void Server_SetLandingWheelsState(bool bRetracted);
+    UFUNCTION(Server, Unreliable) void Server_SetBrakeInput(float Input);
+    UFUNCTION(Server, Unreliable) void Server_SetPitchInput(float Input);
+    UFUNCTION(Server, Unreliable) void Server_SetRollInput(float Input);
+    UFUNCTION(Server, Unreliable) void Server_SetYawInput(float Input);
+
+
+    // ON REP INPUT
+    UFUNCTION() void OnRep_AreWheelsRetracted();
+    UFUNCTION() void OnRep_BrakeInput();
+    UFUNCTION() void OnRep_PitchInput();
+    UFUNCTION() void OnRep_RollInput();
+    UFUNCTION() void OnRep_YawInput();
+
+
+    // INPUT VARIABLES
+    UPROPERTY(ReplicatedUsing = OnRep_BrakeInput) float BrakeInput = 0.0f;
+    UPROPERTY(ReplicatedUsing = OnRep_AreWheelsRetracted) bool bAreWheelsRetracted;
+    UPROPERTY(ReplicatedUsing = OnRep_YawInput) float YawInput = 0.0f;
+    UPROPERTY(ReplicatedUsing = OnRep_RollInput) float RollInput = 0.0f;
+    UPROPERTY(ReplicatedUsing = OnRep_PitchInput) float PitchInput = 0.0f;
+
+
+
+
+    // EVENTS HELPERS USED IN BLUEPRINT - Executed on ALL machines (Server + Owning Client + Remote Clients)
+    UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnThrottleInputReceived(float Input);
+    UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnPitchInputReceived(float Input);
+    UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnRollInputReceived(float Input);
+    UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnYawInputReceived(float Input);
+    UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnBrakeInputReceived(float Input);
+    UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnEngineStateChanged(bool bEnabled);
+    UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnWheelsStatueChanged(bool bRetracted);
+
+
+
+
+
+
+
+
+
+
+
+
+
+    FJetPhysicsInput PlayerInput;
+
     float Throttle = 0.0f;
 
-    /** Target throttle value replicated to the physics thread. */
+    UPROPERTY(Replicated) float ThrottleInput; /* Raw Throttle Input */
+
+    // 1. PUBLIC API
+    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input")
+    void SetThrottleInput(float Input);
+
+    // 2. REPLICATED VARIABLE (The "Lever")
+    UPROPERTY(ReplicatedUsing = OnRep_TargetThrottle, BlueprintReadOnly, Category = "Jet Flight Plugin|State")
+    float TargetThrottle;
+
+    // 3. REP NOTIFIER
+    UFUNCTION()
+    void OnRep_TargetThrottle();
+
+    // 4. SERVER RPC (Reliable is okay here if clicks aren't too spammy, otherwise Unreliable)
+    UFUNCTION(Server, Reliable, WithValidation)
+    void Server_SetThrottleInput(float Input);
+
+
+    UFUNCTION(BlueprintNativeEvent, Category = "Jet Input Functions") float ApplyRotationFactor(float Input) const;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+private:
+    /*
+    float Throttle = 0.0f;
+
     UPROPERTY(Replicated)
     float TargetThrottle = 0.0f;
-
-    /** Replicated yaw input (-1 to 1). */
-    UPROPERTY(Replicated)
-    float YawInput = 0.0f;
-
-    /** Replicated roll input (-1 to 1). */
-    UPROPERTY(Replicated)
-    float RollInput = 0.0f;
-
-    /** Replicated pitch input (-1 to 1). */
-    UPROPERTY(Replicated)
-    float PitchInput = 0.0f;
-
-    /** Replicated brake/airbrake input (0 to 1). */
-    UPROPERTY(Replicated)
-    float BrakeInput = 0.0f;
+    */
 
 public:
     UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
@@ -263,11 +297,10 @@ public:
     UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
     bool GetJetEngineState() const;
 
-protected:
-    /** Current G-force value for camera and UI usage. */
-    UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Camera Properties")
-    float AppliedGForce = 0.0f;
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    bool AreWheelsRetracted() const;
 
+protected:
     /** Additional drag applied based on lift-induced G load. */
     UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Camera Properties")
     float InducedDragMultiplier = 1.0f;
@@ -275,22 +308,6 @@ protected:
     /** How fast drag responds to changes in throttle/airbrake input (units/sec). */
     UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Camera Properties")
     float DragInterpolationSpeed = 1.0f;
-
-    /** Skip roll while aligning the camera. */
-    UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Camera Properties")
-    bool bSkipCameraRoll = false;
-
-    /** Current camera mode (first/third person). */
-    UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Camera Properties")
-    ECameraMode CameraMode = ECameraMode::ThirdPerson;
-
-    /** Allow switching to first-person camera. */
-    UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Camera Properties")
-    bool bSupportFirstPerson = true;
-
-    /** Allow switching to third-person camera. */
-    UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Camera Properties")
-    bool bSupportThirdPerson = true;
 
     // ----------------------------------- THRUST PROPERTIES ----------------------------------- //
 protected:
@@ -442,6 +459,8 @@ private:
     float SlipAngleDeg = 0.0f;
     float StallAlpha = 0.0f;
     bool bIsStalling = false;
+    float AppliedGForce = 0.0f;
+
 
     UPROPERTY(Replicated)
     bool bIsEngineOn = false;
@@ -487,15 +506,13 @@ public:
     float GetJetStallAlpha() const;
 
     UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    float GetAppliedGForce() const;
+
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
     FJetAnimData GetJetLocalAnimationData() const;
 
 protected:
-    UFUNCTION(BlueprintCallable, Category = "Jet|Movement")
     void EnableFlightWheels(bool bEnable);
-
-    /** Whether landing gear is currently retracted. */
-    UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Jet|State")
-    bool bAreWheelsRetracted;
 
     // ------------------------- DEBUG ------------------------- //
 protected:
@@ -507,7 +524,8 @@ protected:
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Optimization")
     FLinearColor DebugColor;
 
-    UFUNCTION(BlueprintCallable, Category = "Debug Tools")
+    /** I use this function to print, it will not print if EnableDebugMode is not true*/
+    UFUNCTION(BlueprintCallable, Category = "Optimization")
     void PrintError(FString ErrorText);
 
     // ------------------------------ JET ANIMATION ------------------------------ //

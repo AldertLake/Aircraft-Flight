@@ -10,6 +10,7 @@ void AJetMovementCore::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
     DOREPLIFETIME(AJetMovementCore, TargetThrottle);
+    DOREPLIFETIME(AJetMovementCore, ThrottleInput);
     DOREPLIFETIME(AJetMovementCore, YawInput);
     DOREPLIFETIME(AJetMovementCore, RollInput);
     DOREPLIFETIME(AJetMovementCore, PitchInput);

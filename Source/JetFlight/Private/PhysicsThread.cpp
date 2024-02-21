@@ -14,14 +14,10 @@ void AJetMovementCore::SendDataToPhysicsThread() {
 
     if (auto AsyncInput = PhysicsJetAsync->GetProducerInputData_External())
     {
-        // SEND PLAYER INPUT
-        AsyncInput->ThrottleInput = FMath::Clamp(Throttle, 0.0f, 1.0f);
-        AsyncInput->YawInput = YawInput;
-        AsyncInput->RollInput = RollInput;
-        AsyncInput->PitchInput = PitchInput;
-        AsyncInput->DampingFactor = DampingFactor;
-        AsyncInput->AirBrakeInput = FMath::Clamp(FMath::Abs(BrakeInput), 0.0f, 1.0f);
 
+        AsyncInput->PlayerInput = PlayerInput;
+
+        AsyncInput->DampingFactor = DampingFactor;
         // SEND CONFIGURATION
         AsyncInput->ThrustPower = ThrustPower;
         AsyncInput->DragInterpolationSpeed = DragInterpolationSpeed;
@@ -106,47 +102,49 @@ void FPhysicsJetAsync::OnPhysicsObjectUnregistered_Internal(Chaos::FConstPhysics
 
 void FPhysicsJetAsync::OnPreSimulate_Internal()
 {
+
+    // INITIALIZE INPUT VARIABLES
     const FJetAsyncInput* AsyncInput = GetConsumerInput_Internal();
     FJetAsyncOutput& AsyncOutput = GetProducerOutputData_Internal();
 
     // --- SAFETY CHECKS ---
     if (!AsyncInput || !PhysicsObject) return;
 
-    // Refresh particle handle if changed
-    if (!RigidParticle || PhysicsObject != CachedHandle)
+    // Handle Context Switch or Invalid Particle (Low Frequency Path)
+    if (PhysicsObject != CachedHandle || !RigidParticle)
     {
-        auto Interface = Chaos::FPhysicsObjectInternalInterface::GetWrite();
-        RigidParticle = Interface.GetRigidParticle(PhysicsObject);
         CachedHandle = PhysicsObject;
+        RigidParticle = Chaos::FPhysicsObjectInternalInterface::GetWrite().GetRigidParticle(PhysicsObject);
 
         if (!RigidParticle) return;
+
         RigidParticle->SetSleepType(Chaos::ESleepType::NeverSleep);
 
-        // Reset tracking variables
-        const float BaseDrag = FMath::Lerp(
-            AsyncInput->MinDragCoefficient,
-            AsyncInput->MaxDragCoefficient,
-            AsyncInput->ThrottleInput
-        );
-        if (!FMath::IsFinite(SmoothedDragCoeff) || SmoothedDragCoeff <= 0.0f)
+        // Initialize State
+        if (SmoothedDragCoeff <= 0.0f || !FMath::IsFinite(SmoothedDragCoeff))
         {
-            SmoothedDragCoeff = BaseDrag;
+            SmoothedDragCoeff = FMath::Lerp(AsyncInput->MinDragCoefficient, AsyncInput->MaxDragCoefficient, AsyncInput->PlayerInput.ThrottleInput);
         }
         PreviousVelocity = RigidParticle->GetV();
     }
 
-    // Critical Nan Check - Abort if simulation is corrupt
+    // Critical NaN Check (Perform last to avoid unnecessary reads on invalid state)
     if (RigidParticle->GetV().ContainsNaN() || RigidParticle->GetR().ContainsNaN()) return;
 
     // --- DATA CACHING ---
     const float DeltaTime = GetDeltaTime_Internal();
     const bool bShouldRunPhysics = AsyncInput->ShouldRunPhysics;
 
+
     // Inputs
-    const float ThrottleInput = FMath::Clamp(AsyncInput->ThrottleInput, 0.0f, 1.0f);
-    const float YawInput = AsyncInput->YawInput;
-    const float RollInput = AsyncInput->RollInput;
-    const float PitchInput = AsyncInput->PitchInput;
+    const float ThrottleInput = FMath::Clamp(AsyncInput->PlayerInput.ThrottleInput, 0.0f, 1.0f);
+    const float YawInput = AsyncInput->PlayerInput.YawInput;
+    const float RollInput = AsyncInput->PlayerInput.RollInput;
+    const float PitchInput = AsyncInput->PlayerInput.PitchInput;
+    const float BrakeInput = AsyncInput->PlayerInput.BrakeInput;
+
+
+
     const float SideSlipIntensity = FMath::Max<float>(0.0f, AsyncInput->SideSlipIntensity);
     const float StallAOA = FMath::Max<float>(0.0f, AsyncInput->StallAOA);
 
@@ -265,7 +263,7 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
             0.0f,
             FMath::Lerp(AsyncInput->MinDragCoefficient, AsyncInput->MaxDragCoefficient, ThrottleInput)
         );
-        const float AirBrakeInput = FMath::Clamp(FMath::Abs(AsyncInput->AirBrakeInput), 0.0f, 1.0f);
+        const float AirBrakeInput = FMath::Clamp(FMath::Abs(BrakeInput), 0.0f, 1.0f);
         const float AirBrakeDrag = AirBrakeInput * AsyncInput->AirBrakeIntensity;
 
         // Induced Drag (turning energy bleed) scaled off turn rate to avoid random spikes.
@@ -294,24 +292,7 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
     // -----------------------------------------------------------------
     if (bShouldRunPhysics)
     {
-        const FVector TorqueForce = CalculateTorques_Internal(
-            JetRotation,
-            RigidParticle->I(),
-            RigidParticle->GetW(),
-            PitchInput,
-            RollInput,
-            YawInput,
-            AsyncInput->DampingFactor,
-            AsyncInput->PitchIntensity,
-            AsyncInput->RollIntensity,
-            AsyncInput->YawIntensity,
-            AsyncInput->MaxPitchRate,
-            AsyncInput->MaxRollRate,
-            AsyncInput->MaxYawRate,
-            AsyncInput->RateResponse,
-            AsyncInput->MaxAngularAccel,
-            AsyncInput->TorqueControlMethod
-        );
+        const FVector TorqueForce = CalculateTorques_Internal(AsyncInput);
 
         if (TorqueForce.SizeSquared() > UE_SMALL_NUMBER && !TorqueForce.ContainsNaN())
         {
@@ -356,76 +337,68 @@ float FPhysicsJetAsync::CalculateLift_Internal(float MaxLiftForce, float Speed, 
     return LiftCurve.Eval(AOA) * ClampedBase;
 }
 
-FVector FPhysicsJetAsync::CalculateTorques_Internal(
-    FQuat R,
-    Chaos::FVec3 I,
-    Chaos::FVec3 CurrentAngularVel,
-    float Pitch,
-    float Roll,
-    float Yaw,
-    float DF,
-    float PitchInt,
-    float RollInt,
-    float YawInt,
-    float MaxPitchRate,
-    float MaxRollRate,
-    float MaxYawRate,
-    float RateResponse,
-    float MaxAngularAccel,
-    ETorqueControlMethod TorqueControlMethod
-)
+FVector FPhysicsJetAsync::CalculateTorques_Internal(const FJetAsyncInput* Input)
 {
-    // 1. Get Local Angular Velocity
-    Chaos::FVec3 LocalAngularVel = R.UnrotateVector(CurrentAngularVel);
+    if (!RigidParticle) return FVector::ZeroVector;
 
-    // Sanitize to prevent NaN propagation
+    // GET PLAYER INPUT 
+    const FJetPhysicsInput PlayerInput = Input->PlayerInput;
+
+    // 1. Get Local Angular Velocity
+    Chaos::FVec3 LocalAngularVel = RigidParticle->GetR().UnrotateVector(RigidParticle->GetW());
+
+    // Sanitize
     if (LocalAngularVel.ContainsNaN())
     {
         LocalAngularVel = Chaos::FVec3(0.0f);
     }
 
     Chaos::FVec3 LocalAccel = Chaos::FVec3(0.0f);
-    if (TorqueControlMethod == ETorqueControlMethod::SimpleTorque)
+
+    // Using Input-> properties directly
+    if (Input->TorqueControlMethod == ETorqueControlMethod::SimpleTorque)
     {
-        // Simple torque: acceleration directly from input
+        // Simple torque
         LocalAccel = Chaos::FVec3(
-            Roll * RollInt,
-            Pitch * PitchInt,
-            Yaw * YawInt
+            PlayerInput.RollInput * Input->RollIntensity,
+            PlayerInput.PitchInput * Input->PitchIntensity,
+            PlayerInput.YawInput * Input->YawIntensity
         );
     }
     else
     {
-        // Advanced torque: rate-based control
-        const float RollRateRad = FMath::DegreesToRadians(MaxRollRate) * Roll * RollInt;
-        const float PitchRateRad = FMath::DegreesToRadians(MaxPitchRate) * Pitch * PitchInt;
-        const float YawRateRad = FMath::DegreesToRadians(MaxYawRate) * Yaw * YawInt;
+        // Advanced torque
+        const float RollRateRad = FMath::DegreesToRadians(Input->MaxRollRate) * PlayerInput.RollInput *Input->RollIntensity;
+        const float PitchRateRad = FMath::DegreesToRadians(Input->MaxPitchRate) * PlayerInput.PitchInput * Input->PitchIntensity;
+        const float YawRateRad = FMath::DegreesToRadians(Input->MaxYawRate) * PlayerInput.YawInput * Input->YawIntensity;
+
         const Chaos::FVec3 DesiredRate(RollRateRad, PitchRateRad, YawRateRad);
+        const float InputMag = FMath::Max3(FMath::Abs(PlayerInput.RollInput), FMath::Abs(PlayerInput.PitchInput), FMath::Abs(PlayerInput.YawInput));
 
-        const float InputMag = FMath::Max3(FMath::Abs(Roll), FMath::Abs(Pitch), FMath::Abs(Yaw));
-        const bool bHasInput = InputMag > 0.05f;
-
-        if (bHasInput)
+        if (InputMag > 0.05f)
         {
-            LocalAccel = (DesiredRate - LocalAngularVel) * RateResponse;
+            LocalAccel = (DesiredRate - LocalAngularVel) * Input->RateResponse;
         }
     }
 
-    // 4. Apply Damping (Stabilization)
-    LocalAccel -= LocalAngularVel * DF;
+    // 4. Apply Damping
+    LocalAccel -= LocalAngularVel * Input->DampingFactor;
 
-    if (TorqueControlMethod == ETorqueControlMethod::AdvancedTorque)
+    if (Input->TorqueControlMethod == ETorqueControlMethod::AdvancedTorque)
     {
-        // 5. Clamp Angular Acceleration for Arcade Stability
-        const float MaxAccelRad = FMath::DegreesToRadians(MaxAngularAccel);
+        // 5. Clamp
+        const float MaxAccelRad = FMath::DegreesToRadians(Input->MaxAngularAccel);
         LocalAccel.X = FMath::Clamp(LocalAccel.X, -MaxAccelRad, MaxAccelRad);
         LocalAccel.Y = FMath::Clamp(LocalAccel.Y, -MaxAccelRad, MaxAccelRad);
         LocalAccel.Z = FMath::Clamp(LocalAccel.Z, -MaxAccelRad, MaxAccelRad);
     }
 
     // 6. Calculate Torque: Tau = I * Alpha
-    Chaos::FVec3 LocalTorque = LocalAccel * I;
+    // Accessing RigidParticle directly for Inertia
+    Chaos::FVec3 LocalTorque = LocalAccel * RigidParticle->I();
 
     // 7. Transform back to World Space
-    return R.RotateVector(LocalTorque);
+    return RigidParticle->GetR().RotateVector(LocalTorque);
+
+    
 }
