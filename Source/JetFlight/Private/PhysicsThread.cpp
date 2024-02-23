@@ -38,11 +38,11 @@ void AJetMovementCore::SendDataToPhysicsThread() {
         AsyncInput->ShouldRunPhysics = bIsEngineOn;
 
         // SEND FLAP MODE CONFIGURATION
-        const FFlapSetting& Current = (FlapMode == EFlapMode::FlapRetracted) ? FlapsEffectsOnJet.RetractedFlaps :
-            (FlapMode == EFlapMode::FlapExtended) ? FlapsEffectsOnJet.ExtandedFlaps :
+        const FFlapSetting& Current = (FlapsState.Mode == EFlapMode::FlapRetracted) ? FlapsEffectsOnJet.RetractedFlaps :
+            (FlapsState.Mode == EFlapMode::FlapExtended) ? FlapsEffectsOnJet.ExtandedFlaps :
             FlapsEffectsOnJet.Custom;
 
-        const float FlapAlpha = (FlapMode == EFlapMode::FlapCustom) ? CustomFlap : 1.0f;
+        const float FlapAlpha = (FlapsState.Mode == EFlapMode::FlapCustom) ? FlapsState.Level : 1.0f;
 
         if (Current.LiftProperties.LiftCurve)
         {

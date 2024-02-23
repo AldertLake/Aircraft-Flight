@@ -113,7 +113,7 @@ void AJetMovementCore::SetThrottleInput_Implementation(float input) {
 }
 */
 
-
+/*
 void AJetMovementCore::SetJetEngineState_Implementation(bool bEnabled) {
 
     if (bEnabled)
@@ -125,7 +125,9 @@ void AJetMovementCore::SetJetEngineState_Implementation(bool bEnabled) {
         }
 
         bIsEngineOn = true;
+        if (bBrakeOnEngineOff) {
         GetVehicleMovementComponent()->SetHandbrakeInput(false);
+        }
         PrintError("Engine turned ON Succesfully");
         OnEngineStateChanged(true);
         return;
@@ -144,11 +146,193 @@ void AJetMovementCore::SetJetEngineState_Implementation(bool bEnabled) {
     }
 
     bIsEngineOn = false;
+    if (bBrakeOnEngineOff){
     GetVehicleMovementComponent()->SetHandbrakeInput(true);
+    }
     OnEngineStateChanged(false);
     PrintError("Jet Engine turned OFF Succesfully");
 }
+*/
 
+
+
+
+
+void AJetMovementCore::SetFlapsMode(EFlapMode Mode)
+{
+    if (!HasAuthority())
+    {
+        Server_SetFlapsMode(Mode);
+        return;
+    }
+
+    if (FlapsState.Mode != Mode)
+    {
+        FlapsState.Mode = Mode;
+
+        // Auto-adjust level if not custom
+        if (FlapsState.Mode != EFlapMode::FlapCustom)
+        {
+            switch (Mode)
+            {
+            case EFlapMode::FlapRetracted:
+                FlapsState.Level = 0.0f;
+                break;
+            case EFlapMode::FlapExtended:
+                FlapsState.Level = 1.0f;
+                break;
+            default:
+                FlapsState.Level = 0.0f;
+                break;
+            }
+        }
+
+        OnRep_FlapsState(); // Manual fire for Server
+    }
+}
+
+void AJetMovementCore::Server_SetFlapsMode_Implementation(EFlapMode Mode)
+{
+    SetFlapsMode(Mode);
+}
+
+bool AJetMovementCore::Server_SetFlapsMode_Validate(EFlapMode Mode)
+{
+    return true;
+}
+
+// ==========================================
+//            CUSTOM FLAPS LEVEL
+// ==========================================
+
+void AJetMovementCore::SetCustomFlapsLevel(float Level, bool bApplyMode)
+{
+    if (!HasAuthority())
+    {
+        Server_SetCustomFlapsLevel(Level, bApplyMode);
+        return;
+    }
+
+    bool bChanged = false;
+    const float ClampedLevel = FMath::Clamp(Level, 0.0f, 1.0f);
+
+    // Update Mode if requested
+    if (bApplyMode && FlapsState.Mode != EFlapMode::FlapCustom)
+    {
+        FlapsState.Mode = EFlapMode::FlapCustom;
+        bChanged = true;
+    }
+
+    // Update Level
+    if (FlapsState.Level != ClampedLevel)
+    {
+        FlapsState.Level = ClampedLevel;
+        bChanged = true;
+    }
+
+    // Fire events if anything changed
+    if (bChanged)
+    {
+        OnRep_FlapsState(); // Manual fire for Server
+    }
+}
+
+void AJetMovementCore::Server_SetCustomFlapsLevel_Implementation(float Level, bool bApplyMode)
+{
+    SetCustomFlapsLevel(Level, bApplyMode);
+}
+
+bool AJetMovementCore::Server_SetCustomFlapsLevel_Validate(float Level, bool bApplyMode)
+{
+    return true;
+}
+
+// ==========================================
+//               REP NOTIFY
+// ==========================================
+
+void AJetMovementCore::OnRep_FlapsState()
+{
+    // Fires EXACTLY ONCE on clients with perfectly synced Mode and Level
+    OnFlapsModeChanged(FlapsState.Mode, FlapsState.Level);
+}
+
+
+
+
+
+
+
+
+
+// 1. PUBLIC ENTRY POINT & SERVER LOGIC
+void AJetMovementCore::SetJetEngineState(bool bEnabled)
+{
+    // A. CLIENT: Send Request
+    if (!HasAuthority())
+    {
+        Server_SetJetEngineState(bEnabled);
+        return;
+    }
+
+    // B. SERVER: Validate and Update State
+    if (bEnabled)
+    {
+        if (bIsEngineOn)
+        {
+            PrintError("Engine already ON");
+            return;
+        }
+
+        bIsEngineOn = true;
+        PrintError("Engine turned ON Succesfully");
+    }
+    else
+    {
+        if (!bIsEngineOn)
+        {
+            PrintError("Engine already OFF");
+            return;
+        }
+
+        if (!FMath::IsNearlyZero(TargetThrottle))
+        {
+            PrintError("Cannot turn engine OFF while Throttle Is Not Null");
+            return;
+        }
+
+        bIsEngineOn = false;
+        PrintError("Jet Engine turned OFF Succesfully");
+    }
+
+    // C. SERVER: Manually trigger the RepNotify to update itself
+    OnRep_IsEngineOn();
+}
+
+// 2. SERVER RPC IMPLEMENTATION
+void AJetMovementCore::Server_SetJetEngineState_Implementation(bool bEnabled)
+{
+    SetJetEngineState(bEnabled);
+}
+
+bool AJetMovementCore::Server_SetJetEngineState_Validate(bool bEnabled)
+{
+    return true;
+}
+
+// 3. REP NOTIFIER (Executes on EVERY machine: Server + Clients)
+void AJetMovementCore::OnRep_IsEngineOn()
+{
+    // 1. Apply Physical logic (Handbrake)
+    if (bBrakeOnEngineOff && GetVehicleMovementComponent())
+    {
+        // If Engine is ON, Handbrake is FALSE. If Engine is OFF, Handbrake is TRUE.
+        GetVehicleMovementComponent()->SetHandbrakeInput(!bIsEngineOn);
+    }
+
+    // 2. Fire Blueprint Event (Sounds, Particles, UI)
+    OnEngineStateChanged(bIsEngineOn);
+}
 
 
 

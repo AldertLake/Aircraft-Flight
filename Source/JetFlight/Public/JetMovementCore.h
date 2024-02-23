@@ -141,12 +141,13 @@ class UChaosWheeledVehicleMovementComponent;
 class UChaosVehicleWheel;
 
 
-UCLASS()
+UCLASS(Abstract, BlueprintType)
 class JETFLIGHT_API AJetMovementCore : public AWheeledVehiclePawn
 {
     GENERATED_BODY()
 
 public:
+
     AJetMovementCore();
 
     FPhysicsJetAsync* PhysicsJetAsync = nullptr;
@@ -166,9 +167,48 @@ protected:
     */
 
 
-
+    /*
     UFUNCTION(BlueprintCallable, Server, Reliable, Category = "Jet Flight Plugin|Input")
     void SetJetEngineState(bool bEnabled);
+    */
+
+
+    // 2. Replace the two separate variables with one replicated struct
+    UPROPERTY(ReplicatedUsing = OnRep_FlapsState, BlueprintReadWrite, EditAnywhere, Category = "Mesh|Flaps Properties")
+    FFlapState FlapsState;
+
+    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input")
+    void SetFlapsMode(EFlapMode Mode);
+
+    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input")
+    void SetCustomFlapsLevel(float Level, bool bApplyMode);
+
+
+    UFUNCTION()
+    void OnRep_FlapsState();
+
+    // 3. SERVER RPCs
+    UFUNCTION(Server, Reliable, WithValidation)
+    void Server_SetFlapsMode(EFlapMode Mode);
+
+    UFUNCTION(Server, Reliable, WithValidation)
+    void Server_SetCustomFlapsLevel(float Level, bool bApplyMode);
+
+
+
+    /*
+    
+     Current flap mode (retracted, extended, or custom value). 
+    UPROPERTY(ReplicatedUsing = OnRep_FlapsState, BlueprintReadWrite, EditAnywhere, Category = "Mesh|Flaps Properties")
+    EFlapMode FlapsMode = EFlapMode::FlapRetracted;
+     Custom flap blend (0-1) when FlapMode == FlapCustom. 
+    UPROPERTY(ReplicatedUsing = OnRep_FlapsState, EditAnywhere, BlueprintReadWrite, Category = "Mesh|Flaps Properties", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+    float FlapsLevel = 0.0f;
+
+    */
+
+
+
 
 
     // LOCAL INPUT
@@ -214,12 +254,26 @@ protected:
     UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnEngineStateChanged(bool bEnabled);
     UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnWheelsStatueChanged(bool bRetracted);
 
+    UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnFlapsModeChanged(EFlapMode Mode, float Custom);
 
 
 
 
 
+    // 3. REP NOTIFIER (Runs on all clients automatically, manual on server)
+    UFUNCTION()
+    void OnRep_IsEngineOn();
 
+    // 4. SERVER RPC
+    UFUNCTION(Server, Reliable, WithValidation)
+    void Server_SetJetEngineState(bool bEnabled);
+
+    UPROPERTY(ReplicatedUsing = OnRep_IsEngineOn, BlueprintReadOnly, Category = "Jet Flight Plugin|State")
+    bool bIsEngineOn = false;
+
+    // 1. PUBLIC API (Called by Player Input)
+    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input")
+    void SetJetEngineState(bool bEnabled);
 
 
 
@@ -300,13 +354,20 @@ public:
     UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
     bool AreWheelsRetracted() const;
 
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    float GetFlapsLevel() const;
+
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    EFlapMode GetFlapsMode() const;
+
+
 protected:
     /** Additional drag applied based on lift-induced G load. */
-    UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Camera Properties")
+    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Camera Properties")
     float InducedDragMultiplier = 1.0f;
 
     /** How fast drag responds to changes in throttle/airbrake input (units/sec). */
-    UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Camera Properties")
+    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Camera Properties")
     float DragInterpolationSpeed = 1.0f;
 
     // ----------------------------------- THRUST PROPERTIES ----------------------------------- //
@@ -414,24 +475,17 @@ protected:
 
     // ------------------------------ LIFT & DRAG ------------------------------ //
     /** Maximum lift acceleration applied by the lift model (cm/s^2). */
-    UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Mesh|Flaps Properties")
+    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Flaps Properties")
     float MaxLiftAcceleration = 3000.0f;
 
     /** Angle of attack (deg) where stall begins in arcade mode. */
-    UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Mesh|Flaps Properties", meta = (ClampMin = "0.0", UIMin = "0.0"))
+    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Flaps Properties", meta = (ClampMin = "0.0", UIMin = "0.0"))
     float StallAOA = 20.0f;
 
     /** Sea level reference for altitude calculations. */
     UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Flaps Properties")
     float SeaLevel = 0.0f;
 
-    /** Current flap mode (retracted, extended, or custom). */
-    UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Mesh|Flaps Properties")
-    EFlapMode FlapMode = EFlapMode::FlapRetracted;
-
-    /** Custom flap blend (0-1) when FlapMode == FlapCustom. */
-    UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = "Mesh|Flaps Properties", meta = (EditCondition = "FlapMode==EFlapMode::FlapCustom", ClampMin = "0.25", ClampMax = "1.0", UIMin = "0.0", UIMax = "1.0"))
-    float CustomFlap = 0.0f;
 
     /** Lift/drag settings for each flap mode. */
     UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Mesh|Flaps Properties")
@@ -461,9 +515,7 @@ private:
     bool bIsStalling = false;
     float AppliedGForce = 0.0f;
 
-
-    UPROPERTY(Replicated)
-    bool bIsEngineOn = false;
+    bool bBrakeOnEngineOff = true;
 
 public:
     UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")

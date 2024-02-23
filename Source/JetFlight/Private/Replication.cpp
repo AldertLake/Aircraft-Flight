@@ -17,7 +17,15 @@ void AJetMovementCore::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
     DOREPLIFETIME(AJetMovementCore, BrakeInput);
     DOREPLIFETIME(AJetMovementCore, JetAnimData);
     DOREPLIFETIME(AJetMovementCore, bIsEngineOn);
-    DOREPLIFETIME(AJetMovementCore, FlapMode);
-    DOREPLIFETIME(AJetMovementCore, CustomFlap);
+    DOREPLIFETIME(AJetMovementCore, FlapsState);
     DOREPLIFETIME(AJetMovementCore, bAreWheelsRetracted);
+
+    /*
+    DOREPLIFETIME_CONDITION(AJetMovementCore, AOA, COND_OwnerOnly);
+    DOREPLIFETIME_CONDITION(AJetMovementCore, AppliedGForce, COND_OwnerOnly);
+    DOREPLIFETIME_CONDITION(AJetMovementCore, TurnRateDeg, COND_OwnerOnly);
+    DOREPLIFETIME_CONDITION(AJetMovementCore, SlipAngleDeg, COND_OwnerOnly);
+    DOREPLIFETIME_CONDITION(AJetMovementCore, StallAlpha, COND_OwnerOnly);
+    DOREPLIFETIME_CONDITION(AJetMovementCore, bIsStalling, COND_OwnerOnly);
+    */
 }

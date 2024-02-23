@@ -25,6 +25,11 @@ AJetMovementCore::AJetMovementCore()
     NetPriority = 100.f;
     SetPhysicsReplicationMode(EPhysicsReplicationMode::Default);
 
+
+    FlapsState.Mode = EFlapMode::FlapRetracted;
+    FlapsState.Level = 0.f;
+
+
     if (JetMesh) {
         JetMesh->SetSimulatePhysics(true);
         JetMesh->SetEnableGravity(true);
@@ -70,6 +75,7 @@ void AJetMovementCore::BeginPlay()
 {
     Super::BeginPlay();
 
+    //Get Refference To Animation Instacne 
     if (JetMesh)
     {
         JetAnimationInstance = Cast<UJetAnimationInstance>(JetMesh->GetAnimInstance());
@@ -80,6 +86,22 @@ void AJetMovementCore::BeginPlay()
     }
     else {
         PrintError("Jet Mesh Is Not Valid, Reffear To Docs To Setup The Plugin Correctly !");
+    }
+
+    //Match Flaps Level With Default Flap Mode
+    switch (FlapsState.Mode)
+    {
+    case EFlapMode::FlapRetracted:
+        FlapsState.Level = 0.0f;
+        break;
+
+    case EFlapMode::FlapExtended:
+        FlapsState.Level = 1.0f;
+        break;
+
+    default:
+        FlapsState.Level = 0.0f;
+        break;
     }
 }
 

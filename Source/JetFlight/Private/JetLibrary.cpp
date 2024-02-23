@@ -163,3 +163,11 @@ float AJetMovementCore::GetAppliedGForce() const
 bool AJetMovementCore::GetJetEngineState() const {
     return bIsEngineOn;
 }
+
+float AJetMovementCore::GetFlapsLevel() const {
+    return FlapsState.Level;
+}
+
+EFlapMode AJetMovementCore::GetFlapsMode() const {
+    return FlapsState.Mode;
+}

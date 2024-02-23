@@ -205,6 +205,18 @@ struct FFlapsEffects {
     FFlapSetting Custom;
 };
 
+USTRUCT(BlueprintType)
+struct FFlapState
+{
+    GENERATED_BODY()
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, DisplayName = "Flaps Mode")
+    EFlapMode Mode = EFlapMode::FlapRetracted;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, DisplayName = "Custom Level", meta = (ClampMin = "0.0", ClampMax = "1.0", EditCondition = "Mode == EFlapMode::FlapCustom"))
+    float Level = 0.0f;
+};
+
 // STRCUTRE THAT STORE BASIC INPUT
 struct FJetPhysicsInput {
 
