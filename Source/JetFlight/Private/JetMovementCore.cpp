@@ -20,9 +20,9 @@ AJetMovementCore::AJetMovementCore()
     SetReplicateMovement(true);
     JetMesh = GetMesh();
     bAlwaysRelevant = true;
-    SetNetUpdateFrequency(100);
-    SetMinNetUpdateFrequency(50);
-    NetPriority = 100.f;
+    SetNetUpdateFrequency(150);
+    SetMinNetUpdateFrequency(100);
+    NetPriority = 300.f;
     SetPhysicsReplicationMode(EPhysicsReplicationMode::Default);
 
 
@@ -34,6 +34,8 @@ AJetMovementCore::AJetMovementCore()
         JetMesh->SetSimulatePhysics(true);
         JetMesh->SetEnableGravity(true);
         JetMesh->SetIsReplicated(false);
+        JetMesh->SetAngularDamping(1.5f);
+        JetMesh->SetLinearDamping(0.02f);
     }
 }
 
