@@ -37,27 +37,48 @@ void AJetMovementCore::SendDataToPhysicsThread() {
         AsyncInput->TorqueControlMethod = TorqueControlMethod;
         AsyncInput->ShouldRunPhysics = bIsEngineOn;
 
-        // SEND FLAP MODE CONFIGURATION
-        const FFlapSetting& Current = (FlapsState.Mode == EFlapMode::FlapRetracted) ? FlapsEffectsOnJet.RetractedFlaps :
-            (FlapsState.Mode == EFlapMode::FlapExtended) ? FlapsEffectsOnJet.ExtandedFlaps :
-            FlapsEffectsOnJet.Custom;
-
-        const float FlapAlpha = (FlapsState.Mode == EFlapMode::FlapCustom) ? FlapsState.Level : 1.0f;
-
-        if (Current.LiftProperties.LiftCurve)
+        // 1. Apply the single Global Lift Curve
+        if (LiftCurve)
         {
-            AsyncInput->LiftCurve = Current.LiftProperties.LiftCurve->FloatCurve;
+            AsyncInput->LiftCurve = LiftCurve->FloatCurve;
         }
         else
         {
             AsyncInput->LiftCurve.Reset();
         }
 
-        AsyncInput->LiftMultiplier = Current.LiftProperties.LiftMultiplier * FlapAlpha;
-        const float MinDrag = FMath::Max(0.0f, Current.DragProperties.MinDragCoefficient * FlapAlpha);
-        const float MaxDrag = FMath::Max(MinDrag, Current.DragProperties.MaxDragCoefficient * FlapAlpha);
-        AsyncInput->MinDragCoefficient = MinDrag;
-        AsyncInput->MaxDragCoefficient = MaxDrag;
+        // 2. Calculate Coefficients (Lerp for Custom, Direct for others)
+        float TargetLiftMult;
+        float TargetMinDrag;
+        float TargetMaxDrag;
+
+        if (FlapsState.Mode == EFlapMode::FlapCustom)
+        {
+            const float Alpha = FMath::Clamp(FlapsState.Level, 0.0f, 1.0f);
+
+            // Lerp between Min and Max settings based on Flap Level
+            TargetLiftMult = FMath::Lerp(CustomFlapsEffect.MinLevel.LiftProperties.LiftMultiplier,
+                CustomFlapsEffect.MaxLevel.LiftProperties.LiftMultiplier, Alpha);
+
+            TargetMinDrag = FMath::Lerp(CustomFlapsEffect.MinLevel.DragProperties.MinDragCoefficient,
+                CustomFlapsEffect.MaxLevel.DragProperties.MinDragCoefficient, Alpha);
+
+            TargetMaxDrag = FMath::Lerp(CustomFlapsEffect.MinLevel.DragProperties.MaxDragCoefficient,
+                CustomFlapsEffect.MaxLevel.DragProperties.MaxDragCoefficient, Alpha);
+        }
+        else
+        {
+            // Pick the fixed setting for Retracted or Extended
+            const FFlapSetting& Current = (FlapsState.Mode == EFlapMode::FlapRetracted) ? FlapsEffectsOnJet.RetractedFlaps : FlapsEffectsOnJet.ExtandedFlaps;
+            TargetLiftMult = Current.LiftProperties.LiftMultiplier;
+            TargetMinDrag = Current.DragProperties.MinDragCoefficient;
+            TargetMaxDrag = Current.DragProperties.MaxDragCoefficient;
+        }
+
+        // 3. Apply values with safety checks
+        AsyncInput->LiftMultiplier = TargetLiftMult;
+        AsyncInput->MinDragCoefficient = FMath::Max(0.0f, TargetMinDrag);
+        AsyncInput->MaxDragCoefficient = FMath::Max(AsyncInput->MinDragCoefficient, TargetMaxDrag);
     }
 }
 

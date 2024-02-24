@@ -50,7 +50,13 @@ struct FJetAsyncInput : public Chaos::FSimCallbackInput
     float MinDragCoefficient;
     float MaxDragCoefficient;
     float InducedDragMultiplier;
-    float StallAOA;
+
+
+    UPROPERTY(Replicated) float StallAOA;
+
+
+
+
 
     void Reset()
     {
@@ -159,93 +165,63 @@ public:
     USkeletalMeshComponent* JetMesh = nullptr;
     TWeakObjectPtr<UJetAnimationInstance> JetAnimationInstance;
 
-    // ... (Inputs) ...
+
 protected:
-    /*
-    UFUNCTION(BlueprintCallable, Server, Reliable, Category = "Jet Flight Plugin|Input")
-    void SetThrottleInput(float input);
-    */
 
-
-    /*
-    UFUNCTION(BlueprintCallable, Server, Reliable, Category = "Jet Flight Plugin|Input")
-    void SetJetEngineState(bool bEnabled);
-    */
-
-
-    // 2. Replace the two separate variables with one replicated struct
-    UPROPERTY(ReplicatedUsing = OnRep_FlapsState, BlueprintReadWrite, EditAnywhere, Category = "Mesh|Flaps Properties")
-    FFlapState FlapsState;
-
-    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input")
-    void SetFlapsMode(EFlapMode Mode);
-
-    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input")
-    void SetCustomFlapsLevel(float Level, bool bApplyMode);
-
-
-    UFUNCTION()
-    void OnRep_FlapsState();
-
-    // 3. SERVER RPCs
-    UFUNCTION(Server, Reliable, WithValidation)
-    void Server_SetFlapsMode(EFlapMode Mode);
-
-    UFUNCTION(Server, Reliable, WithValidation)
-    void Server_SetCustomFlapsLevel(float Level, bool bApplyMode);
-
-
-
-    /*
-    
-     Current flap mode (retracted, extended, or custom value). 
-    UPROPERTY(ReplicatedUsing = OnRep_FlapsState, BlueprintReadWrite, EditAnywhere, Category = "Mesh|Flaps Properties")
-    EFlapMode FlapsMode = EFlapMode::FlapRetracted;
-     Custom flap blend (0-1) when FlapMode == FlapCustom. 
-    UPROPERTY(ReplicatedUsing = OnRep_FlapsState, EditAnywhere, BlueprintReadWrite, Category = "Mesh|Flaps Properties", meta = (ClampMin = "0.0", ClampMax = "1.0"))
-    float FlapsLevel = 0.0f;
-
-    */
-
-
-
-
-
-    // LOCAL INPUT
+    /* Set Player Throttle Input, Range From -1.0 To 1.0
+       Note : This will not set the actual throttle that the engine generate bur rather will add a step*/
+    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input") void SetThrottleInput(float Input);
+    /*Turn on or off the jet engine.*/
+    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input") void SetJetEngineState(bool bEnabled);
+    /* Used to retract or extand landing wheels if jet support landing wheels retraction. */
     UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input") void SetLandingWheelsState(bool bRetracted);
+    /* Set Brake Input For Jet, Work for both AirBrake & WheelBrake While Doing Taxi (Range From 0.0 to 1.0) */
     UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input") void SetBrakeInput(float Input);
-    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input")void SetPitchInput(float Input);
-    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input")void SetYawInput(float Input);
-    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input")void SetRollInput(float Input);
+    /* Set Pitch Input To Rotate The Jet (Range From -1.0 to 1.0). */
+    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input") void SetPitchInput(float Input);
+    /* Set Yaw Input To Rotate The Jet (Range From -1.0 to 1.0). */
+    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input") void SetYawInput(float Input);
+    /* Set Roll Input To Rotate The Jet (Range From -1.0 to 1.0). */
+    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input") void SetRollInput(float Input);
+    /* Set Jet Current Flaps Mode. */
+    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input") void SetFlapsMode(EFlapMode Mode);
+    /* Set Custom Flaps Mode, Require Flap Mode To Be Custom Or Set bApplyMode To True To Automaticaly Toggle Custom Flap Mode. */
+    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input") void SetCustomFlapsLevel(float Level, bool bApplyMode);
 
 
-    // SEND INPUT TO THE SERVER (AUTORITY)
+    /* Send Input To Server (Server Authority) */
+    UFUNCTION(Server, Reliable) void Server_SetThrottleInput(float Input);
     UFUNCTION(Server, Reliable) void Server_SetLandingWheelsState(bool bRetracted);
-    UFUNCTION(Server, Unreliable) void Server_SetBrakeInput(float Input);
+    UFUNCTION(Server, Reliable) void Server_SetBrakeInput(float Input);
     UFUNCTION(Server, Unreliable) void Server_SetPitchInput(float Input);
     UFUNCTION(Server, Unreliable) void Server_SetRollInput(float Input);
     UFUNCTION(Server, Unreliable) void Server_SetYawInput(float Input);
+    UFUNCTION(Server, Reliable) void Server_SetFlapsMode(EFlapMode Mode);
+    UFUNCTION(Server, Reliable) void Server_SetCustomFlapsLevel(float Level, bool bApplyMode);
+    UFUNCTION(Server, Reliable) void Server_SetJetEngineState(bool bEnabled);
 
-
-    // ON REP INPUT
+    /* Notifier Functions For Replicated State & Input Variables Used For BP Notifiers */
     UFUNCTION() void OnRep_AreWheelsRetracted();
     UFUNCTION() void OnRep_BrakeInput();
     UFUNCTION() void OnRep_PitchInput();
     UFUNCTION() void OnRep_RollInput();
     UFUNCTION() void OnRep_YawInput();
+    UFUNCTION() void OnRep_FlapsState();
+    UFUNCTION() void OnRep_IsEngineOn();
+    UFUNCTION() void OnRep_TargetThrottle();
 
-
-    // INPUT VARIABLES
+    /* Input & State Related Variables */
     UPROPERTY(ReplicatedUsing = OnRep_BrakeInput) float BrakeInput = 0.0f;
     UPROPERTY(ReplicatedUsing = OnRep_AreWheelsRetracted) bool bAreWheelsRetracted;
     UPROPERTY(ReplicatedUsing = OnRep_YawInput) float YawInput = 0.0f;
     UPROPERTY(ReplicatedUsing = OnRep_RollInput) float RollInput = 0.0f;
     UPROPERTY(ReplicatedUsing = OnRep_PitchInput) float PitchInput = 0.0f;
+    UPROPERTY(ReplicatedUsing = OnRep_IsEngineOn) bool bIsEngineOn = false;
+    UPROPERTY(ReplicatedUsing = OnRep_TargetThrottle) float TargetThrottle;
+    UPROPERTY(ReplicatedUsing = OnRep_FlapsState, BlueprintReadWrite, EditAnywhere, Category = "Mesh|Flaps Properties") FFlapState FlapsState;
 
 
-
-
-    // EVENTS HELPERS USED IN BLUEPRINT - Executed on ALL machines (Server + Owning Client + Remote Clients)
+    /* EVENTS HELPERS USED IN BLUEPRINT - Executed on ALL machines(Server + Owning Client + Remote Clients) */
     UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnThrottleInputReceived(float Input);
     UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnPitchInputReceived(float Input);
     UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnRollInputReceived(float Input);
@@ -253,57 +229,19 @@ protected:
     UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnBrakeInputReceived(float Input);
     UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnEngineStateChanged(bool bEnabled);
     UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnWheelsStatueChanged(bool bRetracted);
-
     UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnFlapsModeChanged(EFlapMode Mode, float Custom);
 
-
-
-
-
-    // 3. REP NOTIFIER (Runs on all clients automatically, manual on server)
-    UFUNCTION()
-    void OnRep_IsEngineOn();
-
-    // 4. SERVER RPC
-    UFUNCTION(Server, Reliable, WithValidation)
-    void Server_SetJetEngineState(bool bEnabled);
-
-    UPROPERTY(ReplicatedUsing = OnRep_IsEngineOn, BlueprintReadOnly, Category = "Jet Flight Plugin|State")
-    bool bIsEngineOn = false;
-
-    // 1. PUBLIC API (Called by Player Input)
-    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input")
-    void SetJetEngineState(bool bEnabled);
-
-
-
-
-
+    /* Apply factors on torque rotations based on altitude, throttle, speed or mixed factors with priority */
+    UFUNCTION(BlueprintNativeEvent, Category = "Jet Input Functions") float ApplyRotationFactor(float Input) const;
 
     FJetPhysicsInput PlayerInput;
 
-    float Throttle = 0.0f;
+
+
+    float Throttle = 0.0f; /* Current Throttle The Jet Reached */
 
     UPROPERTY(Replicated) float ThrottleInput; /* Raw Throttle Input */
 
-    // 1. PUBLIC API
-    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input")
-    void SetThrottleInput(float Input);
-
-    // 2. REPLICATED VARIABLE (The "Lever")
-    UPROPERTY(ReplicatedUsing = OnRep_TargetThrottle, BlueprintReadOnly, Category = "Jet Flight Plugin|State")
-    float TargetThrottle;
-
-    // 3. REP NOTIFIER
-    UFUNCTION()
-    void OnRep_TargetThrottle();
-
-    // 4. SERVER RPC (Reliable is okay here if clicks aren't too spammy, otherwise Unreliable)
-    UFUNCTION(Server, Reliable, WithValidation)
-    void Server_SetThrottleInput(float Input);
-
-
-    UFUNCTION(BlueprintNativeEvent, Category = "Jet Input Functions") float ApplyRotationFactor(float Input) const;
 
 
 
@@ -318,47 +256,13 @@ protected:
 
 
 
-private:
-    /*
-    float Throttle = 0.0f;
 
-    UPROPERTY(Replicated)
-    float TargetThrottle = 0.0f;
-    */
 
-public:
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
-    float GetJetCurrentThrottle() const;
 
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
-    FVector GetJetVelocity() const;
 
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
-    float GetJetTargetThrottle() const;
 
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Input")
-    float GetJetPitchInput() const;
 
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Input")
-    float GetJetRollInput() const;
 
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Input")
-    float GetJetYawInput() const;
-
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Input")
-    float GetJetBrakeInput() const;
-
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
-    bool GetJetEngineState() const;
-
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
-    bool AreWheelsRetracted() const;
-
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
-    float GetFlapsLevel() const;
-
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
-    EFlapMode GetFlapsMode() const;
 
 
 protected:
@@ -372,6 +276,10 @@ protected:
 
     // ----------------------------------- THRUST PROPERTIES ----------------------------------- //
 protected:
+
+    UPROPERTY(BlueprintReadOnly, EditDefaultsOnly)
+    bool bBrakeOnEngineOff = true;
+
     /** Engine thrust power multiplier. */
     UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Throttle Properties")
     float ThrustPower = 1500.0f;
@@ -486,10 +394,17 @@ protected:
     UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Flaps Properties")
     float SeaLevel = 0.0f;
 
+    UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Mesh|Flaps Properties")
+    UCurveFloat* LiftCurve;
 
     /** Lift/drag settings for each flap mode. */
     UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Mesh|Flaps Properties")
     FFlapsEffects FlapsEffectsOnJet;
+
+    /** Min & Max Lift/drag settings for custom flap mode. */
+    UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Mesh|Flaps Properties")
+    FCustomFlapSettings CustomFlapsEffect;
+
 
     /** Controls how tightly the jet grips the air in turns. 0 = Arcade/Rail (no drift), higher = more drift/slide. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh|Flight Physics")
@@ -506,18 +421,84 @@ public:
     void ReceiveDataFromPhysicsThread();
 
 private:
-    float AppliedLift = 0;
-    bool bIsFlightWheelsEnabled = false;
-    float AOA = 0.0f;
-    float TurnRateDeg = 0.0f;
-    float SlipAngleDeg = 0.0f;
-    float StallAlpha = 0.0f;
-    bool bIsStalling = false;
-    float AppliedGForce = 0.0f;
 
-    bool bBrakeOnEngineOff = true;
+    UPROPERTY(Replicated) float AppliedLift = 0;
+    UPROPERTY(Replicated) bool bIsFlightWheelsEnabled = false;
+    UPROPERTY(Replicated) float AOA = 0.0f;
+    UPROPERTY(Replicated) float TurnRateDeg = 0.0f;
+    UPROPERTY(Replicated) float SlipAngleDeg = 0.0f;
+    UPROPERTY(Replicated) float StallAlpha = 0.0f;
+    UPROPERTY(Replicated) bool bIsStalling = false;
+    UPROPERTY(Replicated) float AppliedGForce = 0.0f;
 
-public:
+protected:
+    void EnableFlightWheels(bool bEnable);
+
+    // ------------------------- DEBUG ------------------------- //
+protected:
+    /** Enable debug prints and on-screen messages. */
+    UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Optimization")
+    bool EnableDebugMode = false;
+
+    /** Debug message color for on-screen output. */
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Optimization")
+    FLinearColor DebugColor;
+
+    /** I use this function to print, it will not print if EnableDebugMode is not true*/
+    UFUNCTION(BlueprintCallable, Category = "Optimization")
+    void PrintError(FString ErrorText);
+
+    // ------------------------------ JET ANIMATION ------------------------------ //
+protected:
+    /** Minimum fan animation rate when idle. */
+    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Animation", meta = (ClampMin = "0.0", ClampMax = "1.0", UIMin = "0.0", UIMax = "1.0"))
+    float TurbofanIdleRate = 0.2f;
+
+    /** Interpolation speed for animation state blending. */
+    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Animation", meta = (ClampMin = "0.0", ClampMax = "10.0", UIMin = "0.0", UIMax = "10.0"))
+    float AnimationInterpolationSpeed = 2.0f;
+
+    /** Replicated animation data updated by the physics thread. */
+    UPROPERTY(Replicated, BlueprintReadWrite, Category = "Animation", Transient)
+    FJetAnimData JetAnimData;
+
+
+   
+public:   // -- FLIGHT JET LIBRARY -- RETRIVE FLIGHT INFORMATIONS -- //
+
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    float GetJetCurrentThrottle() const;
+
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    FVector GetJetVelocity() const;
+
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    float GetJetTargetThrottle() const;
+
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Input")
+    float GetJetPitchInput() const;
+
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Input")
+    float GetJetRollInput() const;
+
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Input")
+    float GetJetYawInput() const;
+
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Input")
+    float GetJetBrakeInput() const;
+
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    bool GetJetEngineState() const;
+
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    bool AreWheelsRetracted() const;
+
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    float GetFlapsLevel() const;
+
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    EFlapMode GetFlapsMode() const;
+
     UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
     float GetJetAngleOfAttack() const;
 
@@ -562,37 +543,5 @@ public:
 
     UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
     FJetAnimData GetJetLocalAnimationData() const;
-
-protected:
-    void EnableFlightWheels(bool bEnable);
-
-    // ------------------------- DEBUG ------------------------- //
-protected:
-    /** Enable debug prints and on-screen messages. */
-    UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Optimization")
-    bool EnableDebugMode = false;
-
-    /** Debug message color for on-screen output. */
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Optimization")
-    FLinearColor DebugColor;
-
-    /** I use this function to print, it will not print if EnableDebugMode is not true*/
-    UFUNCTION(BlueprintCallable, Category = "Optimization")
-    void PrintError(FString ErrorText);
-
-    // ------------------------------ JET ANIMATION ------------------------------ //
-protected:
-    /** Minimum fan animation rate when idle. */
-    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Animation", meta = (ClampMin = "0.0", ClampMax = "1.0", UIMin = "0.0", UIMax = "1.0"))
-    float TurbofanIdleRate = 0.2f;
-
-    /** Interpolation speed for animation state blending. */
-    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Animation", meta = (ClampMin = "0.0", ClampMax = "10.0", UIMin = "0.0", UIMax = "10.0"))
-    float AnimationInterpolationSpeed = 2.0f;
-
-    /** Replicated animation data updated by the physics thread. */
-    UPROPERTY(Replicated, BlueprintReadWrite, Category = "Animation", Transient)
-    FJetAnimData JetAnimData;
-
 
 };

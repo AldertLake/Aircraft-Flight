@@ -196,10 +196,7 @@ void AJetMovementCore::Server_SetFlapsMode_Implementation(EFlapMode Mode)
     SetFlapsMode(Mode);
 }
 
-bool AJetMovementCore::Server_SetFlapsMode_Validate(EFlapMode Mode)
-{
-    return true;
-}
+
 
 // ==========================================
 //            CUSTOM FLAPS LEVEL
@@ -242,10 +239,7 @@ void AJetMovementCore::Server_SetCustomFlapsLevel_Implementation(float Level, bo
     SetCustomFlapsLevel(Level, bApplyMode);
 }
 
-bool AJetMovementCore::Server_SetCustomFlapsLevel_Validate(float Level, bool bApplyMode)
-{
-    return true;
-}
+
 
 // ==========================================
 //               REP NOTIFY
@@ -315,10 +309,7 @@ void AJetMovementCore::Server_SetJetEngineState_Implementation(bool bEnabled)
     SetJetEngineState(bEnabled);
 }
 
-bool AJetMovementCore::Server_SetJetEngineState_Validate(bool bEnabled)
-{
-    return true;
-}
+
 
 // 3. REP NOTIFIER (Executes on EVERY machine: Server + Clients)
 void AJetMovementCore::OnRep_IsEngineOn()
@@ -393,10 +384,7 @@ void AJetMovementCore::Server_SetThrottleInput_Implementation(float input)
     }
 }
 
-bool AJetMovementCore::Server_SetThrottleInput_Validate(float Input)
-{
-    return true;
-}
+
 
 // 3. REP NOTIFIER (Runs on Clients + Server Manual Call)
 void AJetMovementCore::OnRep_TargetThrottle()

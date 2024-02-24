@@ -169,8 +169,6 @@ struct FLiftSettings {
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aerodynamics|Lift")
     float LiftMultiplier = 0.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aerodynamics|Lift")
-    UCurveFloat* LiftCurve;
 };
 
 
@@ -199,11 +197,22 @@ struct FFlapsEffects {
     //The flaps are extanded.
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flaps Multiplier")
     FFlapSetting ExtandedFlaps;
-
-    //Multiplier for custom flaps settings - highly unrecommanded ! (leave 0)
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flaps Multiplier")
-    FFlapSetting Custom;
 };
+
+
+
+USTRUCT(BlueprintType)
+struct FCustomFlapSettings
+{
+    GENERATED_BODY()
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, DisplayName = "Minimum Level")
+    FFlapSetting MinLevel;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, DisplayName = "Maximum Level")
+    FFlapSetting MaxLevel;
+};
+
 
 USTRUCT(BlueprintType)
 struct FFlapState
@@ -217,14 +226,14 @@ struct FFlapState
     float Level = 0.0f;
 };
 
-// STRCUTRE THAT STORE BASIC INPUT
+
 struct FJetPhysicsInput {
 
     float ThrottleInput;
     float PitchInput;
     float RollInput;
     float YawInput;
-
     float BrakeInput;
+
 };
 

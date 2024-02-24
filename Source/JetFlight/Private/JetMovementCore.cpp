@@ -1,16 +1,15 @@
 ﻿#include "JetMovementCore.h"
-#include "PhysicsEngine/BodyInstance.h"
+//#include "PhysicsEngine/BodyInstance.h"
 #include "JetAnimationInstance.h"
 #include "FlightWheel.h"
 #include "ChaosWheeledVehicleMovementComponent.h"
 #include "ChaosVehicleWheel.h"
-#include "Kismet/KismetMathLibrary.h"
-#include "Math/RotationMatrix.h"
-#include "Chaos/SimCallbackObject.h"
-#include "Physics/Experimental/PhysScene_Chaos.h"
+//#include "Kismet/KismetMathLibrary.h"
+//#include "Math/RotationMatrix.h"
+//#include "Chaos/SimCallbackObject.h"
+//#include "Physics/Experimental/PhysScene_Chaos.h"
 #include "PBDRigidsSolver.h"
-#include "Chaos/PhysicsObjectInternalInterface.h"
-
+//#include "Chaos/PhysicsObjectInternalInterface.h"
 
 AJetMovementCore::AJetMovementCore()
 {
@@ -204,4 +203,3 @@ void AJetMovementCore::EnableFlightWheels(bool bEnable)
         PhysicsJetAsync->PhysicsObject = JetMesh->GetPhysicsObjectByName(NAME_None);
     }
 }
-

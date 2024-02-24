@@ -1,7 +1,7 @@
 // JetMovementCore.cpp
 #include "JetMovementCore.h"
 #include "Net/UnrealNetwork.h"
-#include "Kismet/GameplayStatics.h"
+//#include "Kismet/GameplayStatics.h"
 #include "Components/PrimitiveComponent.h"
 
 // 1. REPLICATION SETUP
