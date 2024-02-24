@@ -37,6 +37,12 @@ void AJetMovementCore::SendDataToPhysicsThread() {
         AsyncInput->TorqueControlMethod = TorqueControlMethod;
         AsyncInput->ShouldRunPhysics = bIsEngineOn;
 
+        AsyncInput->bEnableLiftBasedTorque = bEnableLiftBasedTorque;
+        AsyncInput->LiftMinEffectiveness = LiftMinEffectiveness;
+        AsyncInput->LiftStallAngle = LiftStallAngle;
+        AsyncInput->LiftCurveExponent = LiftCurveExponent;
+        AsyncInput->TorqueDeadZone = TorqueDeadZone;
+
         // 1. Apply the single Global Lift Curve
         if (LiftCurve)
         {
@@ -365,6 +371,49 @@ FVector FPhysicsJetAsync::CalculateTorques_Internal(const FJetAsyncInput* Input)
     // GET PLAYER INPUT 
     const FJetPhysicsInput PlayerInput = Input->PlayerInput;
 
+    // --------------------------------------------------------------
+    // LIFT-BASED TORQUE REDUCTION (new)
+    // --------------------------------------------------------------
+    float EffectivePitchInput = PlayerInput.PitchInput;
+    float EffectiveYawInput = PlayerInput.YawInput;
+
+    if (Input->bEnableLiftBasedTorque)
+    {
+        // Get world rotation and right vector (local Y in world space)
+        FQuat WorldRotation = RigidParticle->R();
+        FVector RightVec = WorldRotation.RotateVector(FVector::RightVector);
+
+        // |RightVec.Z| = |sin(roll)| -> 0 when wings level, 1 when vertical
+        float RollSin = FMath::Abs(RightVec.Z);
+        // Clamp to avoid numerical issues, then get roll angle in degrees
+        float RollAngleDeg = FMath::RadiansToDegrees(
+            FMath::Asin(FMath::Clamp(RollSin, 0.0f, 1.0f))
+        ); // Result is between 0 and 90
+
+        // Calculate lift factor based on roll angle
+        float LiftFactor = 1.0f;
+        if (RollAngleDeg > Input->LiftStallAngle)
+        {
+            // Normalized t from stall angle to 90°
+            float T = (RollAngleDeg - Input->LiftStallAngle) /
+                (90.0f - Input->LiftStallAngle);
+            T = FMath::Clamp(T, 0.0f, 1.0f);
+
+            // Apply curve exponent if desired (non-linear falloff)
+            if (Input->LiftCurveExponent > 0.0f)
+            {
+                T = FMath::Pow(T, Input->LiftCurveExponent);
+            }
+
+            // Lerp between full (1.0) and minimum effectiveness
+            LiftFactor = FMath::Lerp(1.0f, Input->LiftMinEffectiveness, T);
+        }
+
+        // Apply to pitch and yaw inputs (roll remains unchanged)
+        EffectivePitchInput *= LiftFactor;
+        EffectiveYawInput *= LiftFactor;
+    }
+
     // 1. Get Local Angular Velocity
     Chaos::FVec3 LocalAngularVel = RigidParticle->GetR().UnrotateVector(RigidParticle->GetW());
 
@@ -379,24 +428,26 @@ FVector FPhysicsJetAsync::CalculateTorques_Internal(const FJetAsyncInput* Input)
     // Using Input-> properties directly
     if (Input->TorqueControlMethod == ETorqueControlMethod::SimpleTorque)
     {
-        // Simple torque
+        // Simple torque – use adjusted pitch/yaw inputs
         LocalAccel = Chaos::FVec3(
             PlayerInput.RollInput * Input->RollIntensity,
-            PlayerInput.PitchInput * Input->PitchIntensity,
-            PlayerInput.YawInput * Input->YawIntensity
+            EffectivePitchInput * Input->PitchIntensity,
+            EffectiveYawInput * Input->YawIntensity
         );
     }
     else
     {
-        // Advanced torque
-        const float RollRateRad = FMath::DegreesToRadians(Input->MaxRollRate) * PlayerInput.RollInput *Input->RollIntensity;
-        const float PitchRateRad = FMath::DegreesToRadians(Input->MaxPitchRate) * PlayerInput.PitchInput * Input->PitchIntensity;
-        const float YawRateRad = FMath::DegreesToRadians(Input->MaxYawRate) * PlayerInput.YawInput * Input->YawIntensity;
+        // Advanced torque – use adjusted inputs for desired rates
+        const float RollRateRad = FMath::DegreesToRadians(Input->MaxRollRate) * PlayerInput.RollInput * Input->RollIntensity;
+        const float PitchRateRad = FMath::DegreesToRadians(Input->MaxPitchRate) * EffectivePitchInput * Input->PitchIntensity;
+        const float YawRateRad = FMath::DegreesToRadians(Input->MaxYawRate) * EffectiveYawInput * Input->YawIntensity;
 
         const Chaos::FVec3 DesiredRate(RollRateRad, PitchRateRad, YawRateRad);
-        const float InputMag = FMath::Max3(FMath::Abs(PlayerInput.RollInput), FMath::Abs(PlayerInput.PitchInput), FMath::Abs(PlayerInput.YawInput));
+        const float InputMag = FMath::Max3(FMath::Abs(PlayerInput.RollInput),
+            FMath::Abs(EffectivePitchInput),
+            FMath::Abs(EffectiveYawInput));
 
-        if (InputMag > 0.05f)
+        if (InputMag > Input->TorqueDeadZone)
         {
             LocalAccel = (DesiredRate - LocalAngularVel) * Input->RateResponse;
         }
@@ -415,11 +466,8 @@ FVector FPhysicsJetAsync::CalculateTorques_Internal(const FJetAsyncInput* Input)
     }
 
     // 6. Calculate Torque: Tau = I * Alpha
-    // Accessing RigidParticle directly for Inertia
     Chaos::FVec3 LocalTorque = LocalAccel * RigidParticle->I();
 
     // 7. Transform back to World Space
     return RigidParticle->GetR().RotateVector(LocalTorque);
-
-    
 }

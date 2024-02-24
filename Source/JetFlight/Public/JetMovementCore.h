@@ -36,7 +36,7 @@ struct FJetAsyncInput : public Chaos::FSimCallbackInput
     float YawIntensity;
     float RollIntensity;
     float PitchIntensity;
-    float SideSlipIntensity; // Controls Arcade Grip
+    float SideSlipIntensity;
     float MaxPitchRate;
     float MaxRollRate;
     float MaxYawRate;
@@ -50,23 +50,23 @@ struct FJetAsyncInput : public Chaos::FSimCallbackInput
     float MinDragCoefficient;
     float MaxDragCoefficient;
     float InducedDragMultiplier;
+    float StallAOA;
 
+    bool bEnableLiftBasedTorque;
 
-    UPROPERTY(Replicated) float StallAOA;
+    float LiftMinEffectiveness;
 
+    float LiftStallAngle;
+
+    float LiftCurveExponent;
+    float TorqueDeadZone;
 
 
 
 
     void Reset()
     {
-        /*
-        ThrottleInput = 0.0f;
-        AirBrakeInput = 0.0f;
-        YawInput = 0.0f;
-        RollInput = 0.0f;
-        PitchInput = 0.0f;
-        */
+
         DampingFactor = 0.0f;
 
         ThrustPower = 0.0f;
@@ -91,6 +91,14 @@ struct FJetAsyncInput : public Chaos::FSimCallbackInput
         MaxDragCoefficient = 0.0f;
         InducedDragMultiplier = 0.0f;
         StallAOA = 0.0f;
+
+        // NEW TORQUE BULLSHIT
+        bEnableLiftBasedTorque = false;
+        LiftMinEffectiveness = 0.0f;
+        LiftStallAngle = 0.0f;
+        LiftCurveExponent = 0.0f;
+
+        TorqueDeadZone = 0.0f;
     }
 };
 
@@ -153,6 +161,25 @@ class JETFLIGHT_API AJetMovementCore : public AWheeledVehiclePawn
     GENERATED_BODY()
 
 public:
+    
+    UPROPERTY(EditDefaultsOnly, Category = "Stats")
+    float TorqueDeadZone = 0.05f;
+
+    // Enable/disable lift-based turn penalty
+    UPROPERTY(EditDefaultsOnly, Category = "Stats")
+    bool bEnableLiftBasedTorque = true;
+
+    // Minimum turn effectiveness at 90° roll (0.0 = no turn, 1.0 = full turn)
+    UPROPERTY(EditDefaultsOnly, Category = "Stats")
+    float LiftMinEffectiveness = 0.15f;
+
+    // Roll angle (degrees) where penalty begins (e.g., 60°)
+    UPROPERTY(EditDefaultsOnly, Category = "Stats")
+    float LiftStallAngle = 60.0f;
+
+    // Curve exponent for non-linear falloff (1.0 = linear, >1 = sharper drop near 90°)
+    UPROPERTY(EditDefaultsOnly, Category = "Stats")
+    float LiftCurveExponent = 1.5f;
 
     AJetMovementCore();
 
@@ -431,6 +458,7 @@ private:
     UPROPERTY(Replicated) bool bIsStalling = false;
     UPROPERTY(Replicated) float AppliedGForce = 0.0f;
 
+    
 protected:
     void EnableFlightWheels(bool bEnable);
 
