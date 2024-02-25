@@ -77,76 +77,40 @@ enum class EFlapMode : uint8
 };
 
 USTRUCT(BlueprintType)
-struct FJetAnimData
+struct FJetAnimRates
 {
     GENERATED_BODY()
 
-    // --- Primary Flight Surfaces ---
+    // --- Flight Control Rates (0.0 to 1.0) ---
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight")
+    float PitchRate = 0.5f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float Throttle = 0.0f; // for turbojets engines.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight")
+    float RollRate = 0.5f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float Turbofan = 0.0f; //for normal jets (rotators).
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight")
+    float YawRate = 0.5f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float RudderAngle = 0.0f;
+    // --- Secondary Control Rates ---
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Secondary")
+    float FlapsRate = 0.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float CanardWingLAngle = 0.0f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Secondary")
+    float AirbrakeRate = 0.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float CanardWingRAngle = 0.0f;
+    // --- Propulsion Rates ---
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Propulsion")
+    float ThrottleRate = 0.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float StabilizerLAngle = 0.0f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Propulsion")
+    float TurbofanRate = 0.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float StabilizerRAngle = 0.0f;
+    // --- Landing Gear Rates ---
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Landing Gear")
+    float WheelsRetractRate = 0.0f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float AileronLAngle = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float AileronRAngle = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float Airbrake = 0.0f;
-
-    // --- Mechanisms / Body ---
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float WingsFoldAngle = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float CanopyOpen = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float Refill = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float HookAngle = 0.0f;
-
-    // --- Landing Gear ---
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float FrontWheelRetract = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float FlapRotation = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float RearWheelLRetract = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float RearWheelRRetract = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float FrontWheelSpeed = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float BackWheelSpeed = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Jet Animation")
-    float WheelSteering = 0.0f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Landing Gear")
+    float BrakeRate = 0.0f;
 };
 
 USTRUCT(BlueprintType)
@@ -226,3 +190,44 @@ struct FJetPhysicsInput {
 
 };
 
+
+
+
+
+// --- ENUMS ---
+
+UENUM(BlueprintType)
+enum class EJetBindingType : uint8
+{
+    BoneRotation    UMETA(DisplayName = "Bone Rotation"),
+    BoneScale       UMETA(DisplayName = "Bone Scale")
+};
+
+// --- MAIN STRUCT (CLEANED) ---
+
+USTRUCT(BlueprintType)
+struct FJetSurfaceConfig
+{
+    GENERATED_BODY()
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite)
+    FName BoneName;
+
+    // --- SELECTOR ---
+    UPROPERTY(EditAnywhere, BlueprintReadWrite)
+    EJetBindingType TargetType = EJetBindingType::BoneRotation;
+
+    // --- ROTATION SETTINGS (Interpolates Rotators) ---
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (EditCondition = "TargetType == EJetBindingType::BoneRotation", EditConditionHides))
+    FRotator MinRotation = FRotator::ZeroRotator;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (EditCondition = "TargetType == EJetBindingType::BoneRotation", EditConditionHides))
+    FRotator MaxRotation = FRotator::ZeroRotator;
+
+    // --- SCALE SETTINGS (Interpolates Vectors) ---
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (EditCondition = "TargetType == EJetBindingType::BoneScale", EditConditionHides))
+    FVector MinScale = FVector(1.0f, 1.0f, 1.0f);
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (EditCondition = "TargetType == EJetBindingType::BoneScale", EditConditionHides))
+    FVector MaxScale = FVector(1.0f, 1.0f, 1.0f);
+};

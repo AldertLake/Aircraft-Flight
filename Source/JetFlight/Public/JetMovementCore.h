@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "WheeledVehiclePawn.h"
 #include "JetDataTypes.h"
+#include "JetAnimConfig.h"
 #include "Chaos/SimCallbackObject.h"
 #include "JetMovementCore.generated.h"
 
@@ -153,6 +154,7 @@ public:
 class UJetAnimationInstance;
 class UChaosWheeledVehicleMovementComponent;
 class UChaosVehicleWheel;
+class UJetAnimConfig;
 
 
 UCLASS(Abstract, BlueprintType)
@@ -478,6 +480,18 @@ protected:
 
     // ------------------------------ JET ANIMATION ------------------------------ //
 protected:
+
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animation")
+    bool bUseJetAnimLogic = false;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animation", meta = (EditCondition = "bUseJetAnimLogic"))
+    TObjectPtr<UJetAnimConfig> AnimationConfiguration;
+
+    /** The current target animation rates used by animation instance. */
+    UPROPERTY(Replicated, BlueprintReadWrite, Category = "Animation", Transient)
+    FJetAnimRates AnimationRates;
+
     /** Minimum fan animation rate when idle. */
     UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Animation", meta = (ClampMin = "0.0", ClampMax = "1.0", UIMin = "0.0", UIMax = "1.0"))
     float TurbofanIdleRate = 0.2f;
@@ -485,11 +499,6 @@ protected:
     /** Interpolation speed for animation state blending. */
     UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Animation", meta = (ClampMin = "0.0", ClampMax = "10.0", UIMin = "0.0", UIMax = "10.0"))
     float AnimationInterpolationSpeed = 2.0f;
-
-    /** Replicated animation data updated by the physics thread. */
-    UPROPERTY(Replicated, BlueprintReadWrite, Category = "Animation", Transient)
-    FJetAnimData JetAnimData;
-
 
    
 public:   // -- FLIGHT JET LIBRARY -- RETRIVE FLIGHT INFORMATIONS -- //
@@ -548,8 +557,13 @@ public:   // -- FLIGHT JET LIBRARY -- RETRIVE FLIGHT INFORMATIONS -- //
     UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Animation")
     UJetAnimationInstance* GetJetAnimationInstance() const;
 
+    /* Return the current animation rates used in the anime instance.*/
     UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Animation")
-    FJetAnimData GetJetCurrentAnimationData() const;
+    FJetAnimRates GetJetCurrentAnimationRates() const;
+
+    /* Return the target rates requested by pawn, used primarly by the anim instance */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Animation")
+    FJetAnimRates GetJetLocalAnimationRates() const;
 
     UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
     float GetJetAltitudeAboveSea() const;
@@ -570,6 +584,6 @@ public:   // -- FLIGHT JET LIBRARY -- RETRIVE FLIGHT INFORMATIONS -- //
     float GetAppliedGForce() const;
 
     UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
-    FJetAnimData GetJetLocalAnimationData() const;
+    UJetAnimConfig* GetJetAnimationConfiguration() const;
 
 };

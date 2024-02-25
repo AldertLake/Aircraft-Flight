@@ -15,7 +15,7 @@ void AJetMovementCore::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
     DOREPLIFETIME(AJetMovementCore, RollInput);
     DOREPLIFETIME(AJetMovementCore, PitchInput);
     DOREPLIFETIME(AJetMovementCore, BrakeInput);
-    DOREPLIFETIME(AJetMovementCore, JetAnimData);
+    DOREPLIFETIME(AJetMovementCore, AnimationRates);
     DOREPLIFETIME(AJetMovementCore, bIsEngineOn);
     DOREPLIFETIME(AJetMovementCore, FlapsState);
     DOREPLIFETIME(AJetMovementCore, bAreWheelsRetracted);

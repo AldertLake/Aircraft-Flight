@@ -59,18 +59,22 @@ UJetAnimationInstance* AJetMovementCore::GetJetAnimationInstance() const {
 	return JetAnimationInstance.IsValid() ? JetAnimationInstance.Get() : nullptr;
 }
 
-FJetAnimData AJetMovementCore::GetJetCurrentAnimationData() const
+FJetAnimRates AJetMovementCore::GetJetCurrentAnimationRates() const
 {
     if (JetAnimationInstance.IsValid())
     {
-        return JetAnimationInstance.Get()->JetAnimCache;
+        return JetAnimationInstance.Get()->GetAnimationRates();
     }
 
-    return FJetAnimData{};
+    return FJetAnimRates{};
 }
 
-FJetAnimData AJetMovementCore::GetJetLocalAnimationData() const {
-    return JetAnimData;
+UJetAnimConfig* AJetMovementCore::GetJetAnimationConfiguration() const {
+    return AnimationConfiguration;
+}
+
+FJetAnimRates AJetMovementCore::GetJetLocalAnimationRates() const {
+    return AnimationRates;
 }
 
 // GET JET PHYSICS RESULT ------ //

@@ -3,21 +3,11 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "BoneControllers/AnimNode_SkeletalControlBase.h" 
 #include "VehicleAnimationInstance.h"
+#include "BoneControllers/AnimNode_SkeletalControlBase.h"
 #include "JetMovementCore.h"
 #include "JetAnimationInstance.generated.h"
 
-USTRUCT(BlueprintInternalUseOnly)
-struct JETFLIGHT_API FAnimNode_JetAnimation : public FAnimNode_SkeletalControlBase
-{
-    GENERATED_BODY()
-
-    virtual void EvaluateSkeletalControl_AnyThread(FComponentSpacePoseContext& Output, TArray<FBoneTransform>& OutBoneTransforms) override;
-    virtual bool IsValidToEvaluate(const USkeleton* Skeleton, const FBoneContainer& RequiredBones) override;
-
-    FAnimNode_JetAnimation();
-};
 
 class AJetMovementCore;
 
@@ -27,38 +17,63 @@ class JETFLIGHT_API UJetAnimationInstance : public UVehicleAnimationInstance
 	GENERATED_BODY()
 
 public:
-
+    
     // --- Overrides needed for the C++ logic to run --- \\
 
     virtual void NativeInitializeAnimation() override;
     virtual void NativeUpdateAnimation(float DeltaTime) override;
 
-    UPROPERTY(BlueprintReadWrite, Category = "Jet|Animation", Transient)
-    FJetAnimData JetAnimCache;
+	UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State", meta = (BlueprintThreadSafe))
+	FJetAnimRates GetAnimationRates() const;
 
-    UPROPERTY(BlueprintReadWrite, Category = "Jet|State", Transient)
-    TWeakObjectPtr<AJetMovementCore> FighterJetInstance;
+	UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State", meta = (BlueprintThreadSafe))
+	AJetMovementCore* GetJetReference() const;
 
-    UPROPERTY(BlueprintReadWrite, Category = "Jet|State", Transient)
-    bool bIsFlying = false;
+	UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State", meta = (BlueprintThreadSafe))
+	bool IsJetFlying() const;
 
-    UPROPERTY(BlueprintReadWrite, Category = "Jet|State", Transient)
-    bool bIsEngineOn = false;
+private:
+
+    UPROPERTY(Transient)
+	FJetAnimRates AnimationRates;
+
+    UPROPERTY(Transient)
+    TWeakObjectPtr<AJetMovementCore> JetPawnReff;
+
+	bool bIsJetFlying = true;
+
+};
 
 
+USTRUCT(BlueprintInternalUseOnly)
+struct JETFLIGHT_API FAnimNode_JetController : public FAnimNode_SkeletalControlBase
+{
+	GENERATED_USTRUCT_BODY()
 
+public:
+	virtual void EvaluateSkeletalControl_AnyThread(FComponentSpacePoseContext& Output, TArray<FBoneTransform>& OutBoneTransforms) override;
+	virtual bool IsValidToEvaluate(const USkeleton* Skeleton, const FBoneContainer& RequiredBones) override { return true; }
 
+private:
+	// --- HELPERS ---
+	void ProcessSurfaceGroup(
+		const TArray<FJetSurfaceConfig>& Surfaces,
+		float Rate,
+		FComponentSpacePoseContext& Output,
+		TArray<FBoneTransform>& OutBoneTransforms
+	);
 
-    // The visual node holds the runtime struct
-    UPROPERTY(EditAnywhere, Category = "Settings")
-    FAnimNode_JetAnimation Node;
+	void ApplyBoneRotation(
+		const FJetSurfaceConfig& Surface,
+		float Rate,
+		FComponentSpacePoseContext& Output,
+		TArray<FBoneTransform>& OutBoneTransforms
+	);
 
-    // Visual Titles
-    virtual FText GetNodeTitle(ENodeTitleType::Type TitleType) const override { return FText::FromString("Jet Animation"); }
-    virtual FText GetTooltipText() const override { return FText::FromString("Custom Jet Logic Node"); }
-
-protected:
-    // Link the editor node to the runtime struct
-    virtual const FAnimNode_SkeletalControlBase* GetNode() const override { return &Node; }
-    
+	void ApplyBoneScale(
+		const FJetSurfaceConfig& Surface,
+		float Rate,
+		FComponentSpacePoseContext& Output,
+		TArray<FBoneTransform>& OutBoneTransforms
+	);
 };
