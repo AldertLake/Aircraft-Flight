@@ -70,7 +70,7 @@ enum class EFlapMode : uint8
 {
     //Maximuim Speed & Drag With Lowest Lift (Used For Combat/Cruise/Flight).
     FlapRetracted     UMETA(DisplayName = "Retracted (Flat)"),
-    //Incased Lift & Hight Drag But Lower Stall Speed (Best For TakeOff & Landing).
+    //Incased Lift & High Drag But Lower Stall Speed (Best For TakeOff & Landing).
     FlapExtended UMETA(DisplayName = "Extended (Down)"),
     //Custom Flap Value That Range From 0 To 1 (Not Recommanded & need custom implementation).
     FlapCustom   UMETA(DisplayName = "Custom Flap")
@@ -162,17 +162,6 @@ struct FDragSettings {
 };
 
 USTRUCT(BlueprintType)
-struct FLiftSettings {
-
-    GENERATED_BODY()
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aerodynamics|Lift")
-    float LiftMultiplier = 0.0f;
-
-};
-
-
-USTRUCT(BlueprintType)
 struct FFlapSetting {
 
     GENERATED_BODY()
@@ -181,7 +170,7 @@ struct FFlapSetting {
     FDragSettings DragProperties;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aerodynamics|Lift")
-    FLiftSettings LiftProperties;
+    float LiftMultiplier = 0.0f;
 };
 
 

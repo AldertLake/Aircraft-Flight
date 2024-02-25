@@ -63,8 +63,8 @@ void AJetMovementCore::SendDataToPhysicsThread() {
             const float Alpha = FMath::Clamp(FlapsState.Level, 0.0f, 1.0f);
 
             // Lerp between Min and Max settings based on Flap Level
-            TargetLiftMult = FMath::Lerp(CustomFlapsEffect.MinLevel.LiftProperties.LiftMultiplier,
-                CustomFlapsEffect.MaxLevel.LiftProperties.LiftMultiplier, Alpha);
+            TargetLiftMult = FMath::Lerp(CustomFlapsEffect.MinLevel.LiftMultiplier,
+                CustomFlapsEffect.MaxLevel.LiftMultiplier, Alpha);
 
             TargetMinDrag = FMath::Lerp(CustomFlapsEffect.MinLevel.DragProperties.MinDragCoefficient,
                 CustomFlapsEffect.MaxLevel.DragProperties.MinDragCoefficient, Alpha);
@@ -76,7 +76,7 @@ void AJetMovementCore::SendDataToPhysicsThread() {
         {
             // Pick the fixed setting for Retracted or Extended
             const FFlapSetting& Current = (FlapsState.Mode == EFlapMode::FlapRetracted) ? FlapsEffectsOnJet.RetractedFlaps : FlapsEffectsOnJet.ExtandedFlaps;
-            TargetLiftMult = Current.LiftProperties.LiftMultiplier;
+            TargetLiftMult = Current.LiftMultiplier;
             TargetMinDrag = Current.DragProperties.MinDragCoefficient;
             TargetMaxDrag = Current.DragProperties.MaxDragCoefficient;
         }
@@ -129,7 +129,6 @@ void FPhysicsJetAsync::OnPhysicsObjectUnregistered_Internal(Chaos::FConstPhysics
 
 void FPhysicsJetAsync::OnPreSimulate_Internal()
 {
-
     // INITIALIZE INPUT VARIABLES
     const FJetAsyncInput* AsyncInput = GetConsumerInput_Internal();
     FJetAsyncOutput& AsyncOutput = GetProducerOutputData_Internal();
@@ -155,56 +154,27 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         PreviousVelocity = RigidParticle->GetV();
     }
 
-    // Critical NaN Check (Perform last to avoid unnecessary reads on invalid state)
+    // Critical NaN Check
     if (RigidParticle->GetV().ContainsNaN() || RigidParticle->GetR().ContainsNaN()) return;
 
     // --- DATA CACHING ---
     const float DeltaTime = GetDeltaTime_Internal();
     const bool bShouldRunPhysics = AsyncInput->ShouldRunPhysics;
 
-
     // Inputs
     const float ThrottleInput = FMath::Clamp(AsyncInput->PlayerInput.ThrottleInput, 0.0f, 1.0f);
-    const float YawInput = AsyncInput->PlayerInput.YawInput;
-    const float RollInput = AsyncInput->PlayerInput.RollInput;
-    const float PitchInput = AsyncInput->PlayerInput.PitchInput;
     const float BrakeInput = AsyncInput->PlayerInput.BrakeInput;
-
-
 
     const float SideSlipIntensity = FMath::Max<float>(0.0f, AsyncInput->SideSlipIntensity);
     const float StallAOA = FMath::Max<float>(0.0f, AsyncInput->StallAOA);
 
-    // Config (Initial Fetch)
+    // Config
     const float Mass = RigidParticle->M();
     FVector JetVelocity = RigidParticle->GetV();
-    const FVector RawVelocity = JetVelocity;
     const FQuat JetRotation = RigidParticle->GetR();
     const FVector JetForwardVector = JetRotation.GetAxisX();
     const FVector JetUpVector = JetRotation.GetAxisZ();
     float Speed = JetVelocity.Size();
-
-    // --- G-FORCE CALCULATION (ARCADE) ---
-    const bool bHasValidDt = DeltaTime > UE_SMALL_NUMBER;
-    FVector Accel = FVector::ZeroVector;
-    if (bHasValidDt)
-    {
-        Accel = (JetVelocity - PreviousVelocity) / DeltaTime;
-    }
-
-    const FVector Gravity = FVector(0.0f, 0.0f, -980.0f);
-    const FVector ProperAccel = Accel - Gravity;
-    const float LoadFactor = FVector::DotProduct(ProperAccel, JetUpVector) / 980.0f;
-    const float TargetG = LoadFactor;
-    SmoothedGForce = bHasValidDt ? FMath::FInterpTo(SmoothedGForce, TargetG, DeltaTime, 6.0f) : TargetG;
-    SmoothedGForce = FMath::Clamp(SmoothedGForce, -3.0f, 12.0f);
-    AsyncOutput.AppliedGForce = SmoothedGForce;
-
-    const FVector LateralProperAccel = ProperAccel - (FVector::DotProduct(ProperAccel, JetForwardVector) * JetForwardVector);
-    const float LateralProperAccelMag = LateralProperAccel.Size();
-    const float TurnRateRad = (Speed > 1.0f) ? (LateralProperAccelMag / Speed) : 0.0f;
-    AsyncOutput.TurnRateDeg = FMath::RadiansToDegrees(TurnRateRad);
-
 
     // --------------------------------------------------------------------------
     //                               FLIGHT PHYSICS
@@ -214,9 +184,6 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
     {
         // -----------------------------------------------------------------
         // 1. ARCADE GRIP CORRECTION
-        // We correct the velocity BEFORE calculating Aerodynamics (Lift/Drag).
-        // This ensures drag doesn't fight the side-slip correction or generate
-        // "ghost forces" from lateral components we are about to delete.
         // -----------------------------------------------------------------
         if (Speed > 50.0f)
         {
@@ -229,7 +196,6 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
                 SideSlipIntensity
             );
 
-            // Apply grip to side component (higher intensity = more drift).
             const float TargetSide = LocalVelocity.Y * NormalizedSlip;
             LocalVelocity.Y = FMath::FInterpTo(LocalVelocity.Y, TargetSide, DeltaTime, SlipResponse);
 
@@ -237,11 +203,7 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
 
             if (!CorrectedVelocity.ContainsNaN())
             {
-                // Apply the correction immediately so subsequent physics steps
-                // use the "Clean" velocity.
                 RigidParticle->SetV(Chaos::FVec3(CorrectedVelocity));
-
-                // Update local variables for the next steps (Lift/Drag/Thrust)
                 JetVelocity = CorrectedVelocity;
                 Speed = JetVelocity.Size();
             }
@@ -249,20 +211,18 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
 
         // -----------------------------------------------------------------
         // 2. FORCES (Thrust, Lift, Drag)
-        // Now using the Corrected Velocity to ensure stability.
         // -----------------------------------------------------------------
         PreviousVelocity = JetVelocity;
 
-        // A. THRUST (Newton: F = ma)
+        // A. THRUST
         float ThrustVal = CalculateThrust_Internal(AsyncInput->ThrustPower, Mass);
         FVector ThrustForce = JetForwardVector * ThrustVal * ThrottleInput;
-
         if (ThrustForce.SizeSquared() > UE_SMALL_NUMBER && !ThrustForce.ContainsNaN())
         {
             RigidParticle->AddForce(ThrustForce, true);
         }
 
-        // B. LIFT (Aerodynamics)
+        // B. LIFT & AOA
         const float AOA = CalculateAOA_Internal(JetVelocity, JetForwardVector, JetUpVector);
         AsyncOutput.AOA = AOA;
         const float AbsAOA = FMath::Abs(AOA);
@@ -280,26 +240,22 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         const float MaxLiftForce = Mass * AsyncInput->MaxLiftAcceleration * 100.0f;
         float LiftForceResult = CalculateLift_Internal(MaxLiftForce, Speed, AsyncInput->LiftMultiplier, AsyncInput->LiftCurve, AOA);
         AsyncOutput.AppliedLift = LiftForceResult;
+
         const FVector LocalVelocityForSlip = JetRotation.UnrotateVector(JetVelocity);
         AsyncOutput.SlipAngleDeg = FMath::RadiansToDegrees(FMath::Atan2(LocalVelocityForSlip.Y, LocalVelocityForSlip.X));
 
         FVector LiftForce = JetUpVector * LiftForceResult;
 
-        // C. DRAG (V^2 Air Resistance)
-        const float BaseDrag = FMath::Max<float>(
-            0.0f,
-            FMath::Lerp(AsyncInput->MinDragCoefficient, AsyncInput->MaxDragCoefficient, ThrottleInput)
-        );
+        // C. DRAG (uses previous frame's turn rate for induced drag – acceptable for arcade)
+        const float BaseDrag = FMath::Max<float>(0.0f, FMath::Lerp(AsyncInput->MinDragCoefficient, AsyncInput->MaxDragCoefficient, ThrottleInput));
         const float AirBrakeInput = FMath::Clamp(FMath::Abs(BrakeInput), 0.0f, 1.0f);
         const float AirBrakeDrag = AirBrakeInput * AsyncInput->AirBrakeIntensity;
 
-        // Induced Drag (turning energy bleed) scaled off turn rate to avoid random spikes.
-        const float TurnRateDeg = AsyncOutput.TurnRateDeg;
-        const float TurnRateScale = FMath::Clamp(TurnRateDeg / 90.0f, 0.0f, 2.0f);
+        const float TurnRateDegPrev = AsyncOutput.TurnRateDeg; // from last frame
+        const float TurnRateScale = FMath::Clamp(TurnRateDegPrev / 90.0f, 0.0f, 2.0f);
         const float BleedDrag = TurnRateScale * AsyncInput->InducedDragMultiplier * BaseDrag;
 
         const float TotalTargetDrag = FMath::Max<float>(0.0f, BaseDrag + AirBrakeDrag + BleedDrag);
-
         const float DragInterpSpeed = FMath::Max<float>(0.0f, AsyncInput->DragInterpolationSpeed);
         SmoothedDragCoeff = (DragInterpSpeed > 0.0f)
             ? FMath::FInterpConstantTo(SmoothedDragCoeff, TotalTargetDrag, DeltaTime, DragInterpSpeed)
@@ -312,23 +268,50 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         {
             RigidParticle->AddForce(DragForce, true);
         }
+
+        // -----------------------------------------------------------------
+        // 3. G‑FORCE & TURN RATE (raw, from total force)
+        // -----------------------------------------------------------------
+        FVector TotalForce = ThrustForce + LiftForce + DragForce;
+        FVector AccelerationFromForces = TotalForce / Mass;
+        const FVector Gravity = FVector(0.0f, 0.0f, -980.0f);
+        FVector ProperAccel = AccelerationFromForces - Gravity;
+
+        float LoadFactor = FVector::DotProduct(ProperAccel, JetUpVector) / 980.0f;
+        LoadFactor = FMath::Clamp(LoadFactor, -3.0f, 12.0f); // clamp for safety, but no smoothing
+        SmoothedGForce = LoadFactor; // store raw value
+        AsyncOutput.AppliedGForce = SmoothedGForce;
+
+        // Turn rate from lateral proper acceleration
+        const FVector LateralProperAccel = ProperAccel - (FVector::DotProduct(ProperAccel, JetForwardVector) * JetForwardVector);
+        const float LateralProperAccelMag = LateralProperAccel.Size();
+        const float TurnRateRad = (Speed > 1.0f) ? (LateralProperAccelMag / Speed) : 0.0f;
+        AsyncOutput.TurnRateDeg = FMath::RadiansToDegrees(TurnRateRad);
+    }
+    else
+    {
+        // Physics off: output last known values (or zeros)
+        AsyncOutput.AOA = 0.0f;
+        AsyncOutput.AppliedLift = 0.0f;
+        AsyncOutput.SlipAngleDeg = 0.0f;
+        AsyncOutput.StallAlpha = 0.0f;
+        AsyncOutput.bIsStalling = false;
+        AsyncOutput.AppliedGForce = SmoothedGForce; // last known G
+        AsyncOutput.TurnRateDeg = 0.0f;             // no turn when physics off
     }
 
     // -----------------------------------------------------------------
-    // 3. TORQUE (Rotation)
+    // 4. TORQUE (Rotation)
     // -----------------------------------------------------------------
     if (bShouldRunPhysics)
     {
         const FVector TorqueForce = CalculateTorques_Internal(AsyncInput);
-
         if (TorqueForce.SizeSquared() > UE_SMALL_NUMBER && !TorqueForce.ContainsNaN())
         {
             RigidParticle->AddTorque(TorqueForce, true);
         }
-
     }
 }
-
 // ----------------------------------------------------------------------------------
 //                                 HELPER FUNCTIONS
 // ----------------------------------------------------------------------------------
@@ -380,7 +363,7 @@ FVector FPhysicsJetAsync::CalculateTorques_Internal(const FJetAsyncInput* Input)
     if (Input->bEnableLiftBasedTorque)
     {
         // Get world rotation and right vector (local Y in world space)
-        FQuat WorldRotation = RigidParticle->R();
+        FQuat WorldRotation = RigidParticle->GetR();
         FVector RightVec = WorldRotation.RotateVector(FVector::RightVector);
 
         // |RightVec.Z| = |sin(roll)| -> 0 when wings level, 1 when vertical

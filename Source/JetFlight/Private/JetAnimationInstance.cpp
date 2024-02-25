@@ -52,3 +52,24 @@ void UJetAnimationInstance::NativeUpdateAnimation(float DeltaTime)
     bIsFlying = FighterJetInstance->IsJetFlying();
     bIsEngineOn = FighterJetInstance->GetJetEngineState();
 }
+
+
+// Constructor
+FAnimNode_JetAnimation::FAnimNode_JetAnimation()
+{
+    // Default settings
+}
+
+// 1. Evaluate (Run every frame)
+void FAnimNode_JetAnimation::EvaluateSkeletalControl_AnyThread(FComponentSpacePoseContext& Output, TArray<FBoneTransform>& OutBoneTransforms)
+{
+    // DO NOTHING: The pose passes through automatically.
+    // Later, you will put your bone math here.
+}
+
+// 2. Validity Check
+bool FAnimNode_JetAnimation::IsValidToEvaluate(const USkeleton* Skeleton, const FBoneContainer& RequiredBones)
+{
+    // Return true so the node is always active
+    return true;
+}
