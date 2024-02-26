@@ -68,99 +68,154 @@ AJetMovementCore* UJetAnimationInstance::GetJetReference() const {
 	return JetPawnReff.Get();
 }
 
+
 void FAnimNode_JetController::EvaluateSkeletalControl_AnyThread(FComponentSpacePoseContext& Output, TArray<FBoneTransform>& OutBoneTransforms)
 {
+	// 1. SAFE ACCESS VIA GETTERS
 	UJetAnimationInstance* AnimInst = Cast<UJetAnimationInstance>(Output.AnimInstanceProxy->GetAnimInstanceObject());
 	if (!AnimInst) return;
 
-	AJetMovementCore* Jet = AnimInst->GetJetReference();
-	if (!IsValid(Jet)) return;          // or: if (!Jet) return;
+	// Use Public Getter for Jet Reference
+	AJetMovementCore* JetCore = AnimInst->GetJetReference();
+	if (!JetCore) return;
 
-	const UJetAnimConfig* Config = Jet->GetJetAnimationConfiguration();
+	const UJetAnimConfig* Config = JetCore->GetJetAnimationConfiguration();
 	if (!Config) return;
 
-	const FJetAnimRates& Rates = AnimInst->GetAnimationRates();
+	// Use Public Getter for Rates
+	const FJetAnimRates Rates = AnimInst->GetAnimationRates();
 
-	// Process All Groups
-	ProcessSurfaceGroup(Config->PitchSurfaces, Rates.PitchRate, Output, OutBoneTransforms);
-	ProcessSurfaceGroup(Config->RollSurfaces, Rates.RollRate, Output, OutBoneTransforms);
-	ProcessSurfaceGroup(Config->YawSurfaces, Rates.YawRate, Output, OutBoneTransforms);
-	ProcessSurfaceGroup(Config->FlapsSurfaces, Rates.FlapsRate, Output, OutBoneTransforms);
-	ProcessSurfaceGroup(Config->AirbrakeSurfaces, Rates.AirbrakeRate, Output, OutBoneTransforms);
-	ProcessSurfaceGroup(Config->WheelsRetractSurfaces, Rates.WheelsRetractRate, Output, OutBoneTransforms);
-	ProcessSurfaceGroup(Config->BrakeSurfaces, Rates.BrakeRate, Output, OutBoneTransforms);
-	ProcessSurfaceGroup(Config->ThrottleSurfaces, Rates.ThrottleRate, Output, OutBoneTransforms);
-	ProcessSurfaceGroup(Config->TurbofanSurfaces, Rates.TurbofanRate, Output, OutBoneTransforms);
+	// Access Core Data
+	const FBoneContainer& BoneContainer = Output.Pose.GetPose().GetBoneContainer();
+	const FReferenceSkeleton& RefSkeleton = Output.AnimInstanceProxy->GetSkeleton()->GetReferenceSkeleton();
 
+	// 2. PERFORMANCE: Validate Cache
+	// If the LOD changed or Skeleton updated, we must wipe the cache.
+	if (BoneContainer.GetSerialNumber() != CachedBoneContainerSerialNumber)
+	{
+		BoneIndexCache.Reset();
+		CachedBoneContainerSerialNumber = BoneContainer.GetSerialNumber();
+	}
+
+	// 3. LOGIC: Use a Map to Accumulate Transforms
+	// This prevents duplicates and allows mixing Pitch+Roll on the same bone.
+	TMap<FCompactPoseBoneIndex, FTransform> BoneMap;
+
+	// --- HELPER LAMBDA: PROCESS SURFACE GROUP ---
+	auto ProcessGroup = [&](const TArray<FJetSurfaceConfig>& Surfaces, float Rate)
+		{
+			if (Surfaces.IsEmpty()) return;
+
+			for (const FJetSurfaceConfig& Surface : Surfaces)
+			{
+				// A. RESOLVE BONE INDEX (Cached Lookup)
+				int32 MeshBoneIndex = INDEX_NONE;
+
+				if (const int32* CachedIndex = BoneIndexCache.Find(Surface.BoneName))
+				{
+					MeshBoneIndex = *CachedIndex;
+				}
+				else
+				{
+					// Expensive Lookup (Runs only once per bone per LOD)
+					MeshBoneIndex = RefSkeleton.FindBoneIndex(Surface.BoneName);
+					BoneIndexCache.Add(Surface.BoneName, MeshBoneIndex);
+				}
+
+				if (MeshBoneIndex == INDEX_NONE) continue;
+
+				// B. CONVERT TO COMPACT INDEX
+				const FCompactPoseBoneIndex BoneIndex = BoneContainer.MakeCompactPoseIndex(FMeshPoseBoneIndex(MeshBoneIndex));
+				if (BoneIndex == INDEX_NONE) continue;
+
+				// C. CALCULATE TRANSFORM
+				if (Surface.TargetType == EJetBindingType::BoneRotation)
+				{
+					// Calculate Rotation
+					const FRotator TargetRot = FMath::Lerp(Surface.MinRotation, Surface.MaxRotation, Rate);
+					const FQuat AdditionalRotation = TargetRot.Quaternion();
+
+					// Find or Add to Map
+					FTransform* ExistingTrans = BoneMap.Find(BoneIndex);
+
+					if (ExistingTrans)
+					{
+						// CASE 1: Bone already moved (Accumulate or Overwrite)
+						if (Surface.bAccumulate)
+						{
+							// Get Parent Transform
+							const FCompactPoseBoneIndex ParentIndex = BoneContainer.GetParentBoneIndex(BoneIndex);
+							FTransform ParentTM = (ParentIndex != INDEX_NONE) ? Output.Pose.GetComponentSpaceTransform(ParentIndex) : FTransform::Identity;
+
+							// Convert to Local -> Rotate -> Back to Component
+							FTransform Local = ExistingTrans->GetRelativeTransform(ParentTM);
+							Local.SetRotation(Local.GetRotation() * AdditionalRotation);
+							*ExistingTrans = Local * ParentTM;
+						}
+						else
+						{
+							// Overwrite Logic
+							FTransform CSTransform = Output.Pose.GetComponentSpaceTransform(BoneIndex);
+							const FCompactPoseBoneIndex ParentIndex = BoneContainer.GetParentBoneIndex(BoneIndex);
+							FTransform ParentTM = (ParentIndex != INDEX_NONE) ? Output.Pose.GetComponentSpaceTransform(ParentIndex) : FTransform::Identity;
+
+							FTransform Local = CSTransform.GetRelativeTransform(ParentTM);
+							Local.SetRotation(Local.GetRotation() * AdditionalRotation);
+							*ExistingTrans = Local * ParentTM;
+						}
+					}
+					else
+					{
+						// CASE 2: First touch
+						FTransform CSTransform = Output.Pose.GetComponentSpaceTransform(BoneIndex);
+						const FCompactPoseBoneIndex ParentIndex = BoneContainer.GetParentBoneIndex(BoneIndex);
+						FTransform ParentTM = (ParentIndex != INDEX_NONE) ? Output.Pose.GetComponentSpaceTransform(ParentIndex) : FTransform::Identity;
+
+						FTransform Local = CSTransform.GetRelativeTransform(ParentTM);
+						Local.SetRotation(Local.GetRotation() * AdditionalRotation);
+						BoneMap.Add(BoneIndex, Local * ParentTM);
+					}
+				}
+				else if (Surface.TargetType == EJetBindingType::BoneScale)
+				{
+					// Scale Logic
+					const FVector TargetScale = FMath::Lerp(Surface.MinScale, Surface.MaxScale, Rate);
+					FTransform* ExistingTrans = BoneMap.Find(BoneIndex);
+
+					FTransform CSTransform = (ExistingTrans) ? *ExistingTrans : Output.Pose.GetComponentSpaceTransform(BoneIndex);
+					const FCompactPoseBoneIndex ParentIndex = BoneContainer.GetParentBoneIndex(BoneIndex);
+					FTransform ParentTM = (ParentIndex != INDEX_NONE) ? Output.Pose.GetComponentSpaceTransform(ParentIndex) : FTransform::Identity;
+
+					FTransform Local = CSTransform.GetRelativeTransform(ParentTM);
+					Local.SetScale3D(TargetScale);
+
+					if (ExistingTrans) *ExistingTrans = Local * ParentTM;
+					else BoneMap.Add(BoneIndex, Local * ParentTM);
+				}
+			}
+		};
+
+	// 4. EXECUTE GROUPS
+	ProcessGroup(Config->PitchSurfaces, Rates.PitchRate);
+	ProcessGroup(Config->RollSurfaces, Rates.RollRate);
+	ProcessGroup(Config->YawSurfaces, Rates.YawRate);
+	ProcessGroup(Config->FlapsSurfaces, Rates.FlapsRate);
+	ProcessGroup(Config->AirbrakeSurfaces, Rates.AirbrakeRate);
+	ProcessGroup(Config->WheelsRetractSurfaces, Rates.WheelsRetractRate);
+	ProcessGroup(Config->BrakeSurfaces, Rates.BrakeRate);
+	ProcessGroup(Config->ThrottleSurfaces, Rates.ThrottleRate);
+	ProcessGroup(Config->TurbofanSurfaces, Rates.TurbofanRate);
+
+	// 5. FINALIZE OUTPUT
+	OutBoneTransforms.Reserve(BoneMap.Num());
+	for (auto& Elem : BoneMap)
+	{
+		OutBoneTransforms.Add(FBoneTransform(Elem.Key, Elem.Value));
+	}
+
+	// 6. CRITICAL FIX: SORT BY BONE INDEX
 	OutBoneTransforms.Sort([](const FBoneTransform& A, const FBoneTransform& B)
 		{
 			return A.BoneIndex < B.BoneIndex;
 		});
-}
-
-void FAnimNode_JetController::ProcessSurfaceGroup(const TArray<FJetSurfaceConfig>& Surfaces, float Rate, FComponentSpacePoseContext& Output, TArray<FBoneTransform>& OutBoneTransforms)
-{
-	if (Surfaces.IsEmpty()) return;
-
-	for (const FJetSurfaceConfig& Surface : Surfaces)
-	{
-		switch (Surface.TargetType)
-		{
-		case EJetBindingType::BoneRotation:
-			ApplyBoneRotation(Surface, Rate, Output, OutBoneTransforms);
-			break;
-		case EJetBindingType::BoneScale:
-			ApplyBoneScale(Surface, Rate, Output, OutBoneTransforms);
-			break;
-		}
-	}
-}
-
-void FAnimNode_JetController::ApplyBoneRotation(const FJetSurfaceConfig& Surface, float Rate, FComponentSpacePoseContext& Output, TArray<FBoneTransform>& OutBoneTransforms)
-{
-	const FBoneContainer& BoneContainer = Output.Pose.GetPose().GetBoneContainer();
-	const int32 MeshBoneIndex = Output.AnimInstanceProxy->GetSkeleton()->GetReferenceSkeleton().FindBoneIndex(Surface.BoneName);
-
-	if (MeshBoneIndex == INDEX_NONE) return;
-	const FCompactPoseBoneIndex BoneIndex = BoneContainer.MakeCompactPoseIndex(FMeshPoseBoneIndex(MeshBoneIndex));
-	if (BoneIndex == INDEX_NONE) return;
-
-	// Math: Lerp Rotator -> Quat
-	// This works for multi-axis (Pitch+Roll+Yaw) simultaneously
-	const FRotator TargetRot = FMath::Lerp(Surface.MinRotation, Surface.MaxRotation, Rate);
-	const FQuat DesiredRotation = TargetRot.Quaternion();
-
-	// Local Space Logic
-	FTransform CSTransform = Output.Pose.GetComponentSpaceTransform(BoneIndex);
-	const FCompactPoseBoneIndex ParentIndex = BoneContainer.GetParentBoneIndex(BoneIndex);
-	FTransform ParentCSTransform = (ParentIndex != INDEX_NONE) ? Output.Pose.GetComponentSpaceTransform(ParentIndex) : FTransform::Identity;
-
-	FTransform LocalTransform = CSTransform.GetRelativeTransform(ParentCSTransform);
-	LocalTransform.SetRotation(LocalTransform.GetRotation() * DesiredRotation); // Additive Rotation
-
-	OutBoneTransforms.Add(FBoneTransform(BoneIndex, LocalTransform * ParentCSTransform));
-}
-
-
-void FAnimNode_JetController::ApplyBoneScale(const FJetSurfaceConfig& Surface, float Rate, FComponentSpacePoseContext& Output, TArray<FBoneTransform>& OutBoneTransforms)
-{
-	const FBoneContainer& BoneContainer = Output.Pose.GetPose().GetBoneContainer();
-	const int32 MeshBoneIndex = Output.AnimInstanceProxy->GetSkeleton()->GetReferenceSkeleton().FindBoneIndex(Surface.BoneName);
-
-	if (MeshBoneIndex == INDEX_NONE) return;
-	const FCompactPoseBoneIndex BoneIndex = BoneContainer.MakeCompactPoseIndex(FMeshPoseBoneIndex(MeshBoneIndex));
-	if (BoneIndex == INDEX_NONE) return;
-
-	// Math: Lerp Vector
-	const FVector TargetScale = FMath::Lerp(Surface.MinScale, Surface.MaxScale, Rate);
-
-	// Local Space Logic
-	FTransform CSTransform = Output.Pose.GetComponentSpaceTransform(BoneIndex);
-	const FCompactPoseBoneIndex ParentIndex = BoneContainer.GetParentBoneIndex(BoneIndex);
-	FTransform ParentCSTransform = (ParentIndex != INDEX_NONE) ? Output.Pose.GetComponentSpaceTransform(ParentIndex) : FTransform::Identity;
-
-	FTransform LocalTransform = CSTransform.GetRelativeTransform(ParentCSTransform);
-	LocalTransform.SetScale3D(TargetScale); // Override Scale
-
-	OutBoneTransforms.Add(FBoneTransform(BoneIndex, LocalTransform * ParentCSTransform));
 }

@@ -230,4 +230,10 @@ struct FJetSurfaceConfig
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (EditCondition = "TargetType == EJetBindingType::BoneScale", EditConditionHides))
     FVector MaxScale = FVector(1.0f, 1.0f, 1.0f);
+
+    // --- LOGIC CONTROL ---
+    // If True: Adds this rotation to any existing rotation on the bone (Perfect for Elevons).
+    // If False: Overwrites any previous rotation (Last one wins).
+    UPROPERTY(EditAnywhere, BlueprintReadWrite)
+    bool bAccumulate = true;
 };

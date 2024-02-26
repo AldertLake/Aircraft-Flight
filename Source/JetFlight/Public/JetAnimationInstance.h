@@ -48,32 +48,18 @@ private:
 USTRUCT(BlueprintInternalUseOnly)
 struct JETFLIGHT_API FAnimNode_JetController : public FAnimNode_SkeletalControlBase
 {
-	GENERATED_USTRUCT_BODY()
+    GENERATED_USTRUCT_BODY()
 
 public:
-	virtual void EvaluateSkeletalControl_AnyThread(FComponentSpacePoseContext& Output, TArray<FBoneTransform>& OutBoneTransforms) override;
-	virtual bool IsValidToEvaluate(const USkeleton* Skeleton, const FBoneContainer& RequiredBones) override { return true; }
+    virtual void EvaluateSkeletalControl_AnyThread(FComponentSpacePoseContext& Output, TArray<FBoneTransform>& OutBoneTransforms) override;
+    virtual bool IsValidToEvaluate(const USkeleton* Skeleton, const FBoneContainer& RequiredBones) override { return true; }
 
 private:
-	// --- HELPERS ---
-	void ProcessSurfaceGroup(
-		const TArray<FJetSurfaceConfig>& Surfaces,
-		float Rate,
-		FComponentSpacePoseContext& Output,
-		TArray<FBoneTransform>& OutBoneTransforms
-	);
+    // --- PERFORMANCE CACHE ---
+    // Maps Bone Name -> Skeleton Index. 
+    // Prevents slow string lookups every frame.
+    TMap<FName, int32> BoneIndexCache;
 
-	void ApplyBoneRotation(
-		const FJetSurfaceConfig& Surface,
-		float Rate,
-		FComponentSpacePoseContext& Output,
-		TArray<FBoneTransform>& OutBoneTransforms
-	);
-
-	void ApplyBoneScale(
-		const FJetSurfaceConfig& Surface,
-		float Rate,
-		FComponentSpacePoseContext& Output,
-		TArray<FBoneTransform>& OutBoneTransforms
-	);
+    // Tracks when the skeleton changes (LOD switch) to invalidate cache
+    uint16 CachedBoneContainerSerialNumber = 0;
 };
