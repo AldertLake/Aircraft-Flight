@@ -189,8 +189,7 @@ struct FJetPhysicsInput {
     float PitchInput;
     float RollInput;
     float YawInput;
-    float BrakeInput;
-
+    float AirBrakeInput;
 };
 
 
@@ -198,12 +197,12 @@ struct FJetPhysicsInput {
 
 
 // --- ENUMS ---
-
 UENUM(BlueprintType)
 enum class EJetBindingType : uint8
 {
     BoneRotation    UMETA(DisplayName = "Bone Rotation"),
-    BoneScale       UMETA(DisplayName = "Bone Scale")
+    BoneScale       UMETA(DisplayName = "Bone Scale"),
+    BoneLocation    UMETA(DisplayName = "Bone Location") // NEW
 };
 
 // --- MAIN STRUCT (CLEANED) ---
@@ -233,6 +232,12 @@ struct FJetSurfaceConfig
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (EditCondition = "TargetType == EJetBindingType::BoneScale", EditConditionHides))
     FVector MaxScale = FVector(1.0f, 1.0f, 1.0f);
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (EditCondition = "TargetType == EJetBindingType::BoneLocation", EditConditionHides))
+    FVector MinLocation = FVector::ZeroVector;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (EditCondition = "TargetType == EJetBindingType::BoneLocation", EditConditionHides))
+    FVector MaxLocation = FVector::ZeroVector;
 
     // --- LOGIC CONTROL ---
     // If True: Adds this rotation to any existing rotation on the bone (Perfect for Elevons).

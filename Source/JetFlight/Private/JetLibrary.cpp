@@ -49,8 +49,18 @@ float AJetMovementCore::GetJetYawInput() const {
 
 // GET STATE OF BRAKE INPUT ------ //
 
+float AJetMovementCore::GetJetAirBrakeInput() const {
+	return AirBrakeInput;
+}
+
 float AJetMovementCore::GetJetBrakeInput() const {
-	return BrakeInput;
+
+    if (GetVehicleMovementComponent())
+    {
+        return GetVehicleMovementComponent()->GetBrakeInput();
+    }
+
+    else return 0.f;
 }
 
 // GET ANIMATION INSTANCE ------ //

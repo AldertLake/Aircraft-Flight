@@ -11,152 +11,6 @@
 #include "ChaosWheeledVehicleMovementComponent.h"
 
 
-// ---------- REGISTER INPUT LOGIC (WITH VALIDATION) ---------- //
-
-/*
-void AJetMovementCore::SetPitchInput_Implementation(float input) {
-
-    const float RawInput = FMath::Clamp(input, -1.0f, 1.0f);
-
-    float ScaledInput = RawInput;
-
-    if (AffectedRotations.AffectPitch) {
-
-        ScaledInput = ApplyRotationFactor(RawInput);
-
-    }
-
-    PitchInput = ScaledInput;
-
-    OnPitchInputReceived(RawInput, ScaledInput);
-
-}
-
-void AJetMovementCore::SetRollInput_Implementation(float input) {
-
-    const float RawInput = FMath::Clamp(input, -1.0f, 1.0f);
-
-    float ScaledInput = RawInput;
-
-    if (AffectedRotations.AffectRoll) {
-
-        ScaledInput = ApplyRotationFactor(RawInput);
-
-    }
-
-    RollInput = ScaledInput;
-
-    OnRollInputReceived(RawInput, ScaledInput);
-
-}
-
-void AJetMovementCore::SetYawInput_Implementation(float input) {
-
-    const float RawInput = FMath::Clamp(input, -1.0f, 1.0f);
-
-    float ScaledInput = RawInput;
-
-    if (AffectedRotations.AffectYaw) {
-
-        ScaledInput = ApplyRotationFactor(RawInput);
-
-    }
-
-    if (IsJetFlying()) {
-
-        YawInput = ScaledInput;
-        PrintError("Yaw Input !!!");
-    }
-    else {
-
-        GetVehicleMovementComponent()->SetSteeringInput(RawInput);
-        PrintError("Steering !!!");
-    }
-
-    OnYawInputReceived(RawInput, ScaledInput);
-
-}
-
-void AJetMovementCore::SetThrottleInput_Implementation(float input) {
-
-    if (!bIsEngineOn || input == 0.f) return;
-
-    const float ThrottleInput = FMath::Clamp(input, -1.0f, 1.0f);
-
-    //SELECT WICH VALUE TO UPDATE DEPENDING ON IF INTERPOLATION IS ON OR OFF
-    float& ValueToUpdate = bInterpolateThrottle ? TargetThrottle : Throttle;
-
-    if (ThrottleInput > 0.0f)
-    {
-        // ACCELERATION - AUGMENTE THROTTLE
-        float AccelVal = AccelerationCurve ? AccelerationCurve->GetFloatValue(ValueToUpdate) : ThrottleInput;
-        ValueToUpdate = FMath::Clamp(ValueToUpdate + AccelVal, 0.0f, 1.0f);
-    }
-    else
-    {
-        // DEACELERATION - DIMINUE THROTTLE
-        UCurveFloat* CurveToUse = bUseOneThrottleCurve ? AccelerationCurve : DecelerationCurve;
-        float DecayVal = CurveToUse ? CurveToUse->GetFloatValue(ValueToUpdate) : 0.0f;
-        ValueToUpdate = FMath::Clamp(ValueToUpdate - DecayVal, 0.0f, 1.0f);
-    }
-
-    //IN CASE OF PLAYER WITH THROTTLE INTERPOLATION OFF THEN DIRECTLY TRANSFER IT TO THROTTLE VARIABLE
-
-    if (!bInterpolateThrottle)
-    {
-        TargetThrottle = Throttle;
-    }
-
-    //REPORT TO BLUEPRINT MAIN CLASS
-    OnThrottleInputReceived(ThrottleInput);
-
-}
-*/
-
-/*
-void AJetMovementCore::SetJetEngineState_Implementation(bool bEnabled) {
-
-    if (bEnabled)
-    {
-        if (bIsEngineOn)
-        {
-            PrintError("Engine already ON");
-            return;
-        }
-
-        bIsEngineOn = true;
-        if (bBrakeOnEngineOff) {
-        GetVehicleMovementComponent()->SetHandbrakeInput(false);
-        }
-        PrintError("Engine turned ON Succesfully");
-        OnEngineStateChanged(true);
-        return;
-    }
-
-    if (!bIsEngineOn)
-    {
-        PrintError("Engine already OFF");
-        return;
-    }
-
-    if (!FMath::IsNearlyZero(TargetThrottle))
-    {
-        PrintError("Cannot turn engine OFF while Throttle Is Not Null");
-        return;
-    }
-
-    bIsEngineOn = false;
-    if (bBrakeOnEngineOff){
-    GetVehicleMovementComponent()->SetHandbrakeInput(true);
-    }
-    OnEngineStateChanged(false);
-    PrintError("Jet Engine turned OFF Succesfully");
-}
-*/
-
-
-
-
 
 void AJetMovementCore::SetFlapsMode(EFlapMode Mode)
 {
@@ -195,12 +49,6 @@ void AJetMovementCore::Server_SetFlapsMode_Implementation(EFlapMode Mode)
 {
     SetFlapsMode(Mode);
 }
-
-
-
-// ==========================================
-//            CUSTOM FLAPS LEVEL
-// ==========================================
 
 void AJetMovementCore::SetCustomFlapsLevel(float Level, bool bApplyMode)
 {
@@ -537,36 +385,45 @@ float AJetMovementCore::ApplyRotationFactor_Implementation(float Input) const {
 
 
 
-void AJetMovementCore::SetBrakeInput(float Input)
+void AJetMovementCore::SetAirBrakeInput(float Input)
 {
     const float ClampedInput = FMath::Clamp(Input, 0.0f, 1.0f);
 
     if (!HasAuthority())
     {
-        Server_SetBrakeInput(ClampedInput);
+        Server_SetAirBrakeInput(ClampedInput);
         return;
     }
 
-    if (!FMath::IsNearlyEqual(BrakeInput, ClampedInput, 0.01f))
+    if (!FMath::IsNearlyEqual(AirBrakeInput, ClampedInput, 0.01f))
     {
-        BrakeInput = ClampedInput;
+        AirBrakeInput = ClampedInput;
 
-        OnRep_BrakeInput();
+        OnRep_AirBrakeInput();
     }
 }
 
-void AJetMovementCore::Server_SetBrakeInput_Implementation(float Input)
+void AJetMovementCore::Server_SetAirBrakeInput_Implementation(float Input)
 {
-    SetBrakeInput(Input);
+    SetAirBrakeInput(Input);
 }
 
-void AJetMovementCore::OnRep_BrakeInput()
+void AJetMovementCore::OnRep_AirBrakeInput()
 {
-
+    /*
     if (!IsJetFlying() && GetVehicleMovementComponent())
     {
-        GetVehicleMovementComponent()->SetBrakeInput(BrakeInput);
+        GetVehicleMovementComponent()->SetBrakeInput(AirBrakeInput);
+    }
+    */
+    OnAirBrakeInputReceived(AirBrakeInput);
+}
+
+void AJetMovementCore::SetBrakeInput(float Input) {
+
+    if (GetVehicleMovementComponent())
+    {
+        GetVehicleMovementComponent()->SetBrakeInput(Input);
     }
 
-    OnBrakeInputReceived(BrakeInput);
 }

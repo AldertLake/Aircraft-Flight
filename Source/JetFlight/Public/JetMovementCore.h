@@ -204,7 +204,9 @@ protected:
     UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input") void SetJetEngineState(bool bEnabled);
     /* Used to retract or extand landing wheels if jet support landing wheels retraction. */
     UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input") void SetLandingWheelsState(bool bRetracted);
-    /* Set Brake Input For Jet, Work for both AirBrake & WheelBrake While Doing Taxi (Range From 0.0 to 1.0) */
+    /* Set Air Brake Input For Jet, Air brake add drag to slow down the jet on sky. (Range From 0.0 to 1.0) */
+    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input") void SetAirBrakeInput(float Input);
+    /* Set Taxi brake for jet wheels. (Range From 0.0 to 1.0) */
     UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input") void SetBrakeInput(float Input);
     /* Set Pitch Input To Rotate The Jet (Range From -1.0 to 1.0). */
     UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Input") void SetPitchInput(float Input);
@@ -221,7 +223,7 @@ protected:
     /* Send Input To Server (Server Authority) */
     UFUNCTION(Server, Reliable) void Server_SetThrottleInput(float Input);
     UFUNCTION(Server, Reliable) void Server_SetLandingWheelsState(bool bRetracted);
-    UFUNCTION(Server, Reliable) void Server_SetBrakeInput(float Input);
+    UFUNCTION(Server, Reliable) void Server_SetAirBrakeInput(float Input);
     UFUNCTION(Server, Unreliable) void Server_SetPitchInput(float Input);
     UFUNCTION(Server, Unreliable) void Server_SetRollInput(float Input);
     UFUNCTION(Server, Unreliable) void Server_SetYawInput(float Input);
@@ -231,7 +233,7 @@ protected:
 
     /* Notifier Functions For Replicated State & Input Variables Used For BP Notifiers */
     UFUNCTION() void OnRep_AreWheelsRetracted();
-    UFUNCTION() void OnRep_BrakeInput();
+    UFUNCTION() void OnRep_AirBrakeInput();
     UFUNCTION() void OnRep_PitchInput();
     UFUNCTION() void OnRep_RollInput();
     UFUNCTION() void OnRep_YawInput();
@@ -240,13 +242,13 @@ protected:
     UFUNCTION() void OnRep_TargetThrottle();
 
     /* Input & State Related Variables */
-    UPROPERTY(ReplicatedUsing = OnRep_BrakeInput) float BrakeInput = 0.0f;
-    UPROPERTY(ReplicatedUsing = OnRep_AreWheelsRetracted) bool bAreWheelsRetracted;
-    UPROPERTY(ReplicatedUsing = OnRep_YawInput) float YawInput = 0.0f;
-    UPROPERTY(ReplicatedUsing = OnRep_RollInput) float RollInput = 0.0f;
-    UPROPERTY(ReplicatedUsing = OnRep_PitchInput) float PitchInput = 0.0f;
+    UPROPERTY(ReplicatedUsing = OnRep_AirBrakeInput) float AirBrakeInput = 0.f;
+    UPROPERTY(ReplicatedUsing = OnRep_AreWheelsRetracted) bool bAreWheelsRetracted = false;
+    UPROPERTY(ReplicatedUsing = OnRep_YawInput) float YawInput = 0.f;
+    UPROPERTY(ReplicatedUsing = OnRep_RollInput) float RollInput = 0.f;
+    UPROPERTY(ReplicatedUsing = OnRep_PitchInput) float PitchInput = 0.f;
     UPROPERTY(ReplicatedUsing = OnRep_IsEngineOn) bool bIsEngineOn = false;
-    UPROPERTY(ReplicatedUsing = OnRep_TargetThrottle) float TargetThrottle;
+    UPROPERTY(ReplicatedUsing = OnRep_TargetThrottle) float TargetThrottle = 0.f;
     UPROPERTY(ReplicatedUsing = OnRep_FlapsState, BlueprintReadWrite, EditAnywhere, Category = "Mesh|Flaps Properties") FFlapState FlapsState;
 
 
@@ -255,7 +257,7 @@ protected:
     UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnPitchInputReceived(float Input);
     UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnRollInputReceived(float Input);
     UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnYawInputReceived(float Input);
-    UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnBrakeInputReceived(float Input);
+    UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnAirBrakeInputReceived(float Input);
     UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnEngineStateChanged(bool bEnabled);
     UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnWheelsStatueChanged(bool bRetracted);
     UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnFlapsModeChanged(EFlapMode Mode, float Custom);
@@ -520,6 +522,9 @@ public:   // -- FLIGHT JET LIBRARY -- RETRIVE FLIGHT INFORMATIONS -- //
 
     UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Input")
     float GetJetYawInput() const;
+
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Input")
+    float GetJetAirBrakeInput() const;
 
     UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Input")
     float GetJetBrakeInput() const;

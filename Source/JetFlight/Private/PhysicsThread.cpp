@@ -163,7 +163,7 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
 
     // Inputs
     const float ThrottleInput = FMath::Clamp(AsyncInput->PlayerInput.ThrottleInput, 0.0f, 1.0f);
-    const float BrakeInput = AsyncInput->PlayerInput.BrakeInput;
+    const float BrakeInput = AsyncInput->PlayerInput.AirBrakeInput;
 
     const float SideSlipIntensity = FMath::Max<float>(0.0f, AsyncInput->SideSlipIntensity);
     const float StallAOA = FMath::Max<float>(0.0f, AsyncInput->StallAOA);

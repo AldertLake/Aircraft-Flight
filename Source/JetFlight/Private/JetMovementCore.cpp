@@ -152,7 +152,7 @@ void AJetMovementCore::Tick(float DeltaTime)
 
     // Throttle & brake
     PlayerInput.ThrottleInput = Throttle;
-    PlayerInput.BrakeInput = BrakeInput;
+    PlayerInput.AirBrakeInput = AirBrakeInput;
 
 
     if (HasAuthority()) {
