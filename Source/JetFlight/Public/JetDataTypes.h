@@ -81,36 +81,39 @@ struct FJetAnimRates
 {
     GENERATED_BODY()
 
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Master Controle")
+    float EngineRate = 0.0f;
+
     // --- Flight Control Rates (0.0 to 1.0) ---
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight")
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight Controls")
     float PitchRate = 0.5f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight")
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight Controls")
     float RollRate = 0.5f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight")
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight Controls")
     float YawRate = 0.5f;
 
     // --- Secondary Control Rates ---
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Secondary")
-    float FlapsRate = 0.0f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Secondary Controls")
+    float FlapsRate = 0.0f;   
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Secondary")
-    float AirbrakeRate = 0.0f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Secondary Controls")
+    float AirbrakeRate = 0.0f;  
 
     // --- Propulsion Rates ---
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Propulsion")
     float ThrottleRate = 0.0f;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Propulsion")
-    float TurbofanRate = 0.0f;
+    float TurbofanRate = 0.0f; 
 
     // --- Landing Gear Rates ---
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Landing Gear")
     float WheelsRetractRate = 0.0f;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Landing Gear")
-    float BrakeRate = 0.0f;
+    float BrakeRate = 0.0f;  
 };
 
 USTRUCT(BlueprintType)
@@ -236,4 +239,27 @@ struct FJetSurfaceConfig
     // If False: Overwrites any previous rotation (Last one wins).
     UPROPERTY(EditAnywhere, BlueprintReadWrite)
     bool bAccumulate = true;
+};
+
+
+UENUM(BlueprintType)
+enum class EJetAnimResponseMode : uint8
+{
+    Smooth    UMETA(DisplayName = "Smooth Response"),
+    Instant   UMETA(DisplayName = "Instant Response")
+};
+
+
+USTRUCT(BlueprintType)
+struct FJetAnimResponseConfig
+{
+    GENERATED_BODY()
+
+    // Which interpolation style to use for this surface group.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animation", meta = (DisplayName = "Response Mode"))
+    EJetAnimResponseMode ResponseMode = EJetAnimResponseMode::Smooth;
+
+    // How fast the surface responds. Higher = faster interpolation.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animation", meta = (DisplayName = "Response Speed", ClampMin = "0.0001", ClampMax = "20.0", UIMin = "0.0001", UIMax = "20.0"))
+    float ResponseSpeed = 1.0f;
 };

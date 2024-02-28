@@ -15,39 +15,82 @@ class JETFLIGHT_API UJetAnimConfig : public UPrimaryDataAsset
 	GENERATED_BODY()
 
 public:
-	// --- Flight Control Surfaces ---
-	// Primary surfaces driven by stick/pedal input
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Flight Controls")
-	TArray<FJetSurfaceConfig> PitchSurfaces;
+	// ========================= Flight Controls =========================
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Flight Controls")
-	TArray<FJetSurfaceConfig> RollSurfaces;
+	// --- Pitch ---
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Flight Controls|Pitch")
+	TArray<FJetSurfaceConfig> PitchBones;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Flight Controls")
-	TArray<FJetSurfaceConfig> YawSurfaces;
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Flight Controls|Pitch")
+	FJetAnimResponseConfig PitchResponse = { EJetAnimResponseMode::Smooth, 5.0f };
 
-	// --- Secondary Control Surfaces ---
-	// High-lift and drag devices
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Secondary Controls")
-	TArray<FJetSurfaceConfig> FlapsSurfaces;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Secondary Controls")
-	TArray<FJetSurfaceConfig> AirbrakeSurfaces;
+	// --- Roll ---
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Flight Controls|Roll")
+	TArray<FJetSurfaceConfig> RollBones;
 
-	// --- Propulsion & Engine ---
-	// Visuals for thrust and engine internals
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Propulsion")
-	TArray<FJetSurfaceConfig> ThrottleSurfaces;
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Flight Controls|Roll")
+	FJetAnimResponseConfig RollResponse = { EJetAnimResponseMode::Smooth, 5.0f };
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Propulsion")
-	TArray<FJetSurfaceConfig> TurbofanSurfaces;
 
-	// --- Landing Gear & Ground ---
-	// Mechanics for ground operations
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Landing Gear")
-	TArray<FJetSurfaceConfig> WheelsRetractSurfaces;
+	// --- Yaw ---
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Flight Controls|Yaw")
+	TArray<FJetSurfaceConfig> YawBones;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Landing Gear")
-	TArray<FJetSurfaceConfig> BrakeSurfaces;
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Flight Controls|Yaw")
+	FJetAnimResponseConfig YawResponse = { EJetAnimResponseMode::Smooth, 5.0f };
 
+
+	// ========================= Secondary Controls =========================
+
+	// --- Flaps ---
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Secondary Controls|Flaps")
+	TArray<FJetSurfaceConfig> FlapsBones;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Secondary Controls|Flaps")
+	FJetAnimResponseConfig FlapsResponse = { EJetAnimResponseMode::Smooth, 4.0f };
+
+
+	// --- Airbrake ---
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Secondary Controls|Airbrake")
+	TArray<FJetSurfaceConfig> AirBrakeBones;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Secondary Controls|Airbrake")
+	FJetAnimResponseConfig AirbrakeResponse = { EJetAnimResponseMode::Smooth, 4.0f };
+
+
+	// ========================= Propulsion =========================
+
+	// --- Throttle ---
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Propulsion|Throttle")
+	TArray<FJetSurfaceConfig> ThrottleBones;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Propulsion|Throttle")
+	FJetAnimResponseConfig ThrottleResponse = { EJetAnimResponseMode::Smooth, 6.0f };
+
+
+	// ========================= Landing Gear =========================
+
+	// --- Wheels Retraction ---
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Landing Gear|Wheels")
+	TArray<FJetSurfaceConfig> WheelsRetractBones;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Landing Gear|Wheels")
+	FJetAnimResponseConfig WheelsRetractResponse = { EJetAnimResponseMode::Smooth, 3.5f };
+
+
+	// --- Brakes ---
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Landing Gear|Brakes")
+	TArray<FJetSurfaceConfig> BrakeBones;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Landing Gear|Brakes")
+	FJetAnimResponseConfig BrakeResponse = { EJetAnimResponseMode::Smooth, 5.0f };
+
+
+	// --- Engine ---
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Landing Gear|Engine")
+	TArray<FJetSurfaceConfig> EngineBones;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Landing Gear|Engine")
+	FJetAnimResponseConfig EngineResponse = { EJetAnimResponseMode::Smooth, 4.0f };
 };
