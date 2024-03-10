@@ -89,7 +89,7 @@ void AJetMovementCore::BeginPlay()
         PrintError("Jet Mesh Is Not Valid, Reffear To Docs To Setup The Plugin Correctly !");
     }
 
-    //Match Flaps Level With Default Flap Mode
+    //Match Flaps Level With Default Flap Mode.
     switch (FlapsState.Mode)
     {
     case EFlapMode::FlapRetracted:
@@ -104,6 +104,10 @@ void AJetMovementCore::BeginPlay()
         FlapsState.Level = 0.0f;
         break;
     }
+
+    /* Apply Brake When Engine Is Off & User Want Braek On When Engine Off */
+    const float BrakeValue = (bBrakeOnEngineOff && !bIsEngineOn) ? 1.0f : 0.0f;
+    GetVehicleMovementComponent()->SetBrakeInput(BrakeValue);
 }
 
 void AJetMovementCore::EndPlay(const EEndPlayReason::Type EndPlayReason)

@@ -7,104 +7,88 @@
 #include "Chaos/SimCallbackObject.h"
 #include "JetMovementCore.generated.h"
 
-UENUM(BlueprintType)
-enum class ETorqueControlMethod : uint8
-{
-    SimpleTorque UMETA(DisplayName = "Simple Torque"),
-    AdvancedTorque UMETA(DisplayName = "Advanced Torque"),
-};
 
+// PHYSICS THREAD BS (HERE THE CALCULATION & FORCES APPLICATION HAPPENS).
+
+/* Data sent to the physics thread from game thread */
 struct FJetAsyncInput : public Chaos::FSimCallbackInput
 {
-
-    /*
-    // Player Inputs
-    float ThrottleInput;
-    float AirBrakeInput;
-    float YawInput;
-    float RollInput;
-    float PitchInput;
-    */
-    float DampingFactor;
-
-    FJetPhysicsInput PlayerInput;
-
-    // Configs
+    /* Thrust & Airbrake */
+    bool ShouldRunPhysics; // false means no force will be applied (jet turned off)
+    FJetPhysicsInput PlayerInput; //include all inputs (throttle, brake, roll, yaw, pitch)
     float ThrustPower;
     float AirBrakeIntensity;
+
+    /* Lift & Drag Configuration */
+    FRichCurve LiftCurve;
+    float LiftMultiplier;
+    float MinDragCoefficient;
+    float MaxDragCoefficient;
+    float InducedDragMultiplier;
     float DragInterpolationSpeed;
     float MaxLiftAcceleration;
+    float SideSlipIntensity;
+
+    /* Torque Main Settings & Configuration */
     float YawIntensity;
     float RollIntensity;
     float PitchIntensity;
-    float SideSlipIntensity;
     float MaxPitchRate;
     float MaxRollRate;
     float MaxYawRate;
     float RateResponse;
     float MaxAngularAccel;
     ETorqueControlMethod TorqueControlMethod = ETorqueControlMethod::SimpleTorque;
-    bool ShouldRunPhysics;
+    float DampingFactor;
 
-    FRichCurve LiftCurve;
-    float LiftMultiplier;
-    float MinDragCoefficient;
-    float MaxDragCoefficient;
-    float InducedDragMultiplier;
-    float StallAOA;
-
+    /* Torque Rotation Scale When Turning */
     bool bEnableLiftBasedTorque;
-
     float LiftMinEffectiveness;
-
     float LiftStallAngle;
-
     float LiftCurveExponent;
     float TorqueDeadZone;
 
-
-
+    /* Debug Data Configuration */
+    float StallAOA;
 
     void Reset()
     {
-
-        DampingFactor = 0.0f;
-
+        ShouldRunPhysics = false;
+        PlayerInput = FJetPhysicsInput{ 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
         ThrustPower = 0.0f;
         AirBrakeIntensity = 0.0f;
+        LiftCurve.Reset();
+        LiftMultiplier = 0.0f;
+        MinDragCoefficient = 0.0f;
+        MaxDragCoefficient = 0.0f;
+        InducedDragMultiplier = 0.0f;
         DragInterpolationSpeed = 0.0f;
         MaxLiftAcceleration = 0.0f;
+        SideSlipIntensity = 0.0f;
         YawIntensity = 0.0f;
         RollIntensity = 0.0f;
         PitchIntensity = 0.0f;
-        SideSlipIntensity = 0.0f;
         MaxPitchRate = 0.0f;
         MaxRollRate = 0.0f;
         MaxYawRate = 0.0f;
         RateResponse = 0.0f;
         MaxAngularAccel = 0.0f;
         TorqueControlMethod = ETorqueControlMethod::SimpleTorque;
-        ShouldRunPhysics = false;
-
-        LiftCurve.Reset();
-        LiftMultiplier = 0.0f;
-        MinDragCoefficient = 0.0f;
-        MaxDragCoefficient = 0.0f;
-        InducedDragMultiplier = 0.0f;
-        StallAOA = 0.0f;
-
-        // NEW TORQUE BULLSHIT
+        DampingFactor = 0.0f;
         bEnableLiftBasedTorque = false;
         LiftMinEffectiveness = 0.0f;
         LiftStallAngle = 0.0f;
         LiftCurveExponent = 0.0f;
-
         TorqueDeadZone = 0.0f;
+        StallAOA = 0.0f;
+        PlayerInput = FJetPhysicsInput{ 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
     }
 };
 
+/* Data sent from the physics thread to the game thread */
 struct FJetAsyncOutput : public Chaos::FSimCallbackOutput
 {
+    /* Returned Values Used For Debug / Avionics After Each Simulation Step */
     float AOA;
     float AppliedLift;
     float AppliedGForce;
@@ -124,32 +108,37 @@ struct FJetAsyncOutput : public Chaos::FSimCallbackOutput
     }
 };
 
-
+/* Physics thread class that apply & calculate flight forces using game thread data. */
 class FPhysicsJetAsync : public Chaos::TSimCallbackObject<FJetAsyncInput, FJetAsyncOutput,
     (Chaos::ESimCallbackOptions::Presimulate | Chaos::ESimCallbackOptions::PhysicsObjectUnregister)>
 {
-public:
+private:
 
+    /* Refferences for caching for better performance */
     Chaos::FConstPhysicsObjectHandle PhysicsObject = nullptr;
     Chaos::FConstPhysicsObjectHandle CachedHandle = nullptr;
     Chaos::FPBDRigidParticleHandle* RigidParticle = nullptr;
 
-    // Simulation State
+    /* Variables For Smoth Physics Recreation (Used By Wheels Retract) */
     float SmoothedDragCoeff = 0.0f;
     float SmoothedGForce = 1.0f;
     FVector PreviousVelocity = FVector::ZeroVector;
 
-    // Internal Functions
+    /* Physics thread main overrided functions */
     virtual void OnPreSimulate_Internal() override;
     virtual void OnPostInitialize_Internal() override;
     virtual void OnPhysicsObjectUnregistered_Internal(Chaos::FConstPhysicsObjectHandle InPhysicsObject) override;
 
-    // Physics Math Helpers
+    /* Flight physics math helpers */
     float CalculateThrust_Internal(float ThrustPower, float Mass);
     float CalculateAOA_Internal(FVector Velocity, FVector ForwardVector, FVector UpVector);
     float CalculateLift_Internal(float MaxLiftForce, float Speed, float LiftMultiplier, const FRichCurve& LiftCurve, float AOA);
     FVector CalculateTorques_Internal(const FJetAsyncInput* Input);
 };
+
+
+
+
 
 class UJetAnimationInstance;
 class UChaosWheeledVehicleMovementComponent;
@@ -164,24 +153,8 @@ class JETFLIGHT_API AJetMovementCore : public AWheeledVehiclePawn
 
 public:
     
-    UPROPERTY(EditDefaultsOnly, Category = "Stats")
-    float TorqueDeadZone = 0.05f;
 
-    // Enable/disable lift-based turn penalty
-    UPROPERTY(EditDefaultsOnly, Category = "Stats")
-    bool bEnableLiftBasedTorque = true;
 
-    // Minimum turn effectiveness at 90° roll (0.0 = no turn, 1.0 = full turn)
-    UPROPERTY(EditDefaultsOnly, Category = "Stats")
-    float LiftMinEffectiveness = 0.15f;
-
-    // Roll angle (degrees) where penalty begins (e.g., 60°)
-    UPROPERTY(EditDefaultsOnly, Category = "Stats")
-    float LiftStallAngle = 60.0f;
-
-    // Curve exponent for non-linear falloff (1.0 = linear, >1 = sharper drop near 90°)
-    UPROPERTY(EditDefaultsOnly, Category = "Stats")
-    float LiftCurveExponent = 1.5f;
 
     AJetMovementCore();
 
@@ -193,6 +166,15 @@ public:
 
     USkeletalMeshComponent* JetMesh = nullptr;
     TWeakObjectPtr<UJetAnimationInstance> JetAnimationInstance;
+
+    virtual void Tick(float DeltaTime) override;
+    virtual void BeginPlay() override;
+    virtual void PostInitializeComponents() override;
+    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+    virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+    void SendDataToPhysicsThread();
+    void ReceiveDataFromPhysicsThread();
 
 
 protected:
@@ -249,7 +231,8 @@ protected:
     UPROPERTY(ReplicatedUsing = OnRep_PitchInput) float PitchInput = 0.f;
     UPROPERTY(ReplicatedUsing = OnRep_IsEngineOn) bool bIsEngineOn = false;
     UPROPERTY(ReplicatedUsing = OnRep_TargetThrottle) float TargetThrottle = 0.f;
-    UPROPERTY(ReplicatedUsing = OnRep_FlapsState, BlueprintReadWrite, EditAnywhere, Category = "Mesh|Flaps Properties") FFlapState FlapsState;
+
+    //Flap mode is not here since it's BP Default Editable.
 
 
     /* EVENTS HELPERS USED IN BLUEPRINT - Executed on ALL machines(Server + Owning Client + Remote Clients) */
@@ -258,6 +241,7 @@ protected:
     UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnRollInputReceived(float Input);
     UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnYawInputReceived(float Input);
     UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnAirBrakeInputReceived(float Input);
+    UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnBrakeInputReceived(float Input);
     UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnEngineStateChanged(bool bEnabled);
     UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnWheelsStatueChanged(bool bRetracted);
     UFUNCTION(BlueprintImplementableEvent, Category = "Jet Input Functions") void OnFlapsModeChanged(EFlapMode Mode, float Custom);
@@ -282,177 +266,205 @@ protected:
 
 
 
+    //--------------------------------------------------------------------------
+    //                              THROTTLE PROPERTIES
+    //--------------------------------------------------------------------------
 
+    /** Engine thrust power, higher value mean faster jet & expansive simulation. */
+    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Throttle Properties")
+    float ThrustPower = 800.0f;
 
-
-
-
-
-
-
-
-
-
-
-
-
-protected:
-    /** Additional drag applied based on lift-induced G load. */
-    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Camera Properties")
-    float InducedDragMultiplier = 1.0f;
-
-    /** How fast drag responds to changes in throttle/airbrake input (units/sec). */
-    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Camera Properties")
-    float DragInterpolationSpeed = 1.0f;
-
-    // ----------------------------------- THRUST PROPERTIES ----------------------------------- //
-protected:
-
-    UPROPERTY(BlueprintReadOnly, EditDefaultsOnly)
+    /** Automatically apply brakes when engine is off. */
+    UPROPERTY(BlueprintReadOnly, EditDefaultsOnly, Category = "Mesh|Throttle Properties", meta = (DisplayName = "Use Brakes When Engine Off"))
     bool bBrakeOnEngineOff = true;
 
-    /** Engine thrust power multiplier. */
-    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Throttle Properties")
-    float ThrustPower = 1500.0f;
-
-    /** Additional drag applied by airbrake input. */
-    UPROPERTY(EditDefaultsOnly, Category = "Mesh|Throttle Properties")
-    float AirBrakeIntensity = 2.0f;
-
-    /** Throttle acceleration curve (0-1 input to output). */
+    /** Throttle acceleration curve (maps 0-1 input to output). */
     UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Throttle Properties")
     UCurveFloat* AccelerationCurve;
 
-    /** Use AccelerationCurve for both acceleration and deceleration. */
+    /** Use the same curve for acceleration and deceleration. */
     UPROPERTY(BlueprintReadWrite, EditAnywhere, DisplayName = "Use Same Curve For Both", Category = "Mesh|Throttle Properties")
     bool bUseOneThrottleCurve;
 
-    /** Throttle deceleration curve (0-1 input to output). */
+    /** Throttle deceleration curve (maps 0-1 input to output). */
     UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Throttle Properties", meta = (EditCondition = "!bUseOneThrottleCurve"))
     UCurveFloat* DecelerationCurve;
 
-    /** Enable throttle interpolation instead of instant changes. */
+    /** Enable smooth throttle changes instead of instant response. */
     UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Throttle Properties")
     bool bInterpolateThrottle = false;
 
-    /** Speed of throttle interpolation when enabled. */
+    /** Speed of throttle interpolation (used when enabled). */
     UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Throttle Properties", meta = (EditCondition = "bInterpolateThrottle", EditConditionHides, ClampMin = "0.0001", ClampMax = "20.0", UIMin = "0.0001", UIMax = "20.0"))
     float ThrottleInterpolationSpeed = 2.0f;
 
-    // --------------------------- TORQUE SECTION --------------------------- //
-    /** Base pitch authority (scaled by input and rotation factors). */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties")
-    float PitchStrength = 3.0f;
 
-    /** Base roll authority (scaled by input and rotation factors). */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties")
-    float RollStrength = 2.0f;
 
-    /** Base yaw authority (scaled by input and rotation factors). */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties")
-    float YawStrength = 0.3f;
+    //--------------------------------------------------------------------------
+    //                              TORQUE PROPERTIES
+    //--------------------------------------------------------------------------
 
-    /** Damps angular velocity to prevent overshoot and oscillation. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties")
-    float DampingFactor = 0.5f;
-
-    /** Select between simple torque and rate-based torque control. */
+    /** Select torque mode: simple (direct input) or advanced (rate-based). */
     UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties")
     ETorqueControlMethod TorqueControlMethod = ETorqueControlMethod::SimpleTorque;
 
-    /** Maximum pitch rate in deg/sec at full input. */
+    /** Base pitch authority (scaled by input). */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties")
+    float PitchStrength = 3.0f;
+
+    /** Base roll authority (scaled by input). */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties")
+    float RollStrength = 2.0f;
+
+    /** Base yaw authority (scaled by input). */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties")
+    float YawStrength = 0.3f;
+
+    /** Damps angular velocity to reduce oscillation. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties")
+    float DampingFactor = 0.5f;
+
+    /** Enable lift-based turn penalty. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties|Lift")
+    bool bEnableLiftBasedTorque = true;
+
+    /** Min turn effectiveness at 90° roll (0..1). */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties|Lift", meta = (EditCondition = "bEnableLiftBasedTorque"))
+    float LiftMinEffectiveness = 0.15f;
+
+    /** Roll angle (deg) where penalty begins. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties|Lift", meta = (EditCondition = "bEnableLiftBasedTorque"))
+    float LiftStallAngle = 60.0f;
+
+    /** Exponent for non-linear falloff (>1 = sharper drop). */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties|Lift", meta = (EditCondition = "bEnableLiftBasedTorque"))
+    float LiftCurveExponent = 1.5f;
+
+    /** Max pitch rate (deg/s) at full input. */
     UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties", meta = (EditCondition = "TorqueControlMethod == ETorqueControlMethod::AdvancedTorque", EditConditionHides, ClampMin = "0.0", UIMin = "0.0"))
     float MaxPitchRate = 120.0f;
 
-    /** Maximum roll rate in deg/sec at full input. */
+    /** Max roll rate (deg/s) at full input. */
     UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties", meta = (EditCondition = "TorqueControlMethod == ETorqueControlMethod::AdvancedTorque", EditConditionHides, ClampMin = "0.0", UIMin = "0.0"))
     float MaxRollRate = 180.0f;
 
-    /** Maximum yaw rate in deg/sec at full input. */
+    /** Max yaw rate (deg/s) at full input. */
     UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties", meta = (EditCondition = "TorqueControlMethod == ETorqueControlMethod::AdvancedTorque", EditConditionHides, ClampMin = "0.0", UIMin = "0.0"))
     float MaxYawRate = 90.0f;
 
-    /** How quickly the controller reaches the desired angular rate. */
+    /** How quickly controller reaches desired angular rate. */
     UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties", meta = (EditCondition = "TorqueControlMethod == ETorqueControlMethod::AdvancedTorque", EditConditionHides, ClampMin = "0.0", UIMin = "0.0"))
     float RateResponse = 6.0f;
 
-    /** Clamp on angular acceleration (deg/sec^2) for arcade stability. */
+    /** Clamp on angular acceleration (deg/s^2). */
     UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties", meta = (EditCondition = "TorqueControlMethod == ETorqueControlMethod::AdvancedTorque", EditConditionHides, ClampMin = "0.0", UIMin = "0.0"))
     float MaxAngularAccel = 720.0f;
 
-    /** Enable rotation scaling based on speed/altitude/throttle. */
+    /** Minimum input magnitude required before advanced torque engages. */
+    UPROPERTY(EditDefaultsOnly, Category = "Mesh|Torque Properties", meta = (EditCondition = "TorqueControlMethod == ETorqueControlMethod::AdvancedTorque", EditConditionHides, ClampMin = "0.0", UIMin = "0.0"))
+    float TorqueDeadZone = 0.05f;
+
+    /** Enable rotation scaling. */
     UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Torque Properties|Rotation Factor")
     bool bRotationFactorEnabled = false;
 
-    /** Which axes are affected by rotation factor. */
+    /** Axes affected by the rotation factor. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh|Torque Properties|Rotation Factor", meta = (EditCondition = "bRotationFactorEnabled"))
     FRotationDirectionsList AffectedRotations;
 
-    /** Choose the rotation factor mode (throttle/speed/altitude blends). */
+    /** Rotation factor mode (throttle / speed / altitude blends). */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh|Torque Properties|Rotation Factor", meta = (EditCondition = "bRotationFactorEnabled"))
     ERotInterpMethode RotationFactor = ERotInterpMethode::Throttle;
 
-    /** Throttle range used by rotation factor. */
+    /** Throttle range (used when throttle is part of the mode). */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh|Torque Properties|Rotation Factor", meta = (EditCondition = "(RotationFactor == ERotInterpMethode::Throttle  || RotationFactor == ERotInterpMethode::AltitudeThrottle  || RotationFactor == ERotInterpMethode::SpeedThrottle) && bRotationFactorEnabled", EditConditionHides))
     FThrottleRange ThrottleRange;
 
-    /** Speed range used by rotation factor. */
+    /** Speed range (used when speed is part of the mode). */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh|Torque Properties|Rotation Factor", meta = (EditCondition = "(RotationFactor == ERotInterpMethode::Speed  || RotationFactor == ERotInterpMethode::SpeedAltitude  || RotationFactor == ERotInterpMethode::SpeedThrottle) && bRotationFactorEnabled", EditConditionHides))
     FSpeedRange JetSpeedRange;
 
-    /** Altitude range used by rotation factor. */
+    /** Altitude range (used when altitude is part of the mode). */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh|Torque Properties|Rotation Factor", meta = (EditCondition = "(RotationFactor == ERotInterpMethode::Altitude || RotationFactor == ERotInterpMethode::AltitudeThrottle || RotationFactor == ERotInterpMethode::SpeedAltitude) && bRotationFactorEnabled", EditConditionHides))
     FAltitudeRange JetAltitudeRange;
 
-    /** Blend weight when mixing speed-based and throttle-based rotation factors. */
+    /** Blend weight between speed and throttle (0..1). */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh|Torque Properties|Rotation Factor", meta = (EditCondition = "(RotationFactor == ERotInterpMethode::SpeedThrottle || RotationFactor == ERotInterpMethode::SpeedAltitude) && bRotationFactorEnabled", EditConditionHides, ClampMin = "0.0", ClampMax = "1.0", UIMin = "0.0", UIMax = "1.0"))
     float SpeedPriority = 0.5f;
 
-    /** Blend weight when mixing altitude-based and throttle-based rotation factors. */
+    /** Blend weight between altitude and throttle (0..1). */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh|Torque Properties|Rotation Factor", meta = (EditCondition = "RotationFactor == ERotInterpMethode::AltitudeThrottle && bRotationFactorEnabled", EditConditionHides, ClampMin = "0.0", ClampMax = "1.0", UIMin = "0.0", UIMax = "1.0"))
     float AltitudePriority = 0.5f;
 
-    // ------------------------------ LIFT & DRAG ------------------------------ //
-    /** Maximum lift acceleration applied by the lift model (cm/s^2). */
-    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Flaps Properties")
+
+
+    //--------------------------------------------------------------------------
+    //                           Lift Properties
+    //--------------------------------------------------------------------------
+
+    /** Maximum lift acceleration (cm/s^2). */
+    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Lift Properties")
     float MaxLiftAcceleration = 3000.0f;
 
-    /** Angle of attack (deg) where stall begins in arcade mode. */
-    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Flaps Properties", meta = (ClampMin = "0.0", UIMin = "0.0"))
-    float StallAOA = 20.0f;
-
-    /** Sea level reference for altitude calculations. */
-    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Flaps Properties")
-    float SeaLevel = 0.0f;
-
-    UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Mesh|Flaps Properties")
+    /** Lift curve (lift vs angle of attack). */
+    UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Mesh|Lift Properties")
     UCurveFloat* LiftCurve;
 
-    /** Lift/drag settings for each flap mode. */
-    UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Mesh|Flaps Properties")
+
+
+    //--------------------------------------------------------------------------
+    //                           Flaps Properties
+    //--------------------------------------------------------------------------
+
+    /** Default flaps mode, */
+    UPROPERTY(ReplicatedUsing = OnRep_FlapsState, BlueprintReadWrite, EditAnywhere, Category = "Mesh|Flaps Properties")
+    FFlapState FlapsState;
+
+    /** Lift/drag settings per flap mode (hidden in Custom mode). */
+    UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Mesh|Flaps Properties", meta = (EditCondition = "FlapsState.Mode != EFlapMode::FlapCustom", EditConditionHides))
     FFlapsEffects FlapsEffectsOnJet;
 
-    /** Min & Max Lift/drag settings for custom flap mode. */
-    UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Mesh|Flaps Properties")
+    /** Custom flap settings (hidden unless Custom mode). */
+    UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Mesh|Flaps Properties", meta = (EditCondition = "FlapsState.Mode == EFlapMode::FlapCustom", EditConditionHides))
     FCustomFlapSettings CustomFlapsEffect;
 
 
-    /** Controls how tightly the jet grips the air in turns. 0 = Arcade/Rail (no drift), higher = more drift/slide. */
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh|Flight Physics")
-    float SideSlipIntensity = 10.0f;
 
-public:
-    virtual void Tick(float DeltaTime) override;
-    virtual void BeginPlay() override;
-    virtual void PostInitializeComponents() override;
-    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
-    virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+    //--------------------------------------------------------------------------
+    //                           Drag Properties
+    //--------------------------------------------------------------------------
 
-    void SendDataToPhysicsThread();
-    void ReceiveDataFromPhysicsThread();
+    /** Extra drag from lift-induced G (multiplier), will cause energy bleed in turn (Recommanded Off). */
+    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Drag Properties")
+    float InducedDragMultiplier = 0.0f;
 
-private:
+    /** How fast drag responds to changes (units/sec). */
+    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Drag Properties")
+    float DragInterpolationSpeed = 1.0f;
 
+    /** Additional drag applied by airbrake input. */
+    UPROPERTY(EditDefaultsOnly, Category = "Mesh|Drag Properties")
+    float AirBrakeIntensity = 50.0f;
+
+    /** How strongly the jet drifts/slides in turns. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh|Drag Properties")
+    float SideSlipIntensity = 0.0f;
+
+
+
+    //--------------------------------------------------------------------------
+    //                           Flight Output Properties
+    //--------------------------------------------------------------------------
+
+    /** Stall angle (deg) where lift penalty starts. */
+    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Flight Output", meta = (ClampMin = "0.0", UIMin = "0.0"))
+    float StallAOA = 20.0f;
+
+    /** Sea level reference for altitude calculations. */
+    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Flight Output")
+    float SeaLevel = 0.0f;
+
+    /* All those variabels can be accecible in BP using getters constante functions. */
     UPROPERTY(Replicated) float AppliedLift = 0;
     UPROPERTY(Replicated) bool bIsFlightWheelsEnabled = false;
     UPROPERTY(Replicated) float AOA = 0.0f;

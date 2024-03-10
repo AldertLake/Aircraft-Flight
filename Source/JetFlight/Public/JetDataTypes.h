@@ -3,6 +3,16 @@
 #include "CoreMinimal.h"
 #include "JetDataTypes.generated.h"
 
+
+
+UENUM(BlueprintType)
+enum class ETorqueControlMethod : uint8
+{
+    SimpleTorque UMETA(DisplayName = "Simple Torque"),
+    AdvancedTorque UMETA(DisplayName = "Advanced Torque"),
+};
+
+
 UENUM(BlueprintType)
 enum class ERotInterpMethode : uint8
 {

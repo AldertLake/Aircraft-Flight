@@ -80,31 +80,27 @@ void FAnimNode_JetController::EvaluateSkeletalControl_AnyThread(FComponentSpaceP
 	const UJetAnimConfig* Config = JetCore->GetJetAnimationConfiguration();
 	if (!Config) return;
 
-	// Use New Struct Name
 	const FJetAnimRates Rates = AnimInst->GetAnimationRates();
 
 	const FBoneContainer& BoneContainer = Output.Pose.GetPose().GetBoneContainer();
 	const FReferenceSkeleton& RefSkeleton = Output.AnimInstanceProxy->GetSkeleton()->GetReferenceSkeleton();
 
-	// 2. PERFORMANCE: Cache Validation
+	// 2. PERFORMANCE CACHE: Validate Skeleton Update
 	if (BoneContainer.GetSerialNumber() != CachedBoneContainerSerialNumber)
 	{
 		BoneIndexCache.Reset();
 		CachedBoneContainerSerialNumber = BoneContainer.GetSerialNumber();
 	}
 
-	// 3. LOGIC: Transform Map (Accumulation)
+	// 3. LOGIC: Transform Accumulator Map
 	TMap<FCompactPoseBoneIndex, FTransform> BoneMap;
 
-	// --- LAMBDA ---
+	// --- CORE LAMBDA ---
 	auto ProcessGroup = [&](const TArray<FJetSurfaceConfig>& Surfaces, float Rate)
 		{
-			// Double-check just in case, though we check before calling now
-			if (Surfaces.IsEmpty()) return;
-
 			for (const FJetSurfaceConfig& Surface : Surfaces)
 			{
-				// A. Cache Lookup (Fast)
+				// A. Fast Cache Lookup
 				int32 MeshBoneIndex = INDEX_NONE;
 				if (const int32* CachedIndex = BoneIndexCache.Find(Surface.BoneName))
 				{
@@ -118,76 +114,45 @@ void FAnimNode_JetController::EvaluateSkeletalControl_AnyThread(FComponentSpaceP
 
 				if (MeshBoneIndex == INDEX_NONE) continue;
 
-				// B. Bone Index
 				const FCompactPoseBoneIndex BoneIndex = BoneContainer.MakeCompactPoseIndex(FMeshPoseBoneIndex(MeshBoneIndex));
 				if (BoneIndex == INDEX_NONE) continue;
 
-				// C. Rotation Logic
+				// B. Resolve Base Space (Get existing modification or base pose)
+				FTransform* ExistingTrans = BoneMap.Find(BoneIndex);
+				FTransform CSTransform = ExistingTrans ? *ExistingTrans : Output.Pose.GetComponentSpaceTransform(BoneIndex);
+
+				const FCompactPoseBoneIndex ParentIndex = BoneContainer.GetParentBoneIndex(BoneIndex);
+				FTransform ParentTM = (ParentIndex != INDEX_NONE) ? Output.Pose.GetComponentSpaceTransform(ParentIndex) : FTransform::Identity;
+
+				FTransform Local = CSTransform.GetRelativeTransform(ParentTM);
+
+				// C. Apply Transformations based on Mode & Accumulation
 				if (Surface.TargetType == EJetBindingType::BoneRotation)
 				{
-					const FRotator TargetRot = FMath::Lerp(Surface.MinRotation, Surface.MaxRotation, Rate);
-					const FQuat AdditionalRotation = TargetRot.Quaternion();
-
-					FTransform* ExistingTrans = BoneMap.Find(BoneIndex);
-
-					if (ExistingTrans)
-					{
-						// Accumulate vs Overwrite
-						if (Surface.bAccumulate)
-						{
-							const FCompactPoseBoneIndex ParentIndex = BoneContainer.GetParentBoneIndex(BoneIndex);
-							FTransform ParentTM = (ParentIndex != INDEX_NONE) ? Output.Pose.GetComponentSpaceTransform(ParentIndex) : FTransform::Identity;
-
-							FTransform Local = ExistingTrans->GetRelativeTransform(ParentTM);
-							Local.SetRotation(Local.GetRotation() * AdditionalRotation);
-							*ExistingTrans = Local * ParentTM;
-						}
-						else
-						{
-							FTransform CSTransform = Output.Pose.GetComponentSpaceTransform(BoneIndex);
-							const FCompactPoseBoneIndex ParentIndex = BoneContainer.GetParentBoneIndex(BoneIndex);
-							FTransform ParentTM = (ParentIndex != INDEX_NONE) ? Output.Pose.GetComponentSpaceTransform(ParentIndex) : FTransform::Identity;
-
-							FTransform Local = CSTransform.GetRelativeTransform(ParentTM);
-							Local.SetRotation(Local.GetRotation() * AdditionalRotation);
-							*ExistingTrans = Local * ParentTM;
-						}
-					}
-					else
-					{
-						// First Touch
-						FTransform CSTransform = Output.Pose.GetComponentSpaceTransform(BoneIndex);
-						const FCompactPoseBoneIndex ParentIndex = BoneContainer.GetParentBoneIndex(BoneIndex);
-						FTransform ParentTM = (ParentIndex != INDEX_NONE) ? Output.Pose.GetComponentSpaceTransform(ParentIndex) : FTransform::Identity;
-
-						FTransform Local = CSTransform.GetRelativeTransform(ParentTM);
-						Local.SetRotation(Local.GetRotation() * AdditionalRotation);
-						BoneMap.Add(BoneIndex, Local * ParentTM);
-					}
+					const FQuat TargetRot = FMath::Lerp(Surface.MinRotation, Surface.MaxRotation, Rate).Quaternion();
+					if (Surface.bAccumulate) Local.SetRotation(Local.GetRotation() * TargetRot);
+					else Local.SetRotation(TargetRot);
 				}
-				// D. Scale Logic
+				else if (Surface.TargetType == EJetBindingType::BoneLocation)
+				{
+					const FVector TargetLoc = FMath::Lerp(Surface.MinLocation, Surface.MaxLocation, Rate);
+					if (Surface.bAccumulate) Local.AddToTranslation(TargetLoc);
+					else Local.SetTranslation(TargetLoc);
+				}
 				else if (Surface.TargetType == EJetBindingType::BoneScale)
 				{
 					const FVector TargetScale = FMath::Lerp(Surface.MinScale, Surface.MaxScale, Rate);
-					FTransform* ExistingTrans = BoneMap.Find(BoneIndex);
-
-					FTransform CSTransform = (ExistingTrans) ? *ExistingTrans : Output.Pose.GetComponentSpaceTransform(BoneIndex);
-					const FCompactPoseBoneIndex ParentIndex = BoneContainer.GetParentBoneIndex(BoneIndex);
-					FTransform ParentTM = (ParentIndex != INDEX_NONE) ? Output.Pose.GetComponentSpaceTransform(ParentIndex) : FTransform::Identity;
-
-					FTransform Local = CSTransform.GetRelativeTransform(ParentTM);
-					Local.SetScale3D(TargetScale);
-
-					if (ExistingTrans) *ExistingTrans = Local * ParentTM;
-					else BoneMap.Add(BoneIndex, Local * ParentTM);
+					if (Surface.bAccumulate) Local.SetScale3D(Local.GetScale3D() * TargetScale);
+					else Local.SetScale3D(TargetScale);
 				}
+
+				// D. Save Back to Component Space
+				if (ExistingTrans) *ExistingTrans = Local * ParentTM;
+				else BoneMap.Add(BoneIndex, Local * ParentTM);
 			}
 		};
 
-	// 4. EXECUTE GROUPS (OPTIMIZED)
-	// "Performance Squeeze": Check IsEmpty BEFORE calling the lambda.
-	// This avoids function call overhead for unused features.
-
+	// 4. EXECUTE GROUPS (Optimized: Skip function call entirely if array is empty)
 	if (!Config->PitchBones.IsEmpty())         ProcessGroup(Config->PitchBones, Rates.PitchRate);
 	if (!Config->RollBones.IsEmpty())          ProcessGroup(Config->RollBones, Rates.RollRate);
 	if (!Config->YawBones.IsEmpty())           ProcessGroup(Config->YawBones, Rates.YawRate);
@@ -198,17 +163,14 @@ void FAnimNode_JetController::EvaluateSkeletalControl_AnyThread(FComponentSpaceP
 	if (!Config->ThrottleBones.IsEmpty())      ProcessGroup(Config->ThrottleBones, Rates.ThrottleRate);
 	if (!Config->EngineBones.IsEmpty())        ProcessGroup(Config->EngineBones, Rates.EngineRate);
 
-	// Note: TurbofanRate is in your struct, but TurbofanBones was missing from your DataAsset text.
-	// If you re-add it to the DataAsset, uncomment the line below:
-	// if (!Config->TurbofanBones.IsEmpty())   ProcessGroup(Config->TurbofanBones,      Rates.TurbofanRate);
-
-	// 5. FINALIZE & SORT (CRITICAL)
+	// 5. FINALIZE (Push to Array)
 	OutBoneTransforms.Reserve(BoneMap.Num());
-	for (auto& Elem : BoneMap)
+	for (const auto& Elem : BoneMap)
 	{
 		OutBoneTransforms.Add(FBoneTransform(Elem.Key, Elem.Value));
 	}
 
+	// 6. CRITICAL CRASH FIX: Sort by Bone Index
 	OutBoneTransforms.Sort([](const FBoneTransform& A, const FBoneTransform& B)
 		{
 			return A.BoneIndex < B.BoneIndex;

@@ -167,6 +167,7 @@ void AJetMovementCore::OnRep_IsEngineOn()
     {
         // If Engine is ON, Handbrake is FALSE. If Engine is OFF, Handbrake is TRUE.
         GetVehicleMovementComponent()->SetHandbrakeInput(!bIsEngineOn);
+        GetVehicleMovementComponent()->SetBrakeInput(bIsEngineOn ? 0.0f : 1.0f);
     }
 
     // 2. Fire Blueprint Event (Sounds, Particles, UI)
@@ -417,6 +418,7 @@ void AJetMovementCore::OnRep_AirBrakeInput()
     }
     */
     OnAirBrakeInputReceived(AirBrakeInput);
+
 }
 
 void AJetMovementCore::SetBrakeInput(float Input) {
@@ -424,6 +426,7 @@ void AJetMovementCore::SetBrakeInput(float Input) {
     if (GetVehicleMovementComponent())
     {
         GetVehicleMovementComponent()->SetBrakeInput(Input);
+        OnBrakeInputReceived(Input);
     }
 
 }
