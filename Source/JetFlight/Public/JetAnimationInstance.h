@@ -32,9 +32,6 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State", meta = (BlueprintThreadSafe))
 	bool IsJetFlying() const;
 
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State", meta = (BlueprintThreadSafe))
-    bool GetTurboFanRotation() const;
-
 private:
 
     UPROPERTY(Transient)
@@ -65,4 +62,7 @@ private:
 
     // Tracks when the skeleton changes (LOD switch) to invalidate cache
     uint16 CachedBoneContainerSerialNumber = 0;
+
+    // Remembers continuous rotation angles to prevent snapping and precision death
+    TMap<FName, float> PersistentSpinAngles; 
 };

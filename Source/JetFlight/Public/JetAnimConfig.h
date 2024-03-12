@@ -64,9 +64,11 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Propulsion|Throttle")
 	TArray<FJetSurfaceConfig> ThrottleBones;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Propulsion|Throttle")
-	FJetAnimResponseConfig ThrottleResponse = { EJetAnimResponseMode::Smooth, 6.0f };
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Propulsion|Throttle|Turbfan Configuration")
+	TArray<FJetTurbofanConfig> TurbofanBones;
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Propulsion|Throttle|Turbfan Configuration")
+	FJetAnimResponseConfig TurbofanResponse = { EJetAnimResponseMode::Smooth, 6.0f };
 
 	// ========================= Landing Gear =========================
 

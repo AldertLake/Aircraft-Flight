@@ -229,6 +229,34 @@ enum class EJetBindingType : uint8
     BoneLocation    UMETA(DisplayName = "Bone Location") // NEW
 };
 
+UENUM(BlueprintType)
+enum class ETurbofanAxis : uint8
+{
+    RollAxis	UMETA(DisplayName = "X Axis (Roll)"),
+    PitchAxis	UMETA(DisplayName = "Y Axis (Pitch)"),
+    YawAxis		UMETA(DisplayName = "Z Axis (Yaw)")
+};
+
+USTRUCT(BlueprintType)
+struct FJetTurbofanConfig
+{
+    GENERATED_BODY()
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Identity")
+    FName BoneName;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite)
+    ETurbofanAxis SpinAxis = ETurbofanAxis::RollAxis;
+
+    /* Max speed in Rotations Per Minute (RPM) at full throttle */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite)
+    float MaxRPM = 2500.0f;
+
+    /* If true, blends with other nodes/surfaces (vital for tilt-rotors or vectoring nozzles) */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite)
+    bool bAccumulate = true;
+};
+
 // --- MAIN STRUCT (CLEANED) ---
 
 USTRUCT(BlueprintType)

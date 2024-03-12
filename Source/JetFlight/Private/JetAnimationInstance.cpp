@@ -85,7 +85,10 @@ void FAnimNode_JetController::EvaluateSkeletalControl_AnyThread(FComponentSpaceP
 	const FBoneContainer& BoneContainer = Output.Pose.GetPose().GetBoneContainer();
 	const FReferenceSkeleton& RefSkeleton = Output.AnimInstanceProxy->GetSkeleton()->GetReferenceSkeleton();
 
-	// 2. PERFORMANCE CACHE: Validate Skeleton Update
+	// Grab DeltaTime natively for accurate RPM spin
+	const float DeltaTime = Output.AnimInstanceProxy->GetDeltaSeconds();
+
+	// 2. PERFORMANCE CACHE
 	if (BoneContainer.GetSerialNumber() != CachedBoneContainerSerialNumber)
 	{
 		BoneIndexCache.Reset();
@@ -95,17 +98,13 @@ void FAnimNode_JetController::EvaluateSkeletalControl_AnyThread(FComponentSpaceP
 	// 3. LOGIC: Transform Accumulator Map
 	TMap<FCompactPoseBoneIndex, FTransform> BoneMap;
 
-	// --- CORE LAMBDA ---
+	// --- CONTROL SURFACES LAMBDA ---
 	auto ProcessGroup = [&](const TArray<FJetSurfaceConfig>& Surfaces, float Rate)
 		{
 			for (const FJetSurfaceConfig& Surface : Surfaces)
 			{
-				// A. Fast Cache Lookup
 				int32 MeshBoneIndex = INDEX_NONE;
-				if (const int32* CachedIndex = BoneIndexCache.Find(Surface.BoneName))
-				{
-					MeshBoneIndex = *CachedIndex;
-				}
+				if (const int32* CachedIndex = BoneIndexCache.Find(Surface.BoneName)) MeshBoneIndex = *CachedIndex;
 				else
 				{
 					MeshBoneIndex = RefSkeleton.FindBoneIndex(Surface.BoneName);
@@ -117,16 +116,13 @@ void FAnimNode_JetController::EvaluateSkeletalControl_AnyThread(FComponentSpaceP
 				const FCompactPoseBoneIndex BoneIndex = BoneContainer.MakeCompactPoseIndex(FMeshPoseBoneIndex(MeshBoneIndex));
 				if (BoneIndex == INDEX_NONE) continue;
 
-				// B. Resolve Base Space (Get existing modification or base pose)
 				FTransform* ExistingTrans = BoneMap.Find(BoneIndex);
 				FTransform CSTransform = ExistingTrans ? *ExistingTrans : Output.Pose.GetComponentSpaceTransform(BoneIndex);
 
 				const FCompactPoseBoneIndex ParentIndex = BoneContainer.GetParentBoneIndex(BoneIndex);
 				FTransform ParentTM = (ParentIndex != INDEX_NONE) ? Output.Pose.GetComponentSpaceTransform(ParentIndex) : FTransform::Identity;
-
 				FTransform Local = CSTransform.GetRelativeTransform(ParentTM);
 
-				// C. Apply Transformations based on Mode & Accumulation
 				if (Surface.TargetType == EJetBindingType::BoneRotation)
 				{
 					const FQuat TargetRot = FMath::Lerp(Surface.MinRotation, Surface.MaxRotation, Rate).Quaternion();
@@ -146,13 +142,64 @@ void FAnimNode_JetController::EvaluateSkeletalControl_AnyThread(FComponentSpaceP
 					else Local.SetScale3D(TargetScale);
 				}
 
-				// D. Save Back to Component Space
 				if (ExistingTrans) *ExistingTrans = Local * ParentTM;
 				else BoneMap.Add(BoneIndex, Local * ParentTM);
 			}
 		};
 
-	// 4. EXECUTE GROUPS (Optimized: Skip function call entirely if array is empty)
+	// --- TURBOFANS / PROPELLERS LAMBDA ---
+	auto ProcessTurbofans = [&](const TArray<FJetTurbofanConfig>& Fans, float Rate)
+		{
+			for (const FJetTurbofanConfig& Fan : Fans)
+			{
+				int32 MeshBoneIndex = INDEX_NONE;
+				if (const int32* CachedIndex = BoneIndexCache.Find(Fan.BoneName)) MeshBoneIndex = *CachedIndex;
+				else
+				{
+					MeshBoneIndex = RefSkeleton.FindBoneIndex(Fan.BoneName);
+					BoneIndexCache.Add(Fan.BoneName, MeshBoneIndex);
+				}
+
+				if (MeshBoneIndex == INDEX_NONE) continue;
+
+				const FCompactPoseBoneIndex BoneIndex = BoneContainer.MakeCompactPoseIndex(FMeshPoseBoneIndex(MeshBoneIndex));
+				if (BoneIndex == INDEX_NONE) continue;
+
+				// Fetch or initialize persistent angle
+				float& CurrentAngle = PersistentSpinAngles.FindOrAdd(Fan.BoneName);
+
+				// Only calculate step if engine is active (Saves CPU, but still applies last known angle so it doesn't snap back)
+				if (Rate > 0.001f)
+				{
+					const float DegreesPerSecond = (Fan.MaxRPM * 360.0f) / 60.0f;
+					const float Step = DegreesPerSecond * Rate * DeltaTime;
+					CurrentAngle = FMath::Fmod(CurrentAngle + Step, 360.0f); // Prevents float precision death
+				}
+
+				FRotator FanRotator = FRotator::ZeroRotator;
+				switch (Fan.SpinAxis)
+				{
+				case ETurbofanAxis::RollAxis:  FanRotator.Roll = CurrentAngle; break;
+				case ETurbofanAxis::PitchAxis: FanRotator.Pitch = CurrentAngle; break;
+				case ETurbofanAxis::YawAxis:   FanRotator.Yaw = CurrentAngle; break;
+				}
+				const FQuat AdditionalRotation = FanRotator.Quaternion();
+
+				FTransform* ExistingTrans = BoneMap.Find(BoneIndex);
+				FTransform CSTransform = ExistingTrans ? *ExistingTrans : Output.Pose.GetComponentSpaceTransform(BoneIndex);
+				const FCompactPoseBoneIndex ParentIndex = BoneContainer.GetParentBoneIndex(BoneIndex);
+				FTransform ParentTM = (ParentIndex != INDEX_NONE) ? Output.Pose.GetComponentSpaceTransform(ParentIndex) : FTransform::Identity;
+
+				FTransform Local = CSTransform.GetRelativeTransform(ParentTM);
+				if (Fan.bAccumulate) Local.SetRotation(Local.GetRotation() * AdditionalRotation);
+				else Local.SetRotation(AdditionalRotation);
+
+				if (ExistingTrans) *ExistingTrans = Local * ParentTM;
+				else BoneMap.Add(BoneIndex, Local * ParentTM);
+			}
+		};
+
+	// 4. EXECUTE GROUPS (Optimized)
 	if (!Config->PitchBones.IsEmpty())         ProcessGroup(Config->PitchBones, Rates.PitchRate);
 	if (!Config->RollBones.IsEmpty())          ProcessGroup(Config->RollBones, Rates.RollRate);
 	if (!Config->YawBones.IsEmpty())           ProcessGroup(Config->YawBones, Rates.YawRate);
@@ -163,14 +210,16 @@ void FAnimNode_JetController::EvaluateSkeletalControl_AnyThread(FComponentSpaceP
 	if (!Config->ThrottleBones.IsEmpty())      ProcessGroup(Config->ThrottleBones, Rates.ThrottleRate);
 	if (!Config->EngineBones.IsEmpty())        ProcessGroup(Config->EngineBones, Rates.EngineRate);
 
-	// 5. FINALIZE (Push to Array)
+	// Execute Turbofans
+	if (!Config->TurbofanBones.IsEmpty())      ProcessTurbofans(Config->TurbofanBones, Rates.TurbofanRate);
+
+	// 5. FINALIZE & SORT (Crash Prevention)
 	OutBoneTransforms.Reserve(BoneMap.Num());
 	for (const auto& Elem : BoneMap)
 	{
 		OutBoneTransforms.Add(FBoneTransform(Elem.Key, Elem.Value));
 	}
 
-	// 6. CRITICAL CRASH FIX: Sort by Bone Index
 	OutBoneTransforms.Sort([](const FBoneTransform& A, const FBoneTransform& B)
 		{
 			return A.BoneIndex < B.BoneIndex;
