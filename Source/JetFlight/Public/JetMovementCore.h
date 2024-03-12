@@ -88,23 +88,17 @@ struct FJetAsyncInput : public Chaos::FSimCallbackInput
 /* Data sent from the physics thread to the game thread */
 struct FJetAsyncOutput : public Chaos::FSimCallbackOutput
 {
-    /* Returned Values Used For Debug / Avionics After Each Simulation Step */
-    float AOA;
-    float AppliedLift;
-    float AppliedGForce;
-    float TurnRateDeg;
-    float SlipAngleDeg;
-    float StallAlpha;
-    bool bIsStalling;
+    /* Packed all data in one struct to save bandwich in rep. */
+    FFlightOutput FlightOutput;
 
     void Reset() {
-        AOA = 0;
-        AppliedLift = 0;
-        AppliedGForce = 0;
-        TurnRateDeg = 0;
-        SlipAngleDeg = 0;
-        StallAlpha = 0;
-        bIsStalling = false;
+        FlightOutput.AppliedLift = 0.0f;
+        FlightOutput.AOA = 0.0f;
+        FlightOutput.TurnRateDeg = 0.0f;
+        FlightOutput.SlipAngleDeg = 0.0f;
+        FlightOutput.StallAlpha = 0.0f;
+        FlightOutput.bIsStalling = false;
+        FlightOutput.AppliedGForce = 0.0f;
     }
 };
 
@@ -112,7 +106,7 @@ struct FJetAsyncOutput : public Chaos::FSimCallbackOutput
 class FPhysicsJetAsync : public Chaos::TSimCallbackObject<FJetAsyncInput, FJetAsyncOutput,
     (Chaos::ESimCallbackOptions::Presimulate | Chaos::ESimCallbackOptions::PhysicsObjectUnregister)>
 {
-private:
+public:
 
     /* Refferences for caching for better performance */
     Chaos::FConstPhysicsObjectHandle PhysicsObject = nullptr;
@@ -175,6 +169,7 @@ public:
 
     void SendDataToPhysicsThread();
     void ReceiveDataFromPhysicsThread();
+    void EnableFlightWheels(bool bEnable);
 
 
 protected:
@@ -325,19 +320,19 @@ protected:
     float DampingFactor = 0.5f;
 
     /** Enable lift-based turn penalty. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties|Lift")
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties|Lift Based Torque")
     bool bEnableLiftBasedTorque = true;
 
     /** Min turn effectiveness at 90° roll (0..1). */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties|Lift", meta = (EditCondition = "bEnableLiftBasedTorque"))
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties|Lift Based Torque", meta = (EditCondition = "bEnableLiftBasedTorque"))
     float LiftMinEffectiveness = 0.15f;
 
     /** Roll angle (deg) where penalty begins. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties|Lift", meta = (EditCondition = "bEnableLiftBasedTorque"))
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties|Lift Based Torque", meta = (EditCondition = "bEnableLiftBasedTorque"))
     float LiftStallAngle = 60.0f;
 
     /** Exponent for non-linear falloff (>1 = sharper drop). */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties|Lift", meta = (EditCondition = "bEnableLiftBasedTorque"))
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties|Lift Based Torque", meta = (EditCondition = "bEnableLiftBasedTorque"))
     float LiftCurveExponent = 1.5f;
 
     /** Max pitch rate (deg/s) at full input. */
@@ -464,19 +459,17 @@ protected:
     UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Flight Output")
     float SeaLevel = 0.0f;
 
-    /* All those variabels can be accecible in BP using getters constante functions. */
-    UPROPERTY(Replicated) float AppliedLift = 0;
-    UPROPERTY(Replicated) bool bIsFlightWheelsEnabled = false;
-    UPROPERTY(Replicated) float AOA = 0.0f;
-    UPROPERTY(Replicated) float TurnRateDeg = 0.0f;
-    UPROPERTY(Replicated) float SlipAngleDeg = 0.0f;
-    UPROPERTY(Replicated) float StallAlpha = 0.0f;
-    UPROPERTY(Replicated) bool bIsStalling = false;
-    UPROPERTY(Replicated) float AppliedGForce = 0.0f;
-
+    /* For acces in blueprint, use the getter functions for each data value. */
+    UPROPERTY(Replicated)
+    FFlightOutput FlightOutput;
     
-protected:
-    void EnableFlightWheels(bool bEnable);
+    
+
+
+
+
+
+
 
     // ------------------------- DEBUG ------------------------- //
 protected:
@@ -496,7 +489,17 @@ protected:
 protected:
 
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animation")
+
+
+
+
+
+
+
+
+
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animation", meta = (DisplayName = "Enable Animation Configuration"))
     bool bUseJetAnimLogic = false;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animation", meta = (EditCondition = "bUseJetAnimLogic"))
@@ -504,17 +507,31 @@ protected:
 
     /** The current target animation rates used by animation instance. */
     UPROPERTY(Replicated, BlueprintReadWrite, Category = "Animation", Transient)
-    FJetAnimRates AnimationRates;
+    FJetAnimRates AnimationRates; // exposed to BP because we move surfaces in bp child.
 
-    /** Minimum fan animation rate when idle. */
-    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Animation", meta = (ClampMin = "0.0", ClampMax = "1.0", UIMin = "0.0", UIMax = "1.0"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animation", meta = (EditCondition = "bUseJetAnimLogic"))
+    bool bHasTurbofanEngine;
+
+    /** Minimum rate that turbofan use when throttle is null. */
+    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Animation", meta = (EditCondition = "bUseJetAnimLogic && bHasTurbofanEngine", ClampMin = "0.0", ClampMax = "1.0", UIMin = "0.0", UIMax = "1.0"))
     float TurbofanIdleRate = 0.2f;
 
-    /** Interpolation speed for animation state blending. */
-    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Animation", meta = (ClampMin = "0.0", ClampMax = "10.0", UIMin = "0.0", UIMax = "10.0"))
-    float AnimationInterpolationSpeed = 2.0f;
 
-   
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 public:   // -- FLIGHT JET LIBRARY -- RETRIVE FLIGHT INFORMATIONS -- //
 
     UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
@@ -561,9 +578,6 @@ public:   // -- FLIGHT JET LIBRARY -- RETRIVE FLIGHT INFORMATIONS -- //
 
     UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
     bool IsJetFlying() const;
-
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
-    bool AreFlightWheelsEnabled() const;
 
     UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
     float GetJetCurrentSpeed() const;

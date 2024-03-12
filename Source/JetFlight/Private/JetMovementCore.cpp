@@ -167,10 +167,7 @@ void AJetMovementCore::Tick(float DeltaTime)
 
 void AJetMovementCore::EnableFlightWheels(bool bEnable)
 {
-    if (bIsFlightWheelsEnabled == bEnable) return;
     if (!ChaosWheeledVehicleComponent) return;
-
-    bIsFlightWheelsEnabled = bEnable;
 
     UPrimitiveComponent* PrimComp = ChaosWheeledVehicleComponent->UpdatedPrimitive;
     FVector SavedLinearVel = FVector::ZeroVector;

@@ -1,24 +1,29 @@
+// ---------------------------------------------------
+// Copyright (c) 2025 AldertLake. All Rights Reserved.
+// GitHub:   https://github.com/AldertLake/
+// Support:  https://ko-fi.com/aldertlake
+// ---------------------------------------------------
+
 using UnrealBuildTool;
 
-public class JetFlightEditor: ModuleRules
+public class JetFlightEditor : ModuleRules
 {
     public JetFlightEditor(ReadOnlyTargetRules Target) : base(Target)
     {
-        PrivateDependencyModuleNames.AddRange(new string[] {"Core", "CoreUObject", "Engine"});
+        PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 
-        PublicDependencyModuleNames.AddRange(
-    new string[]
-    {
-        "Core",
-        "CoreUObject",
-        "Engine",
-        "UnrealEd",           // Required for Editor nodes
-        "AnimGraph",          // Required for AnimGraph nodes
-        "BlueprintGraph",     // Required for K2 nodes
-        "JetFlight"           // <--- YOUR RUNTIME MODULE NAME
+        PublicDependencyModuleNames.AddRange(new string[] {
+            "Core",
+            "CoreUObject",
+            "Engine",
+            "JetFlight"
+        });
+
+        PrivateDependencyModuleNames.AddRange(new string[] {
+            "UnrealEd",   
+            "AssetTools", 
+            "Slate",  
+            "SlateCore"
+        });
     }
-);
-    }
-
-
 }

@@ -7,8 +7,7 @@
 #include "JetAnimConfig.generated.h"
 
 
-// --- DATA ASSET CLASS ---
-
+/* Animate Your Jet Surfaces By Moving Bones Based On Input & Jet Metrics. */
 UCLASS(BlueprintType)
 class JETFLIGHT_API UJetAnimConfig : public UPrimaryDataAsset
 {

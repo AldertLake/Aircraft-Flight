@@ -90,7 +90,7 @@ FJetAnimRates AJetMovementCore::GetJetLocalAnimationRates() const {
 // GET JET PHYSICS RESULT ------ //
 
 float AJetMovementCore::GetJetAngleOfAttack() const {
-	return AOA;
+	return FlightOutput.AOA;
 }
 
 FVector AJetMovementCore::GetJetVelocity() const {
@@ -99,7 +99,7 @@ FVector AJetMovementCore::GetJetVelocity() const {
 }
 
 float AJetMovementCore::GetJetAppliedLift() const {
-	return AppliedLift;
+	return FlightOutput.AppliedLift;
 }
 
 bool AJetMovementCore::IsJetFlying() const
@@ -117,10 +117,6 @@ bool AJetMovementCore::IsJetFlying() const
     }
 
     return true;
-}
-
-bool AJetMovementCore::AreFlightWheelsEnabled() const {
-    return bIsFlightWheelsEnabled;
 }
 
 bool AJetMovementCore::AreWheelsRetracted() const {
@@ -151,27 +147,27 @@ float AJetMovementCore::GetJetAltitudeAboveSea() const {
 
 float AJetMovementCore::GetJetTurnRate() const
 {
-    return TurnRateDeg;
+    return FlightOutput.TurnRateDeg;
 }
 
 float AJetMovementCore::GetJetSlipAngle() const
 {
-    return SlipAngleDeg;
+    return FlightOutput.SlipAngleDeg;
 }
 
 bool AJetMovementCore::IsJetStalling() const
 {
-    return bIsStalling;
+    return FlightOutput.bIsStalling;
 }
 
 float AJetMovementCore::GetJetStallAlpha() const
 {
-    return StallAlpha;
+    return FlightOutput.StallAlpha;
 }
 
 float AJetMovementCore::GetAppliedGForce() const
 {
-    return AppliedGForce;
+    return FlightOutput.AppliedGForce;
 }
 
 bool AJetMovementCore::GetJetEngineState() const {

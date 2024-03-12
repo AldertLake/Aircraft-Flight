@@ -6,12 +6,29 @@
     {
       "Name": "JetFlight",
       "Type": "Runtime",
-      "LoadingPhase": "PreLoadingScreen"
+      "LoadingPhase": "PreLoadingScreen",
+      "PlatformAllowList": [
+        "Win64",
+        "Mac"
+      ]
     },
     {
       "Name": "JetFlightEditor",
+      "Type": "Editor",
+      "LoadingPhase": "PostEngineInit",
+      "PlatformAllowList": [
+        "Win64",
+        "Mac"
+      ]
+    },
+    {
+      "Name": "JetFlightUncooked",
       "Type": "UncookedOnly",
-      "LoadingPhase": "PreDefault"
+      "LoadingPhase": "PreDefault",
+      "PlatformAllowList": [
+        "Win64",
+        "Mac"
+      ]
     }
   ],
   "FriendlyName": "JetFlight",

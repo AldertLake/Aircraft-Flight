@@ -203,6 +203,20 @@ struct FJetPhysicsInput {
 };
 
 
+USTRUCT(BlueprintType)
+struct FFlightOutput
+{
+    GENERATED_BODY()
+
+    UPROPERTY(BlueprintReadOnly) float AppliedLift = 0.0f;
+    UPROPERTY(BlueprintReadOnly) float AOA = 0.0f;
+    UPROPERTY(BlueprintReadOnly) float TurnRateDeg = 0.0f;
+    UPROPERTY(BlueprintReadOnly) float SlipAngleDeg = 0.0f;
+    UPROPERTY(BlueprintReadOnly) float StallAlpha = 0.0f;
+    UPROPERTY(BlueprintReadOnly) bool bIsStalling = false;
+    UPROPERTY(BlueprintReadOnly) float AppliedGForce = 0.0f;
+};
+
 
 
 
@@ -278,3 +292,4 @@ struct FJetAnimResponseConfig
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animation", meta = (DisplayName = "Response Speed", ClampMin = "0.0001", ClampMax = "20.0", UIMin = "0.0001", UIMax = "20.0"))
     float ResponseSpeed = 1.0f;
 };
+

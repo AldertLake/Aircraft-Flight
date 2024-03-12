@@ -95,13 +95,13 @@ void AJetMovementCore::ReceiveDataFromPhysicsThread() {
     auto AsyncOutput = PhysicsJetAsync->PopOutputData_External();
     if (AsyncOutput)
     {
-        AOA = AsyncOutput->AOA;
-        AppliedLift = AsyncOutput->AppliedLift;
-        AppliedGForce = AsyncOutput->AppliedGForce;
-        TurnRateDeg = AsyncOutput->TurnRateDeg;
-        SlipAngleDeg = AsyncOutput->SlipAngleDeg;
-        StallAlpha = AsyncOutput->StallAlpha;
-        bIsStalling = AsyncOutput->bIsStalling;
+        FlightOutput.AOA = AsyncOutput->FlightOutput.AOA;
+        FlightOutput.AppliedLift = AsyncOutput->FlightOutput.AppliedLift;
+        FlightOutput.AppliedGForce = AsyncOutput->FlightOutput.AppliedGForce;
+        FlightOutput.TurnRateDeg = AsyncOutput->FlightOutput.TurnRateDeg;
+        FlightOutput.SlipAngleDeg = AsyncOutput->FlightOutput.SlipAngleDeg;
+        FlightOutput.StallAlpha = AsyncOutput->FlightOutput.StallAlpha;
+        FlightOutput.bIsStalling = AsyncOutput->FlightOutput.bIsStalling;
     }
 }
 
@@ -224,25 +224,25 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
 
         // B. LIFT & AOA
         const float AOA = CalculateAOA_Internal(JetVelocity, JetForwardVector, JetUpVector);
-        AsyncOutput.AOA = AOA;
+        AsyncOutput.FlightOutput.AOA = AOA;
         const float AbsAOA = FMath::Abs(AOA);
         if (StallAOA > 0.0f && Speed > 1.0f)
         {
-            AsyncOutput.bIsStalling = AbsAOA >= StallAOA;
-            AsyncOutput.StallAlpha = FMath::Clamp((AbsAOA - StallAOA) / StallAOA, 0.0f, 1.0f);
+            AsyncOutput.FlightOutput.bIsStalling = AbsAOA >= StallAOA;
+            AsyncOutput.FlightOutput.StallAlpha = FMath::Clamp((AbsAOA - StallAOA) / StallAOA, 0.0f, 1.0f);
         }
         else
         {
-            AsyncOutput.bIsStalling = false;
-            AsyncOutput.StallAlpha = 0.0f;
+            AsyncOutput.FlightOutput.bIsStalling = false;
+            AsyncOutput.FlightOutput.StallAlpha = 0.0f;
         }
 
         const float MaxLiftForce = Mass * AsyncInput->MaxLiftAcceleration * 100.0f;
         float LiftForceResult = CalculateLift_Internal(MaxLiftForce, Speed, AsyncInput->LiftMultiplier, AsyncInput->LiftCurve, AOA);
-        AsyncOutput.AppliedLift = LiftForceResult;
+        AsyncOutput.FlightOutput.AppliedLift = LiftForceResult;
 
         const FVector LocalVelocityForSlip = JetRotation.UnrotateVector(JetVelocity);
-        AsyncOutput.SlipAngleDeg = FMath::RadiansToDegrees(FMath::Atan2(LocalVelocityForSlip.Y, LocalVelocityForSlip.X));
+        AsyncOutput.FlightOutput.SlipAngleDeg = FMath::RadiansToDegrees(FMath::Atan2(LocalVelocityForSlip.Y, LocalVelocityForSlip.X));
 
         FVector LiftForce = JetUpVector * LiftForceResult;
 
@@ -251,7 +251,7 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         const float AirBrakeInput = FMath::Clamp(FMath::Abs(BrakeInput), 0.0f, 1.0f);
         const float AirBrakeDrag = AirBrakeInput * AsyncInput->AirBrakeIntensity;
 
-        const float TurnRateDegPrev = AsyncOutput.TurnRateDeg; // from last frame
+        const float TurnRateDegPrev = AsyncOutput.FlightOutput.TurnRateDeg; // from last frame
         const float TurnRateScale = FMath::Clamp(TurnRateDegPrev / 90.0f, 0.0f, 2.0f);
         const float BleedDrag = TurnRateScale * AsyncInput->InducedDragMultiplier * BaseDrag;
 
@@ -280,24 +280,24 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         float LoadFactor = FVector::DotProduct(ProperAccel, JetUpVector) / 980.0f;
         LoadFactor = FMath::Clamp(LoadFactor, -3.0f, 12.0f); // clamp for safety, but no smoothing
         SmoothedGForce = LoadFactor; // store raw value
-        AsyncOutput.AppliedGForce = SmoothedGForce;
+        AsyncOutput.FlightOutput.AppliedGForce = SmoothedGForce;
 
         // Turn rate from lateral proper acceleration
         const FVector LateralProperAccel = ProperAccel - (FVector::DotProduct(ProperAccel, JetForwardVector) * JetForwardVector);
         const float LateralProperAccelMag = LateralProperAccel.Size();
         const float TurnRateRad = (Speed > 1.0f) ? (LateralProperAccelMag / Speed) : 0.0f;
-        AsyncOutput.TurnRateDeg = FMath::RadiansToDegrees(TurnRateRad);
+        AsyncOutput.FlightOutput.TurnRateDeg = FMath::RadiansToDegrees(TurnRateRad);
     }
     else
     {
         // Physics off: output last known values (or zeros)
-        AsyncOutput.AOA = 0.0f;
-        AsyncOutput.AppliedLift = 0.0f;
-        AsyncOutput.SlipAngleDeg = 0.0f;
-        AsyncOutput.StallAlpha = 0.0f;
-        AsyncOutput.bIsStalling = false;
-        AsyncOutput.AppliedGForce = SmoothedGForce; // last known G
-        AsyncOutput.TurnRateDeg = 0.0f;             // no turn when physics off
+        AsyncOutput.FlightOutput.AOA = 0.0f;
+        AsyncOutput.FlightOutput.AppliedLift = 0.0f;
+        AsyncOutput.FlightOutput.SlipAngleDeg = 0.0f;
+        AsyncOutput.FlightOutput.StallAlpha = 0.0f;
+        AsyncOutput.FlightOutput.bIsStalling = false;
+        AsyncOutput.FlightOutput.AppliedGForce = SmoothedGForce; // last known G
+        AsyncOutput.FlightOutput.TurnRateDeg = 0.0f;             // no turn when physics off
     }
 
     // -----------------------------------------------------------------

@@ -1,3 +1,9 @@
+// ---------------------------------------------------
+// Copyright (c) 2025 AldertLake. All Rights Reserved.
+// GitHub:   https://github.com/AldertLake/
+// Support:  https://ko-fi.com/aldertlake
+// ---------------------------------------------------
+
 #pragma once
 
 #include "CoreMinimal.h"
@@ -6,7 +12,7 @@
 #include "AnimGraphNode_JetController.generated.h"
 
 UCLASS()
-class JETFLIGHTEDITOR_API UAnimGraphNode_JetController : public UAnimGraphNode_SkeletalControlBase
+class JETFLIGHTUNCOOKED_API UAnimGraphNode_JetController : public UAnimGraphNode_SkeletalControlBase
 {
     GENERATED_BODY()
 

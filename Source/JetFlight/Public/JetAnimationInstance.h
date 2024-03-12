@@ -32,6 +32,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State", meta = (BlueprintThreadSafe))
 	bool IsJetFlying() const;
 
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State", meta = (BlueprintThreadSafe))
+    bool GetTurboFanRotation() const;
+
 private:
 
     UPROPERTY(Transient)
