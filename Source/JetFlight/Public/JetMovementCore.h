@@ -132,8 +132,6 @@ public:
 
 
 
-
-
 class UJetAnimationInstance;
 class UChaosWheeledVehicleMovementComponent;
 class UChaosVehicleWheel;
@@ -166,10 +164,13 @@ public:
     virtual void PostInitializeComponents() override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+    virtual void AsyncPhysicsTickActor(float DeltaTime, float SimTime) override;
 
     void SendDataToPhysicsThread();
     void ReceiveDataFromPhysicsThread();
     void EnableFlightWheels(bool bEnable);
+
+
 
 
 protected:

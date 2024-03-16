@@ -8,6 +8,14 @@
 #include "Chaos/PhysicsObjectInternalInterface.h"
 
 
+void AJetMovementCore::AsyncPhysicsTickActor(float DeltaTime, float SimTime)
+{
+    Super::AsyncPhysicsTickActor(DeltaTime, SimTime);
+
+    SendDataToPhysicsThread();
+    ReceiveDataFromPhysicsThread();
+}
+
 void AJetMovementCore::SendDataToPhysicsThread() {
 
     if (!PhysicsJetAsync || !JetMesh) return;

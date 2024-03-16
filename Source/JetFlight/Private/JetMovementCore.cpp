@@ -13,6 +13,8 @@
 
 AJetMovementCore::AJetMovementCore()
 {
+
+    bAsyncPhysicsTickEnabled = true;
     PrimaryActorTick.bCanEverTick = true;
 
     bReplicates = true;
@@ -36,6 +38,7 @@ AJetMovementCore::AJetMovementCore()
         JetMesh->SetAngularDamping(1.5f);
         JetMesh->SetLinearDamping(0.02f);
     }
+
 }
 
 void AJetMovementCore::PostInitializeComponents()
@@ -105,7 +108,7 @@ void AJetMovementCore::BeginPlay()
         break;
     }
 
-    /* Apply Brake When Engine Is Off & User Want Braek On When Engine Off */
+    /* Apply Brake When Engine Is Off & User Want brake On When Engine Off */
     const float BrakeValue = (bBrakeOnEngineOff && !bIsEngineOn) ? 1.0f : 0.0f;
     GetVehicleMovementComponent()->SetBrakeInput(BrakeValue);
 }
@@ -158,9 +161,10 @@ void AJetMovementCore::Tick(float DeltaTime)
     PlayerInput.ThrottleInput = Throttle;
     PlayerInput.AirBrakeInput = AirBrakeInput;
 
+    /*
     SendDataToPhysicsThread();
     ReceiveDataFromPhysicsThread();
-    /*
+    
     if (HasAuthority()) {
         SendDataToPhysicsThread();
         ReceiveDataFromPhysicsThread();
