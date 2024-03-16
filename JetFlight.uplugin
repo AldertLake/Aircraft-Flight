@@ -6,29 +6,22 @@
     {
       "Name": "JetFlight",
       "Type": "Runtime",
-      "LoadingPhase": "PreLoadingScreen",
-      "PlatformAllowList": [
-        "Win64",
-        "Mac"
-      ]
+      "LoadingPhase": "PreLoadingScreen"
     },
     {
       "Name": "JetFlightEditor",
       "Type": "Editor",
-      "LoadingPhase": "PostEngineInit",
-      "PlatformAllowList": [
-        "Win64",
-        "Mac"
-      ]
+      "LoadingPhase": "PostEngineInit"
     },
     {
       "Name": "JetFlightUncooked",
       "Type": "UncookedOnly",
-      "LoadingPhase": "PreDefault",
-      "PlatformAllowList": [
-        "Win64",
-        "Mac"
-      ]
+      "LoadingPhase": "PreDefault"
+    },
+    {
+      "Name": "JetWeapons",
+      "Type": "Runtime",
+      "LoadingPhase": "Default"
     }
   ],
   "FriendlyName": "JetFlight",

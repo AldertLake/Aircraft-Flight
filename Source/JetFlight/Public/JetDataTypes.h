@@ -200,6 +200,7 @@ struct FJetPhysicsInput {
     float RollInput;
     float YawInput;
     float AirBrakeInput;
+    float BrakeInput;
 };
 
 

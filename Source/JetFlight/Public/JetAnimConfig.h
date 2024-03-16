@@ -21,7 +21,7 @@ public:
 	TArray<FJetSurfaceConfig> PitchBones;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Flight Controls|Pitch")
-	FJetAnimResponseConfig PitchResponse = { EJetAnimResponseMode::Smooth, 5.0f };
+	FJetAnimResponseConfig PitchResponse = { EJetAnimResponseMode::Smooth, 3.0f };
 
 
 	// --- Roll ---
@@ -29,7 +29,7 @@ public:
 	TArray<FJetSurfaceConfig> RollBones;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Flight Controls|Roll")
-	FJetAnimResponseConfig RollResponse = { EJetAnimResponseMode::Smooth, 5.0f };
+	FJetAnimResponseConfig RollResponse = { EJetAnimResponseMode::Smooth, 3.0f };
 
 
 	// --- Yaw ---
@@ -37,7 +37,7 @@ public:
 	TArray<FJetSurfaceConfig> YawBones;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Flight Controls|Yaw")
-	FJetAnimResponseConfig YawResponse = { EJetAnimResponseMode::Smooth, 5.0f };
+	FJetAnimResponseConfig YawResponse = { EJetAnimResponseMode::Smooth, 3.0f };
 
 
 	// ========================= Secondary Controls =========================
@@ -47,7 +47,7 @@ public:
 	TArray<FJetSurfaceConfig> FlapsBones;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Secondary Controls|Flaps")
-	FJetAnimResponseConfig FlapsResponse = { EJetAnimResponseMode::Smooth, 4.0f };
+	FJetAnimResponseConfig FlapsResponse = { EJetAnimResponseMode::Smooth, 1.5f };
 
 
 	// --- Airbrake ---
@@ -55,7 +55,7 @@ public:
 	TArray<FJetSurfaceConfig> AirBrakeBones;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Secondary Controls|Airbrake")
-	FJetAnimResponseConfig AirbrakeResponse = { EJetAnimResponseMode::Smooth, 4.0f };
+	FJetAnimResponseConfig AirbrakeResponse = { EJetAnimResponseMode::Smooth, 2.0f };
 
 
 	// ========================= Propulsion =========================
@@ -68,7 +68,7 @@ public:
 	TArray<FJetTurbofanConfig> TurbofanBones;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Propulsion|Throttle|Turbfan Configuration")
-	FJetAnimResponseConfig TurbofanResponse = { EJetAnimResponseMode::Smooth, 6.0f };
+	FJetAnimResponseConfig TurbofanResponse = { EJetAnimResponseMode::Smooth, 0.5f };
 
 	// ========================= Landing Gear =========================
 
@@ -77,7 +77,7 @@ public:
 	TArray<FJetSurfaceConfig> WheelsRetractBones;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Landing Gear|Wheels")
-	FJetAnimResponseConfig WheelsRetractResponse = { EJetAnimResponseMode::Smooth, 3.5f };
+	FJetAnimResponseConfig WheelsRetractResponse = { EJetAnimResponseMode::Instant, 0.5f };
 
 
 	// --- Brakes ---
@@ -85,7 +85,7 @@ public:
 	TArray<FJetSurfaceConfig> BrakeBones;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Landing Gear|Brakes")
-	FJetAnimResponseConfig BrakeResponse = { EJetAnimResponseMode::Smooth, 5.0f };
+	FJetAnimResponseConfig BrakeResponse = { EJetAnimResponseMode::Smooth, 2.0f };
 
 
 	// --- Engine ---
@@ -93,5 +93,5 @@ public:
 	TArray<FJetSurfaceConfig> EngineBones;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Landing Gear|Engine")
-	FJetAnimResponseConfig EngineResponse = { EJetAnimResponseMode::Smooth, 4.0f };
+	FJetAnimResponseConfig EngineResponse = { EJetAnimResponseMode::Instant, 5.0f };
 };

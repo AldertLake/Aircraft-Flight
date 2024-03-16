@@ -16,7 +16,7 @@ AJetMovementCore::AJetMovementCore()
     PrimaryActorTick.bCanEverTick = true;
 
     bReplicates = true;
-    SetReplicateMovement(true);
+    SetReplicateMovement(false);
     JetMesh = GetMesh();
     bAlwaysRelevant = true;
     SetNetUpdateFrequency(150);
@@ -158,11 +158,14 @@ void AJetMovementCore::Tick(float DeltaTime)
     PlayerInput.ThrottleInput = Throttle;
     PlayerInput.AirBrakeInput = AirBrakeInput;
 
-
+    SendDataToPhysicsThread();
+    ReceiveDataFromPhysicsThread();
+    /*
     if (HasAuthority()) {
         SendDataToPhysicsThread();
         ReceiveDataFromPhysicsThread();
     }
+    */
 }
 
 void AJetMovementCore::EnableFlightWheels(bool bEnable)

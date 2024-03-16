@@ -463,58 +463,71 @@ protected:
     UPROPERTY(Replicated)
     FFlightOutput FlightOutput;
     
+
+
+    //--------------------------------------------------------------------------
+    //                           Animation Properties
+    //--------------------------------------------------------------------------
+
+    /** Enable built-in jet animation logic for this aircraft. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animation", meta = (DisplayName = "Enable Jet Animation Logic"))
+    bool bEnableJetAnimationLogic = false;
+
+    /** Animation configuration asset used by the jet animation system. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animation", meta = (EditCondition = "bEnableJetAnimationLogic"))
+    TObjectPtr<UJetAnimConfig> AnimationConfiguration;
+
+    /** Current animation rates used by the animation instance. */
+    UPROPERTY(Replicated, BlueprintReadWrite, Category = "Animation", Transient)
+    FJetAnimRates AnimationRates;
+
+    /** Enable this if the aircraft uses a turbofan or propeller engine. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animation", meta = (EditCondition = "bEnableJetAnimationLogic"))
+    bool bHasTurbofanEngine;
+
+    /** Minimum turbofan rotation rate when throttle is zero but engine is running. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animation", meta = (EditCondition = "bEnableJetAnimationLogic && bHasTurbofanEngine", ClampMin = "0.0", ClampMax = "1.0", UIMin = "0.0", UIMax = "1.0"))
+    float TurbofanIdleRate = 0.2f;
     
 
 
+    //--------------------------------------------------------------------------
+    //                           Debug Properties
+    //--------------------------------------------------------------------------
 
-
-
-
-
-    // ------------------------- DEBUG ------------------------- //
-protected:
     /** Enable debug prints and on-screen messages. */
-    UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Optimization")
-    bool EnableDebugMode = false;
+    UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Optimization|Jet Flight Debugging")
+    bool bEnableDebugMode = false;
 
     /** Debug message color for on-screen output. */
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Optimization")
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Optimization|Jet Flight Debugging", meta = (EditCondition = "bEnableDebugMode"))
     FLinearColor DebugColor;
 
-    /** I use this function to print, it will not print if EnableDebugMode is not true*/
-    UFUNCTION(BlueprintCallable, Category = "Optimization")
-    void PrintError(FString ErrorText);
+    /** Show debug informations related to flight physics & forces calculations. */
+    UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Optimization|Jet Flight Debugging", meta = (EditCondition = "bEnableDebugMode"))
+    bool bShowAerodynamicsState = false;
 
-    // ------------------------------ JET ANIMATION ------------------------------ //
-protected:
+    /** Show debug informations related to input registration. */
+    UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Optimization|Jet Flight Debugging", meta = (EditCondition = "bEnableDebugMode"))
+    bool bShowInputState = false;
+
+    /** Will tick print a sphere on jet center of mass (may jiter at hight speeds). */
+    UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Optimization|Jet Flight Debugging", meta = (EditCondition = "bEnableDebugMode"))
+    bool bShowCenterOfMass = false;
+
+    /** Display the location, rotation & physics simulation state. */
+    UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Optimization|Jet Flight Debugging", meta = (EditCondition = "bEnableDebugMode"))
+    bool bShowPhysicsState = false;
+
+    /** I use this function to print, it will not print if EnableDebugMode is not true ! */
+    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Debug")
+    void PrintError(FString ErrorText); 
 
 
 
 
 
 
-
-
-
-
-
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animation", meta = (DisplayName = "Enable Animation Configuration"))
-    bool bUseJetAnimLogic = false;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animation", meta = (EditCondition = "bUseJetAnimLogic"))
-    TObjectPtr<UJetAnimConfig> AnimationConfiguration;
-
-    /** The current target animation rates used by animation instance. */
-    UPROPERTY(Replicated, BlueprintReadWrite, Category = "Animation", Transient)
-    FJetAnimRates AnimationRates; // exposed to BP because we move surfaces in bp child.
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animation", meta = (EditCondition = "bUseJetAnimLogic"))
-    bool bHasTurbofanEngine;
-
-    /** Minimum rate that turbofan use when throttle is null. */
-    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Animation", meta = (EditCondition = "bUseJetAnimLogic && bHasTurbofanEngine", ClampMin = "0.0", ClampMax = "1.0", UIMin = "0.0", UIMax = "1.0"))
-    float TurbofanIdleRate = 0.2f;
 
 
 

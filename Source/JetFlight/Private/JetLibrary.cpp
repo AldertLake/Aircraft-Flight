@@ -16,7 +16,7 @@
 void AJetMovementCore::PrintError(FString ErrorText)
 {
 #if WITH_EDITOR
-    if (GEngine && EnableDebugMode)
+    if (GEngine && bEnableDebugMode)
     {
         GEngine->AddOnScreenDebugMessage(-1, 15.f, FColor::Red, ErrorText);
     }
