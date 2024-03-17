@@ -12,8 +12,17 @@ void AJetMovementCore::AsyncPhysicsTickActor(float DeltaTime, float SimTime)
 {
     Super::AsyncPhysicsTickActor(DeltaTime, SimTime);
 
-    SendDataToPhysicsThread();
-    ReceiveDataFromPhysicsThread();
+    if (HasAuthority())
+    {
+
+        SendDataToPhysicsThread();
+        ReceiveDataFromPhysicsThread();
+        CaptureServerState();
+    }
+    else
+    {
+        MoveSimulatedClient(DeltaTime);
+    }
 }
 
 void AJetMovementCore::SendDataToPhysicsThread() {

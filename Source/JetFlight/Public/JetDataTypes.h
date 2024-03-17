@@ -201,7 +201,25 @@ struct FJetPhysicsInput {
     float YawInput;
     float AirBrakeInput;
     float BrakeInput;
-    int32 SequenceNumber;
+};
+
+USTRUCT()
+struct FJetRepState
+{
+    GENERATED_BODY()
+
+    FVector Location;
+    FRotator Rotation;
+    FVector LinearVelocity;
+    FVector AngularVelocity;
+};
+
+struct FJetErrorState
+{
+    float LocationError;
+    float RotationError;
+    float LinearVelocityError;
+    float AngularVelocityError;
 };
 
 

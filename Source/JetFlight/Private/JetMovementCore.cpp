@@ -111,6 +111,15 @@ void AJetMovementCore::BeginPlay()
     /* Apply Brake When Engine Is Off & User Want brake On When Engine Off */
     const float BrakeValue = (bBrakeOnEngineOff && !bIsEngineOn) ? 1.0f : 0.0f;
     GetVehicleMovementComponent()->SetBrakeInput(BrakeValue);
+
+    if (JetMesh)
+    {
+        ReplicationState.Location = JetMesh->GetComponentLocation();
+        ReplicationState.Rotation = JetMesh->GetComponentRotation();
+        ReplicationState.LinearVelocity = JetMesh->GetPhysicsLinearVelocity();
+        ReplicationState.AngularVelocity = JetMesh->GetPhysicsAngularVelocityInDegrees();
+    }
+
 }
 
 void AJetMovementCore::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -157,19 +166,11 @@ void AJetMovementCore::Tick(float DeltaTime)
     AssignRotationInput(PlayerInput.RollInput, AffectedRotations.AffectRoll, RollInput);
     AssignRotationInput(PlayerInput.YawInput, AffectedRotations.AffectYaw, YawInput);
 
-    // Throttle & brake
+
     PlayerInput.ThrottleInput = Throttle;
     PlayerInput.AirBrakeInput = AirBrakeInput;
 
-    /*
-    SendDataToPhysicsThread();
-    ReceiveDataFromPhysicsThread();
-    
-    if (HasAuthority()) {
-        SendDataToPhysicsThread();
-        ReceiveDataFromPhysicsThread();
-    }
-    */
+    DrawJetDebugUI();
 }
 
 void AJetMovementCore::EnableFlightWheels(bool bEnable)

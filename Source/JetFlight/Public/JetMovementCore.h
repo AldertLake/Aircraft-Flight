@@ -520,9 +520,15 @@ protected:
     UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Optimization|Jet Flight Debugging", meta = (EditCondition = "bEnableDebugMode"))
     bool bShowPhysicsState = false;
 
+    /** Display the Repliaction state in server (real simulation) & correction state. */
+    UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Optimization|Jet Flight Debugging", meta = (EditCondition = "bEnableDebugMode"))
+    bool bShowReplicationState = false;
+
     /** I use this function to print, it will not print if EnableDebugMode is not true ! */
     UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Debug")
     void PrintError(FString ErrorText); 
+
+    
 
 
 
@@ -630,5 +636,16 @@ public:   // -- FLIGHT JET LIBRARY -- RETRIVE FLIGHT INFORMATIONS -- //
 
     UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
     UJetAnimConfig* GetJetAnimationConfiguration() const;
+
+
+
+
+    void DrawJetDebugUI();
+
+    void MoveSimulatedClient(float DeltaTime);
+    void CaptureServerState();
+
+    UPROPERTY(Replicated)
+    FJetRepState ReplicationState;
 
 };
