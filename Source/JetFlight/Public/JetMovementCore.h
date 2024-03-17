@@ -638,7 +638,7 @@ public:   // -- FLIGHT JET LIBRARY -- RETRIVE FLIGHT INFORMATIONS -- //
     UJetAnimConfig* GetJetAnimationConfiguration() const;
 
 
-
+    float ReplicationInterpSpeed = 7.f;
 
     void DrawJetDebugUI();
 
