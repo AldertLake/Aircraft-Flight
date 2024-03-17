@@ -638,7 +638,35 @@ public:   // -- FLIGHT JET LIBRARY -- RETRIVE FLIGHT INFORMATIONS -- //
     UJetAnimConfig* GetJetAnimationConfiguration() const;
 
 
+    //--------------------------------------------------------------------------
+    //                           Networking mode
+    //--------------------------------------------------------------------------
+
+    /** If false, jet runs fully local physics (no custom replication logic used). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking")
+    bool bFlightJetReplication = true;
+
+    /** Networking simulation mode. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Replicated, Category = "Networking")
+    EJetNetSimMode NetSimMode = EJetNetSimMode::ServerAuthoritative;
+
+    /** How many times per second the owning client sends state to server (ClientAuthoritative only). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking", meta = (ClampMin = "1.0", ClampMax = "120.0", UIMin = "5.0", UIMax = "60.0"))
+    float ClientStateSendRateHz = 30.0f;
+
+    /** Smoothing speed for proxies following replicated state. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking", meta = (ClampMin = "0.0", UIMin = "0.0"))
     float ReplicationInterpSpeed = 7.f;
+
+protected:
+    /** RPC: owning client streams its current physics state to the server (ClientAuthoritative only). */
+    UFUNCTION(Server, Unreliable)
+    void Server_ReceiveClientState(const FJetRepState& ClientState);
+
+    void SendClientStateToServer(float DeltaTime);
+
+private:
+    float ClientStateSendAccumulator = 0.0f;
 
     void DrawJetDebugUI();
 

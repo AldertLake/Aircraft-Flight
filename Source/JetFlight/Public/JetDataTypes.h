@@ -249,6 +249,16 @@ struct FFlightOutput
 
 // --- ENUMS ---
 UENUM(BlueprintType)
+enum class EJetNetSimMode : uint8
+{
+    /** Server simulates physics, clients follow replicated state (authoritative). */
+    ServerAuthoritative UMETA(DisplayName = "Server Authoritative"),
+
+    /** Owning client simulates physics and streams state to server for relay (trust-based). */
+    ClientAuthoritative UMETA(DisplayName = "Client Authoritative")
+};
+
+UENUM(BlueprintType)
 enum class EJetBindingType : uint8
 {
     BoneRotation    UMETA(DisplayName = "Bone Rotation"),

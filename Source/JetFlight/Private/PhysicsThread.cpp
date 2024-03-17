@@ -12,16 +12,59 @@ void AJetMovementCore::AsyncPhysicsTickActor(float DeltaTime, float SimTime)
 {
     Super::AsyncPhysicsTickActor(DeltaTime, SimTime);
 
-    if (HasAuthority())
-    {
+    // If networking-style replication is disabled or we're offline, just run local physics.
+    UWorld* World = GetWorld();
+    const ENetMode NetMode = World ? World->GetNetMode() : NM_Standalone;
+    const bool bUseNetworking = bFlightJetReplication && (NetMode != NM_Standalone);
 
+    if (!bUseNetworking)
+    {
         SendDataToPhysicsThread();
         ReceiveDataFromPhysicsThread();
-        CaptureServerState();
+        return;
+    }
+
+    // Mode 1: Server authoritative (default)
+    if (NetSimMode == EJetNetSimMode::ServerAuthoritative)
+    {
+        if (HasAuthority())
+        {
+            SendDataToPhysicsThread();
+            ReceiveDataFromPhysicsThread();
+            CaptureServerState();
+        }
+        else
+        {
+            MoveSimulatedClient(DeltaTime);
+        }
     }
     else
     {
-        MoveSimulatedClient(DeltaTime);
+        // Mode 2: Client authoritative (trust-based)
+        // - Owning client (server or remote) simulates locally and may stream state to server.
+        // - Server relays ReplicationState to others.
+        if (IsLocallyControlled())
+        {
+            SendDataToPhysicsThread();
+            ReceiveDataFromPhysicsThread();
+            if (HasAuthority())
+            {
+                // Listen-server / dedicated server owning pawn:
+                // run physics and capture state so it replicates to all clients.
+                CaptureServerState();
+            }
+            else
+            {
+                // Remote owning client: stream its state up to server.
+                SendClientStateToServer(DeltaTime);
+            }
+        }
+        else if (!IsLocallyControlled() && !HasAuthority())
+        {
+            // Remote clients follow server-relayed state
+            MoveSimulatedClient(DeltaTime);
+        }
+        // Server will simulate only when it locally controls this pawn (handled above).
     }
 }
 

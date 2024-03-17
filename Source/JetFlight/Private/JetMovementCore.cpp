@@ -1,4 +1,4 @@
-﻿#include "JetMovementCore.h"
+#include "JetMovementCore.h"
 //#include "PhysicsEngine/BodyInstance.h"
 #include "JetAnimationInstance.h"
 #include "FlightWheel.h"
@@ -78,6 +78,13 @@ void AJetMovementCore::PostInitializeComponents()
 void AJetMovementCore::BeginPlay()
 {
     Super::BeginPlay();
+
+    // For non-authority non-owning proxies, don't run Chaos locally when replication is active.
+    // Visuals will follow replicated state to avoid physics/teleport jitter.
+    if (bFlightJetReplication && JetMesh && !HasAuthority() && !IsLocallyControlled())
+    {
+        JetMesh->SetSimulatePhysics(false);
+    }
 
     //Get Refference To Animation Instacne 
     if (JetMesh)
