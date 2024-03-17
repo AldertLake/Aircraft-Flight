@@ -203,15 +203,22 @@ struct FJetPhysicsInput {
     float BrakeInput;
 };
 
-USTRUCT()
+USTRUCT(BlueprintType)
 struct FJetRepState
 {
     GENERATED_BODY()
 
-    FVector Location;
-    FRotator Rotation;
-    FVector LinearVelocity;
-    FVector AngularVelocity;
+    UPROPERTY(BlueprintReadOnly)
+    FVector Location = FVector::ZeroVector;
+
+    UPROPERTY(BlueprintReadOnly)
+    FRotator Rotation = FRotator::ZeroRotator;
+
+    UPROPERTY(BlueprintReadOnly)
+    FVector LinearVelocity = FVector::ZeroVector;
+
+    UPROPERTY(BlueprintReadOnly)
+    FVector AngularVelocity = FVector::ZeroVector;
 };
 
 struct FJetErrorState
