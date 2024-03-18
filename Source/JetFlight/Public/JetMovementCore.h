@@ -654,9 +654,41 @@ public:   // -- FLIGHT JET LIBRARY -- RETRIVE FLIGHT INFORMATIONS -- //
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking", meta = (ClampMin = "1.0", ClampMax = "120.0", UIMin = "5.0", UIMax = "60.0"))
     float ClientStateSendRateHz = 30.0f;
 
-    /** Smoothing speed for proxies following replicated state. */
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking", meta = (ClampMin = "0.0", UIMin = "0.0"))
+    /** If true, only correct location/rotation when error exceeds thresholds; velocities always sync. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking|Error Margin")
+    bool bUseErrorMargin = true;
+
+    /** Location error threshold (cm) before we correct to replicated location. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking|Error Margin", meta = (ClampMin = "0.0", UIMin = "0.0"))
+    float MaxLocationError = 250.0f;
+
+    /** Rotation error threshold (degrees) before we correct to replicated rotation. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking|Error Margin", meta = (ClampMin = "0.0", UIMin = "0.0"))
+    float MaxRotationError = 15.0f;
+
+    /** Called on the server when the error margin is exceeded (location or rotation). */
+    UFUNCTION(BlueprintImplementableEvent, Category = "Networking|Error Margin")
+    void OnErrorMarginExceeded(float CurrentError);
+
+    /** Legacy smoothing speed (used as fallback when per-channel speeds are 0). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking|Interpolation", meta = (ClampMin = "0.0", UIMin = "0.0"))
     float ReplicationInterpSpeed = 7.f;
+
+    /** Interpolation speed for location corrections (0 = snap). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking|Interpolation", meta = (ClampMin = "0.0", UIMin = "0.0"))
+    float LocationInterpSpeed = 0.0f;
+
+    /** Interpolation speed for rotation corrections (0 = snap). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking|Interpolation", meta = (ClampMin = "0.0", UIMin = "0.0"))
+    float RotationInterpSpeed = 0.0f;
+
+    /** Interpolation speed for linear velocity sync (0 = snap). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking|Interpolation", meta = (ClampMin = "0.0", UIMin = "0.0"))
+    float LinearVelocityInterpSpeed = 0.0f;
+
+    /** Interpolation speed for angular velocity sync (radians/sec) (0 = snap). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking|Interpolation", meta = (ClampMin = "0.0", UIMin = "0.0"))
+    float AngularVelocityInterpSpeed = 0.0f;
 
 protected:
     /** RPC: owning client streams its current physics state to the server (ClientAuthoritative only). */
@@ -672,6 +704,10 @@ private:
 
     void MoveSimulatedClient(float DeltaTime);
     void CaptureServerState();
+
+    float ComputeLocationError(const FVector& CurrentLocation, const FVector& ReplicatedLocation) const;
+    float ComputeRotationErrorDeg(const FRotator& CurrentRotation, const FRotator& ReplicatedRotation) const;
+    void ApplyReplicatedPhysicsState(const FJetRepState& State, float DeltaTime, bool bApplyLocationRotation);
 
     UPROPERTY(Replicated)
     FJetRepState ReplicationState;

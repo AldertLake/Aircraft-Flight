@@ -124,7 +124,7 @@ void AJetMovementCore::BeginPlay()
         ReplicationState.Location = JetMesh->GetComponentLocation();
         ReplicationState.Rotation = JetMesh->GetComponentRotation();
         ReplicationState.LinearVelocity = JetMesh->GetPhysicsLinearVelocity();
-        ReplicationState.AngularVelocity = JetMesh->GetPhysicsAngularVelocityInDegrees();
+        ReplicationState.AngularVelocity = JetMesh->GetPhysicsAngularVelocityInRadians();
     }
 
 }
