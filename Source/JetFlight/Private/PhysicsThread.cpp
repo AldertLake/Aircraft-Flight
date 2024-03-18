@@ -12,6 +12,7 @@ void AJetMovementCore::AsyncPhysicsTickActor(float DeltaTime, float SimTime)
 {
     Super::AsyncPhysicsTickActor(DeltaTime, SimTime);
 
+    
     // If networking-style replication is disabled or we're offline, just run local physics.
     UWorld* World = GetWorld();
     const ENetMode NetMode = World ? World->GetNetMode() : NM_Standalone;
@@ -66,6 +67,7 @@ void AJetMovementCore::AsyncPhysicsTickActor(float DeltaTime, float SimTime)
         }
         // Server will simulate only when it locally controls this pawn (handled above).
     }
+    
 }
 
 void AJetMovementCore::SendDataToPhysicsThread() {

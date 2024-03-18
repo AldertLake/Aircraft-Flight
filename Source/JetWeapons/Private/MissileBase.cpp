@@ -35,7 +35,15 @@ void UPngGuidanceComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 
-	if (!GetOwner()->HasAuthority() || !TargetActor || !MovementComp || DeltaTime <= 0.0f) return;
+	if (!GetOwner()->HasAuthority() ||
+		!TargetActor ||
+		!MovementComp ||
+		!MovementComp->IsActive() ||
+		!IsActive() ||
+		DeltaTime <= 0.0f)
+	{
+		return;
+	}
 
 	FVector MissileLoc = GetOwner()->GetActorLocation();
 	FVector TargetLoc = TargetActor->GetActorLocation();
@@ -67,7 +75,7 @@ void UPngGuidanceComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 	FVector NewVelocity = MissileVel + (CommandedAccel * DeltaTime);
 
 	MovementComp->Velocity = NewVelocity.GetSafeNormal() * MissileVel.Size();
-	GetOwner()->SetActorRotation(MovementComp->Velocity.Rotation());
+	GetOwner()->SetActorRotation(MovementComp->Velocity.Rotation(), ETeleportType::TeleportPhysics);
 }
 
 
