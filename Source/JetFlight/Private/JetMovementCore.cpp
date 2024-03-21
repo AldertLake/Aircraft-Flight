@@ -79,13 +79,6 @@ void AJetMovementCore::BeginPlay()
 {
     Super::BeginPlay();
 
-    // For non-authority non-owning proxies, don't run Chaos locally when replication is active.
-    // Visuals will follow replicated state to avoid physics/teleport jitter.
-    if (bFlightJetReplication && JetMesh && !HasAuthority() && !IsLocallyControlled())
-    {
-        JetMesh->SetSimulatePhysics(false);
-    }
-
     //Get Refference To Animation Instacne 
     if (JetMesh)
     {
@@ -118,14 +111,6 @@ void AJetMovementCore::BeginPlay()
     /* Apply Brake When Engine Is Off & User Want brake On When Engine Off */
     const float BrakeValue = (bBrakeOnEngineOff && !bIsEngineOn) ? 1.0f : 0.0f;
     GetVehicleMovementComponent()->SetBrakeInput(BrakeValue);
-
-    if (JetMesh)
-    {
-        ReplicationState.Location = JetMesh->GetComponentLocation();
-        ReplicationState.Rotation = JetMesh->GetComponentRotation();
-        ReplicationState.LinearVelocity = JetMesh->GetPhysicsLinearVelocity();
-        ReplicationState.AngularVelocity = JetMesh->GetPhysicsAngularVelocityInRadians();
-    }
 
 }
 
@@ -177,8 +162,11 @@ void AJetMovementCore::Tick(float DeltaTime)
     PlayerInput.ThrottleInput = Throttle;
     PlayerInput.AirBrakeInput = AirBrakeInput;
 
+
     DrawJetDebugUI();
 }
+
+
 
 void AJetMovementCore::EnableFlightWheels(bool bEnable)
 {
