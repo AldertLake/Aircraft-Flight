@@ -148,7 +148,7 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
 
     // --- SAFETY CHECKS ---
     if (!AsyncInput || !PhysicsObject) return;
-
+    
     // Handle Context Switch or Invalid Particle (Low Frequency Path)
     if (PhysicsObject != CachedHandle || !RigidParticle)
     {
@@ -189,6 +189,7 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
     const FVector JetUpVector = JetRotation.GetAxisZ();
     float Speed = JetVelocity.Size();
 
+    
     // --------------------------------------------------------------------------
     //                               FLIGHT PHYSICS
     // --------------------------------------------------------------------------
@@ -312,7 +313,7 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         AsyncOutput.FlightOutput.AppliedGForce = SmoothedGForce; // last known G
         AsyncOutput.FlightOutput.TurnRateDeg = 0.0f;             // no turn when physics off
     }
-
+    
     // -----------------------------------------------------------------
     // 4. TORQUE (Rotation)
     // -----------------------------------------------------------------

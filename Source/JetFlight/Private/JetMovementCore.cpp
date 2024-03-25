@@ -177,6 +177,14 @@ void AJetMovementCore::Tick(float DeltaTime)
 
     else if (FlightJetRepMode == EJetNetSimMode::ClientAuthoritative) {
 
+        if (HasAuthority()) {
+
+            ApplySimulatedJetState(DeltaTime, ReplicationState);
+
+        }
+
+        else ReplicationState = GetSimulatedJetState();
+
     }
 
     else return;
