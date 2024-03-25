@@ -648,7 +648,7 @@ public:   // -- FLIGHT JET LIBRARY -- RETRIVE FLIGHT INFORMATIONS -- //
 
     /** Networking simulation mode. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Replicated, Category = "Networking")
-    EJetNetSimMode NetSimMode = EJetNetSimMode::ServerAuthoritative;
+    EJetNetSimMode FlightJetRepMode = EJetNetSimMode::ServerAuthoritative;
 
     /** How many times per second the owning client sends state to server (ClientAuthoritative only). */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking", meta = (ClampMin = "1.0", ClampMax = "120.0", UIMin = "5.0", UIMax = "60.0"))
@@ -659,33 +659,36 @@ public:   // -- FLIGHT JET LIBRARY -- RETRIVE FLIGHT INFORMATIONS -- //
 
     UPROPERTY(Replicated) FJetRepState ReplicationState;
 
-    bool bSyncLinearVelocity = true; //
-    bool bSyncAngularVelocity = true; //
-    bool bSyncPawnLocation = true; //
-    bool bSyncPawnRotation = true; //
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") bool bSyncLinearVelocity = true; //
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") bool bSyncAngularVelocity = true; //
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") bool bSyncPawnLocation = true; //
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") bool bSyncPawnRotation = true; //
 
 
 
 
-    bool bPositionReconciliation = true; //
-    float LocationErrorThreshold = 100.f; 
-    float RotationErrorThreshold = 100.f; 
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") bool bPositionReconciliation = false; //
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") float LocationErrorThreshold = 100.f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") float RotationErrorThreshold = 5.f;
 
 
      
-    bool bInterpolatePawnRotation = true; //
-    bool bInterpolatePawnLocation = true; //
-    bool bInterpolateLinearVelocity = true; //
-    bool bInterpolateAngularVelocity = true; //
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") bool bInterpolatePawnRotation = true; //
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") bool bInterpolatePawnLocation = true; //
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") bool bInterpolateLinearVelocity = true; //
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") bool bInterpolateAngularVelocity = true; //
 
 
-    float LinearVelocityInterpSpeed = 3.f; //
-    float AngularVelocityInterpSpeed = 3.f; //
-    float LocationInterpSpeed = 3.f;  //
-    float RotationInterpSpeed = 3.f;  //
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") float LinearVelocityInterpSpeed = 3.f; //
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") float AngularVelocityInterpSpeed = 3.f; //
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") float LocationInterpSpeed = 5.f;  //
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") float RotationInterpSpeed = 5.f;  //
 
 
-    void SyncClientState(float DeltaTime); //
+    void ApplySimulatedJetState(float DeltaTime, FJetRepState State); //
+
+    FJetRepState GetSimulatedJetState() const;
     bool IsLocationErrorExceeded();
     bool IsRotationErrorExceeded();
 

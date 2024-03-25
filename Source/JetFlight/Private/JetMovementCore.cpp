@@ -162,8 +162,25 @@ void AJetMovementCore::Tick(float DeltaTime)
     PlayerInput.ThrottleInput = Throttle;
     PlayerInput.AirBrakeInput = AirBrakeInput;
 
-
     DrawJetDebugUI();
+
+    
+    if (FlightJetRepMode == EJetNetSimMode::ServerAuthoritative) {
+
+        if (HasAuthority()) {
+
+            ReplicationState = GetSimulatedJetState();
+        }
+        else ApplySimulatedJetState(DeltaTime, ReplicationState);
+
+    }
+
+    else if (FlightJetRepMode == EJetNetSimMode::ClientAuthoritative) {
+
+    }
+
+    else return;
+    
 }
 
 

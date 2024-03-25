@@ -251,6 +251,9 @@ struct FFlightOutput
 UENUM(BlueprintType)
 enum class EJetNetSimMode : uint8
 {
+    /** NIGGA */
+    ReplicationDisabled UMETA(DisplayName = "Fully Disabled"),
+
     /** Server simulates physics, clients follow replicated state (authoritative). */
     ServerAuthoritative UMETA(DisplayName = "Server Authoritative"),
 
