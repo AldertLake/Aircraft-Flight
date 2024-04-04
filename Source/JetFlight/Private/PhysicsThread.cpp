@@ -6,6 +6,58 @@
 
 #include "JetMovementCore.h"
 #include "Chaos/PhysicsObjectInternalInterface.h"
+#include "Chaos/PhysicsObject.h"
+#include "Math/UnrealMathUtility.h"
+#include "PBDRigidsSolver.h"
+
+
+#include "Chaos/PBDRigidParticles.h"
+#include "Chaos/Matrix.h"
+#include "Chaos/SimCallbackObject.h"
+#include "PhysicsProxy/SingleParticlePhysicsProxy.h"
+
+
+
+// =============================================================================
+//  UNIT SYSTEM
+//
+//  All FJetFlightConfiguration values stored in SI. Converted once at use.
+//
+//    Force   N    →  kg·cm/s²   × 100      kMToCm
+//    Torque  N·m  →  kg·cm²/s² × 10000    kNmToUE
+//    MoI     kg·m² → kg·cm²    × 10000    kMoItoUE
+// =============================================================================
+
+namespace JetPhysics
+{
+    constexpr float kGravity_SI = 9.80665f;
+    constexpr float kGravity_UE = 980.665f;
+    constexpr float kCmToM = 0.01f;
+    constexpr float kMToCm = 100.0f;
+    constexpr float kNmToUE = 10000.0f;
+    constexpr float kMoItoUE = 10000.0f;
+    constexpr float kISALapseRatio = 0.000022557f;   // L/T0 = 0.0065/288.15
+    constexpr float kAtmScaleHeight = 8500.0f;
+    constexpr float kMinSpeed_ms = 0.5f;
+    constexpr float kMaxSubstepDt = 0.05f;
+    constexpr float kTwoPi = 2.0f * UE_PI;
+}
+
+/* FRuntimeFloatCurve helpers (physics-thread reads, game-thread never writes during play) */
+namespace
+{
+    FORCEINLINE bool HasCurve(const FRuntimeFloatCurve& Curve)
+    {
+        const FRichCurve* R = Curve.GetRichCurveConst();
+        return R && R->Keys.Num() > 0;
+    }
+
+    FORCEINLINE float EvalCurve(const FRuntimeFloatCurve& Curve, float X, float Default)
+    {
+        const FRichCurve* R = Curve.GetRichCurveConst();
+        return (R && R->Keys.Num() > 0) ? R->Eval(X, Default) : Default;
+    }
+}
 
 
 void AJetMovementCore::AsyncPhysicsTickActor(float DeltaTime, float SimTime)
@@ -21,112 +73,79 @@ void AJetMovementCore::AsyncPhysicsTickActor(float DeltaTime, float SimTime)
 
 }
 
-void AJetMovementCore::SendDataToPhysicsThread() {
 
+void AJetMovementCore::SendDataToPhysicsThread()
+{
     if (!PhysicsJetAsync || !JetMesh) return;
 
-    if (auto AsyncInput = PhysicsJetAsync->GetProducerInputData_External())
-    {
+    auto* AsyncInput = PhysicsJetAsync->GetProducerInputData_External();
+    if (!AsyncInput) return;
 
-        AsyncInput->PlayerInput = PlayerInput;
-
-        AsyncInput->DampingFactor = DampingFactor;
-        // SEND CONFIGURATION
-        AsyncInput->ThrustPower = ThrustPower;
-        AsyncInput->DragInterpolationSpeed = DragInterpolationSpeed;
-        AsyncInput->MaxLiftAcceleration = MaxLiftAcceleration;
-        AsyncInput->YawIntensity = YawStrength;
-        AsyncInput->RollIntensity = RollStrength;
-        AsyncInput->PitchIntensity = PitchStrength;
-        AsyncInput->SideSlipIntensity = SideSlipIntensity;
-        AsyncInput->AirBrakeIntensity = FMath::Max<float>(0.0f, AirBrakeIntensity);
-        AsyncInput->InducedDragMultiplier = FMath::Max<float>(0.0f, InducedDragMultiplier);
-        AsyncInput->StallAOA = FMath::Max<float>(0.0f, StallAOA);
-        AsyncInput->MaxPitchRate = MaxPitchRate;
-        AsyncInput->MaxRollRate = MaxRollRate;
-        AsyncInput->MaxYawRate = MaxYawRate;
-        AsyncInput->RateResponse = RateResponse;
-        AsyncInput->MaxAngularAccel = MaxAngularAccel;
-        AsyncInput->TorqueControlMethod = TorqueControlMethod;
-        AsyncInput->ShouldRunPhysics = bIsEngineOn;
-
-        AsyncInput->bEnableLiftBasedTorque = bEnableLiftBasedTorque;
-        AsyncInput->LiftMinEffectiveness = LiftMinEffectiveness;
-        AsyncInput->LiftStallAngle = LiftStallAngle;
-        AsyncInput->LiftCurveExponent = LiftCurveExponent;
-        AsyncInput->TorqueDeadZone = TorqueDeadZone;
-
-        // 1. Apply the single Global Lift Curve
-        if (LiftCurve)
-        {
-            AsyncInput->LiftCurve = LiftCurve->FloatCurve;
-        }
-        else
-        {
-            AsyncInput->LiftCurve.Reset();
-        }
-
-        // 2. Calculate Coefficients (Lerp for Custom, Direct for others)
-        float TargetLiftMult;
-        float TargetMinDrag;
-        float TargetMaxDrag;
-
-        if (FlapsState.Mode == EFlapMode::FlapCustom)
-        {
-            const float Alpha = FMath::Clamp(FlapsState.Level, 0.0f, 1.0f);
-
-            // Lerp between Min and Max settings based on Flap Level
-            TargetLiftMult = FMath::Lerp(CustomFlapsEffect.MinLevel.LiftMultiplier,
-                CustomFlapsEffect.MaxLevel.LiftMultiplier, Alpha);
-
-            TargetMinDrag = FMath::Lerp(CustomFlapsEffect.MinLevel.DragProperties.MinDragCoefficient,
-                CustomFlapsEffect.MaxLevel.DragProperties.MinDragCoefficient, Alpha);
-
-            TargetMaxDrag = FMath::Lerp(CustomFlapsEffect.MinLevel.DragProperties.MaxDragCoefficient,
-                CustomFlapsEffect.MaxLevel.DragProperties.MaxDragCoefficient, Alpha);
-        }
-        else
-        {
-            // Pick the fixed setting for Retracted or Extended
-            const FFlapSetting& Current = (FlapsState.Mode == EFlapMode::FlapRetracted) ? FlapsEffectsOnJet.RetractedFlaps : FlapsEffectsOnJet.ExtandedFlaps;
-            TargetLiftMult = Current.LiftMultiplier;
-            TargetMinDrag = Current.DragProperties.MinDragCoefficient;
-            TargetMaxDrag = Current.DragProperties.MaxDragCoefficient;
-        }
-
-        // 3. Apply values with safety checks
-        AsyncInput->LiftMultiplier = TargetLiftMult;
-        AsyncInput->MinDragCoefficient = FMath::Max(0.0f, TargetMinDrag);
-        AsyncInput->MaxDragCoefficient = FMath::Max(AsyncInput->MinDragCoefficient, TargetMaxDrag);
-    }
+    // Only PlayerInput and DynamicData are written here each tick.
+    // Configuration is NOT written — it persists from PostInitializeComponents()
+    // because FJetAsyncInput::Reset() intentionally skips it.
+    AsyncInput->PlayerInput = PlayerInput;
+    AsyncInput->DynamicData = DynamicData;
 }
 
-void AJetMovementCore::ReceiveDataFromPhysicsThread() {
-
+void AJetMovementCore::ReceiveDataFromPhysicsThread()
+{
     if (!PhysicsJetAsync || !JetMesh) return;
 
-    auto AsyncOutput = PhysicsJetAsync->PopOutputData_External();
-    if (AsyncOutput)
+    auto OutputHandle = PhysicsJetAsync->PopOutputData_External();
+    if (OutputHandle.Get())
     {
-        FlightOutput.AOA = AsyncOutput->FlightOutput.AOA;
-        FlightOutput.AppliedLift = AsyncOutput->FlightOutput.AppliedLift;
-        FlightOutput.AppliedGForce = AsyncOutput->FlightOutput.AppliedGForce;
-        FlightOutput.TurnRateDeg = AsyncOutput->FlightOutput.TurnRateDeg;
-        FlightOutput.SlipAngleDeg = AsyncOutput->FlightOutput.SlipAngleDeg;
-        FlightOutput.StallAlpha = AsyncOutput->FlightOutput.StallAlpha;
-        FlightOutput.bIsStalling = AsyncOutput->FlightOutput.bIsStalling;
+        FlightDataOutput = OutputHandle->FlightDataOutput;
     }
 }
 
 void FPhysicsJetAsync::OnPostInitialize_Internal()
 {
-    if (PhysicsObject)
+    if (!PhysicsObject) return;
+
+    // Acquire the rigid particle from the physics object.
+    // FPhysicsObjectInternalInterface::GetWrite() returns an interface with a lock
+    // that is valid for the duration of this physics thread call.
+    RigidParticle = Chaos::FPhysicsObjectInternalInterface::GetWrite()
+        .GetRigidParticle(PhysicsObject);
+
+    if (!RigidParticle)
     {
-        Chaos::FWritePhysicsObjectInterface_Internal Interface = Chaos::FPhysicsObjectInternalInterface::GetWrite();
-        if (Chaos::FPBDRigidParticleHandle* Particle = Interface.GetRigidParticle(PhysicsObject))
-        {
-            Particle->SetSleepType(Chaos::ESleepType::NeverSleep);
-        }
+        UE_LOG(LogTemp, Error,
+            TEXT("FPhysicsJetAsync::OnPostInitialize_Internal: RigidParticle is null. "
+                "Verify PhysicsObject is set and JetMesh has simulation enabled."));
+        return;
+    }
+
+    // Never sleep — forces must always be integrated.
+    RigidParticle->SetSleepType(Chaos::ESleepType::NeverSleep);
+
+    // Disable Chaos built-in gravity — we are the sole gravity source.
+    RigidParticle->SetGravityEnabled(false);
+
+    // Disable linear ether drag — we model all drag via DragForce_UE.
+    RigidParticle->SetLinearEtherDrag(0.f);
+
+    // Disable angular ether drag — we model all damping via DampTorque_Local.
+    RigidParticle->SetAngularEtherDrag(0.f);
+
+    // Read configuration from the async input buffer to sync inertia and speed cap.
+    // OnPostInitialize_Internal runs after the first GetProducerInputData_External()
+    // call in PostInitializeComponents, so Configuration is already populated.
+    if (const FJetAsyncInput* Input = GetConsumerInput_Internal())
+    {
+        const FJetFlightConfiguration& Cfg = Input->Configuration;
+
+        using FCR = Chaos::FRealSingle;
+        const FCR Ixx = static_cast<FCR>(Cfg.MomentOfInertia_Roll * JetPhysics::kMoItoUE);
+        const FCR Iyy = static_cast<FCR>(Cfg.MomentOfInertia_Pitch * JetPhysics::kMoItoUE);
+        const FCR Izz = static_cast<FCR>(Cfg.MomentOfInertia_Yaw * JetPhysics::kMoItoUE);
+
+        RigidParticle->SetI(Chaos::TVec3<FCR>(Ixx, Iyy, Izz));
+        RigidParticle->SetInvI(Chaos::TVec3<FCR>(1.f / Ixx, 1.f / Iyy, 1.f / Izz));
+
+        const FCR MaxCms = static_cast<FCR>(Cfg.VNE_Speed * JetPhysics::kMToCm * 4.f);
+        RigidParticle->SetMaxLinearSpeedSq(MaxCms * MaxCms);
     }
 }
 
@@ -135,336 +154,448 @@ void FPhysicsJetAsync::OnPhysicsObjectUnregistered_Internal(Chaos::FConstPhysics
     if (PhysicsObject == InPhysicsObject)
     {
         PhysicsObject = nullptr;
-        CachedHandle = nullptr;
         RigidParticle = nullptr;
     }
 }
 
+
+
+float FPhysicsJetAsync::ComputeAirDensity(float AltM, float RhoSeaLevel) const
+{
+    return RhoSeaLevel * FMath::Exp(-AltM / JetPhysics::kAtmScaleHeight);
+}
+
+float FPhysicsJetAsync::ShapeInput(float Input, float Exponent) const
+{
+    return FMath::Sign(Input) * FMath::Pow(FMath::Abs(Input), Exponent);
+}
+
+float FPhysicsJetAsync::ComputeStallFactor(float AoADeg, float OnsetDeg,
+    float FullDeg, float RetainFraction) const
+{
+    if (AoADeg <= OnsetDeg) return 1.f;
+    const float t = FMath::Clamp((AoADeg - OnsetDeg) / FMath::Max(FullDeg - OnsetDeg, 0.1f), 0.f, 1.f);
+    return FMath::Lerp(1.f, RetainFraction, t * t * (3.f - 2.f * t));
+}
+
+float FPhysicsJetAsync::ComputeAxisAuthority(const FRuntimeFloatCurve& Curve, float Airspeed,
+    float DynPressure, float RefDynPressure,
+    float SpeedFactor) const
+{
+    const float Auth = HasCurve(Curve)
+        ? EvalCurve(Curve, Airspeed, 1.f)
+        : FMath::Clamp(DynPressure / FMath::Max(RefDynPressure, 1.f), 0.f, 2.5f);
+    return Auth * SpeedFactor;
+}
+
+// =============================================================================
+//  MAIN PHYSICS TICK
+// =============================================================================
+
 void FPhysicsJetAsync::OnPreSimulate_Internal()
 {
-    // INITIALIZE INPUT VARIABLES
+    // ── 0.  ACQUIRE ───────────────────────────────────────────────────────────
+
     const FJetAsyncInput* AsyncInput = GetConsumerInput_Internal();
     FJetAsyncOutput& AsyncOutput = GetProducerOutputData_Internal();
+    AsyncOutput.Reset();
 
-    // --- SAFETY CHECKS ---
-    if (!AsyncInput || !PhysicsObject) return;
-    
-    // Handle Context Switch or Invalid Particle (Low Frequency Path)
-    if (PhysicsObject != CachedHandle || !RigidParticle)
+    if (!AsyncInput || !RigidParticle) return;
+
+    // GetDeltaTime_Internal() returns the exact Chaos substep Dt for this call.
+    // Critical: AsyncPhysicsTickActor fires once per game frame but
+    // OnPreSimulate_Internal fires once per substep. With 2 substeps per frame,
+    // game-frame Dt (16.7 ms) per substep would make throttle spool 2× too fast.
+    const float Dt = FMath::Clamp(
+        static_cast<float>(GetDeltaTime_Internal()),
+        0.f, JetPhysics::kMaxSubstepDt);
+    if (Dt < SMALL_NUMBER) return;
+
+    const FJetFlightConfiguration& C = AsyncInput->Configuration;
+    const FJetPlayerInput& P = AsyncInput->PlayerInput;
+    const FJetDynamics& D = AsyncInput->DynamicData;
+    FFlightOutput& Out = AsyncOutput.FlightDataOutput;
+
+    // ── 1.  INPUTS ────────────────────────────────────────────────────────────
+
+    const float InThrottle = FMath::Clamp(P.ThrottleInput, 0.f, 1.f);
+    const float InPitch = FMath::Clamp(P.PitchInput, -1.f, 1.f);
+    const float InRoll = FMath::Clamp(P.RollInput, -1.f, 1.f);
+    const float InYaw = FMath::Clamp(P.YawInput, -1.f, 1.f);
+    const float InBrake = FMath::Clamp(P.BrakeInput, 0.f, 1.f);
+    const float InFlap = FMath::Clamp(P.FlapInput, 0.f, 1.f);
+    const float InAirbrake = FMath::Clamp(P.AirBrakeInput, 0.f, 1.f);
+
+    const bool bEngineOn = P.bEngineToggleInput;
+    const bool bGearDown = !P.bGearRetractionInput;   // lever false = gear DOWN
+    const bool bOnGround = D.bOnGround;
+    const bool bAB = P.bAfterburnerInput && C.bHasAfterburner && bEngineOn;
+
+    const float sPitch = ShapeInput(InPitch, C.PitchInputExponent);
+    const float sRoll = ShapeInput(InRoll, C.RollInputExponent);
+    const float sYaw = ShapeInput(InYaw, C.YawInputExponent);
+
+    // ── 2.  RIGID BODY STATE ──────────────────────────────────────────────────
+
+    const FQuat   Q = FQuat(RigidParticle->GetR());
+    const FVector Pos_cm = FVector(RigidParticle->GetX());
+    const FVector Vel_cm = FVector(RigidParticle->GetV());
+    const FVector WorldOmega = FVector(RigidParticle->GetW());
+    const float   Mass_kg = static_cast<float>(RigidParticle->M());
+
+    if (Mass_kg < 0.1f)
     {
-        CachedHandle = PhysicsObject;
-        RigidParticle = Chaos::FPhysicsObjectInternalInterface::GetWrite().GetRigidParticle(PhysicsObject);
-
-        if (!RigidParticle) return;
-
-        RigidParticle->SetSleepType(Chaos::ESleepType::NeverSleep);
-
-        // Initialize State
-        if (SmoothedDragCoeff <= 0.0f || !FMath::IsFinite(SmoothedDragCoeff))
-        {
-            SmoothedDragCoeff = FMath::Lerp(AsyncInput->MinDragCoefficient, AsyncInput->MaxDragCoefficient, AsyncInput->PlayerInput.ThrottleInput);
-        }
-        PreviousVelocity = RigidParticle->GetV();
+        ensureMsgf(false, TEXT("FPhysicsJetAsync: mass %.3f kg — check Physics Asset."), Mass_kg);
+        return;
     }
 
-    // Critical NaN Check
-    if (RigidParticle->GetV().ContainsNaN() || RigidParticle->GetR().ContainsNaN()) return;
+    const FVector Fwd = Q.GetForwardVector();
+    const FVector Right = Q.GetRightVector();
+    const FVector Up = Q.GetUpVector();
+    const FVector LocalOmega = Q.UnrotateVector(WorldOmega);
+    const FVector Vel_ms = Vel_cm * JetPhysics::kCmToM;
+    const FVector LocalVel = Q.UnrotateVector(Vel_ms);
+    const float   Airspeed = static_cast<float>(Vel_ms.Size());
+    const bool    bMoving = Airspeed > JetPhysics::kMinSpeed_ms;
 
-    // --- DATA CACHING ---
-    const float DeltaTime = GetDeltaTime_Internal();
-    const bool bShouldRunPhysics = AsyncInput->ShouldRunPhysics;
+    // Altitude relative to configured sea-level Z. Clamped for ISA model stability.
+    const float Alt_m = FMath::Clamp(
+        (static_cast<float>(Pos_cm.Z) - C.WorldSeaLevelZ_cm) * JetPhysics::kCmToM,
+        -2000.f, 100000.f);
 
-    // Inputs
-    const float ThrottleInput = FMath::Clamp(AsyncInput->PlayerInput.ThrottleInput, 0.0f, 1.0f);
-    const float BrakeInput = AsyncInput->PlayerInput.AirBrakeInput;
+    const float InvWeight = 1.f / (Mass_kg * JetPhysics::kGravity_SI);
 
-    const float SideSlipIntensity = FMath::Max<float>(0.0f, AsyncInput->SideSlipIntensity);
-    const float StallAOA = FMath::Max<float>(0.0f, AsyncInput->StallAOA);
+    // ── 3.  ATMOSPHERE ────────────────────────────────────────────────────────
 
-    // Config
-    const float Mass = RigidParticle->M();
-    FVector JetVelocity = RigidParticle->GetV();
-    const FQuat JetRotation = RigidParticle->GetR();
-    const FVector JetForwardVector = JetRotation.GetAxisX();
-    const FVector JetUpVector = JetRotation.GetAxisZ();
-    float Speed = JetVelocity.Size();
+    const float Rho = C.bAltitudeAffectsDensity
+        ? ComputeAirDensity(Alt_m, C.SeaLevelAirDensity) : C.SeaLevelAirDensity;
 
-    
-    // --------------------------------------------------------------------------
-    //                               FLIGHT PHYSICS
-    // --------------------------------------------------------------------------
+    const float SoS = C.SpeedOfSound_SeaLevel
+        * FMath::Sqrt(FMath::Max(1.f - JetPhysics::kISALapseRatio * Alt_m, 0.1f));
+    const float TrueMach = Airspeed / FMath::Max(SoS, 1.f);
+    const float Mach = C.bEnableMachEffects ? TrueMach : 0.f;
 
-    if (bShouldRunPhysics)
+    const float q = 0.5f * Rho * Airspeed * Airspeed;
+    const float qS = q * C.WingArea;
+    const float qS_chord = qS * C.MeanAerodynamicChord_m;   // pitching moment ref
+    const float qS_span = qS * C.Wingspan_m;               // rolling/yawing moment ref
+
+    const float RefQ = 0.5f * C.SeaLevelAirDensity
+        * C.ReferenceAuthoritySpeed * C.ReferenceAuthoritySpeed;
+
+    // ── 4.  AoA & SIDESLIP ───────────────────────────────────────────────────
+
+    const float AoA_rad = bMoving ? static_cast<float>(FMath::Atan2(-LocalVel.Z, LocalVel.X)) : 0.f;
+    const float AoA_deg = FMath::RadiansToDegrees(AoA_rad);
+    const float Beta_rad = bMoving ? static_cast<float>(FMath::Atan2(LocalVel.Y, LocalVel.X)) : 0.f;
+
+    // ── 5.  THROTTLE SPOOL ────────────────────────────────────────────────────
+
+    const float TargetThrottle = bEngineOn ? InThrottle : 0.f;
+    CurrentThrottle = FMath::FInterpConstantTo(CurrentThrottle, TargetThrottle, Dt, C.ThrottleSpoolRate);
+
+    // ── 6.  THRUST ────────────────────────────────────────────────────────────
+    //  Thrust always along +X (nose). CoM forces produce no torque.
+    //  TV authority modelled as explicit torque (step 14).
+
+    const float ThrustAltFactor = FMath::Max(1.f - C.ThrustAltitudeFalloff * (Alt_m * 0.001f), 0.05f);
+    const float ThrustMachFactor = C.bEnableMachEffects ? EvalCurve(C.ThrustVsMachCurve, Mach, 1.f) : 1.f;
+    const float ABMult = bAB ? C.AfterburnerMultiplier : 1.f;
+    const float Thrust_N = C.MaxThrust * CurrentThrottle * ABMult * ThrustAltFactor * ThrustMachFactor;
+
+    const FVector ThrustForce_UE = Fwd * (Thrust_N * JetPhysics::kMToCm);
+
+    // ── 7.  LIFT ──────────────────────────────────────────────────────────────
+
+    float CL = HasCurve(C.LiftCurve_AoA)
+        ? EvalCurve(C.LiftCurve_AoA, AoA_deg, 0.f)
+        : (C.CL_Zero + C.CL_Alpha * AoA_rad);
+
+    // Flap shifts stall AoA down.
+    const float EffectiveStallAoA = FMath::Max(C.StallAoA_Degrees - C.FlapStallAoAOffset * InFlap, 5.f);
+    const float StallFactor = ComputeStallFactor(FMath::Abs(AoA_deg),
+        EffectiveStallAoA, C.StallAoA_FullDrop_Degrees, C.StallCL_RetainFraction);
+    const bool bIsStalled = (StallFactor < 0.95f);
+    CL *= StallFactor;
+
+    if (C.bEnableMachEffects)
+        CL *= EvalCurve(C.LiftCurve_Mach, Mach, 1.f);
+
+    // Flap ΔCL.
+    CL += HasCurve(C.FlapCurve_CL)
+        ? EvalCurve(C.FlapCurve_CL, InFlap, 0.f)
+        : (C.FlapCL_Max * InFlap);
+
+    // Ground effect: clamp Alt to ≥ 0 — negative Alt would over-amplify CL.
+    if (C.GroundEffectAltitude > 0.f)
     {
-        // -----------------------------------------------------------------
-        // 1. ARCADE GRIP CORRECTION
-        // -----------------------------------------------------------------
-        if (Speed > 50.0f)
+        const float AltGE = FMath::Max(Alt_m, 0.f);
+        if (AltGE < C.GroundEffectAltitude)
+            CL *= FMath::Lerp(1.f, C.GroundEffectMaxMultiplier, 1.f - AltGE / C.GroundEffectAltitude);
+    }
+
+    const float Lift_N = qS * CL * C.GlobalAeroScale;
+
+    FVector LiftDir;
+    if (C.bLiftDependentTurnRate && bMoving)
+    {
+        const FVector VelDir = Vel_ms * (1.f / Airspeed);
+        const FVector LiftNorm = (Up - VelDir * static_cast<float>(FVector::DotProduct(Up, VelDir))).GetSafeNormal();
+        LiftDir = LiftNorm.IsNearlyZero(0.01f) ? Up : LiftNorm;
+    }
+    else
+    {
+        LiftDir = FVector::UpVector;
+    }
+
+    const FVector LiftForce_UE = LiftDir * (Lift_N * JetPhysics::kMToCm);
+
+    // ── 8.  DRAG ──────────────────────────────────────────────────────────────
+
+    float CD;
+    if (C.bEnableMachEffects && HasCurve(C.DragCurve_Mach))
+    {
+        CD = EvalCurve(C.DragCurve_Mach, Mach, C.CD_Parasitic);
+    }
+    else
+    {
+        CD = C.CD_Parasitic;
+        CD += C.CD_InducedFactor * (CL * CL);
+        if (C.bEnableMachEffects && C.CD_WaveDragPeak > 0.f)
         {
-            FVector LocalVelocity = JetRotation.UnrotateVector(JetVelocity);
-
-            const float NormalizedSlip = SideSlipIntensity / (SideSlipIntensity + 5.0f);
-            const float SlipResponse = FMath::GetMappedRangeValueClamped(
-                FVector2D(0.0f, 10.0f),
-                FVector2D(14.0f, 3.0f),
-                SideSlipIntensity
-            );
-
-            const float TargetSide = LocalVelocity.Y * NormalizedSlip;
-            LocalVelocity.Y = FMath::FInterpTo(LocalVelocity.Y, TargetSide, DeltaTime, SlipResponse);
-
-            FVector CorrectedVelocity = JetRotation.RotateVector(LocalVelocity);
-
-            if (!CorrectedVelocity.ContainsNaN())
-            {
-                RigidParticle->SetV(Chaos::FVec3(CorrectedVelocity));
-                JetVelocity = CorrectedVelocity;
-                Speed = JetVelocity.Size();
-            }
+            const float dM = (Mach - C.WaveDragMachPeak) / FMath::Max(C.WaveDragWidth, 0.01f);
+            CD += C.CD_WaveDragPeak * FMath::Exp(-(dM * dM));
         }
+    }
+    CD += C.FlapCD_Max * InFlap;
+    CD += C.AirbrakeDragCoefficient * InAirbrake;
+    CD += bGearDown ? C.GearDownDragCD : 0.f;
 
-        // -----------------------------------------------------------------
-        // 2. FORCES (Thrust, Lift, Drag)
-        // -----------------------------------------------------------------
-        PreviousVelocity = JetVelocity;
+    const float   Drag_N = qS * CD * C.GlobalAeroScale;
+    const FVector DragForce_UE = bMoving
+        ? (-Vel_ms / Airspeed) * (Drag_N * JetPhysics::kMToCm) : FVector::ZeroVector;
 
-        // A. THRUST
-        float ThrustVal = CalculateThrust_Internal(AsyncInput->ThrustPower, Mass);
-        FVector ThrustForce = JetForwardVector * ThrustVal * ThrottleInput;
-        if (ThrustForce.SizeSquared() > UE_SMALL_NUMBER && !ThrustForce.ContainsNaN())
+    // ── 9.  SIDESLIP LATERAL FORCE ────────────────────────────────────────────
+
+    FVector SideForce_UE = FVector::ZeroVector;
+    if (C.bEnableSideslipForces && FMath::Abs(Beta_rad) > 0.001f)
+        SideForce_UE = Right * (qS * (-Beta_rad * C.SideForceDerivative) * JetPhysics::kMToCm);
+
+    // ── 10. GRAVITY ───────────────────────────────────────────────────────────
+
+    const FVector GravForce_UE = C.bApplyGravity
+        ? FVector(0.f, 0.f, -JetPhysics::kGravity_UE * C.GravityScale * Mass_kg)
+        : FVector::ZeroVector;
+
+    // ── 11. WHEEL BRAKING ─────────────────────────────────────────────────────
+
+    FVector BrakeForce_UE = FVector::ZeroVector;
+    if (bOnGround && bGearDown && InBrake > 0.f && bMoving)
+        BrakeForce_UE = (-Vel_ms / Airspeed) * (C.WheelBrakeForce * InBrake * JetPhysics::kMToCm);
+
+    // ── 12. G-FORCE (gravity excluded — matches accelerometer) ──────────────
+    //  DotProduct returns double in UE5.6; explicit float cast required.
+    //  FMath::Clamp<T> with double arg + float bounds = compile error; use cast.
+
+    const FVector AeroThrust_N = (ThrustForce_UE + LiftForce_UE + DragForce_UE
+        + SideForce_UE + BrakeForce_UE) * JetPhysics::kCmToM;
+
+    Out.GForce_Axial = static_cast<float>(FVector::DotProduct(AeroThrust_N, Up)) * InvWeight;
+    Out.GForce_Lateral = static_cast<float>(FVector::DotProduct(AeroThrust_N, Right)) * InvWeight;
+    Out.GForce_Longitudinal = static_cast<float>(FVector::DotProduct(AeroThrust_N, Fwd)) * InvWeight;
+    Out.GForce_Total = static_cast<float>(AeroThrust_N.Size()) * InvWeight;
+
+    // ── 13. CONTROL AUTHORITY ─────────────────────────────────────────────────
+
+    const float SpeedFactor = FMath::Clamp(
+        Airspeed / FMath::Max(C.MinControllableAirspeed, 1.f), 0.f, 1.f);
+
+    float PAuth = ComputeAxisAuthority(C.PitchAuthorityCurve, Airspeed, q, RefQ, SpeedFactor);
+    float RAuth = ComputeAxisAuthority(C.RollAuthorityCurve, Airspeed, q, RefQ, SpeedFactor);
+    float YAuth = ComputeAxisAuthority(C.YawAuthorityCurve, Airspeed, q, RefQ, SpeedFactor);
+
+    if (C.bGLoadControlReduction)
+    {
+        const float AG = Out.GForce_Axial;
+        float GF = 1.f;
+        if (AG > C.GLoadAuthorityReductionOnset)
         {
-            RigidParticle->AddForce(ThrustForce, true);
+            const float R = FMath::Max(C.MaxStructuralG_Positive - C.GLoadAuthorityReductionOnset, 0.1f);
+            GF = FMath::Lerp(1.f, C.GLoadAuthorityMinFraction,
+                FMath::Clamp((AG - C.GLoadAuthorityReductionOnset) / R, 0.f, 1.f));
         }
-
-        // B. LIFT & AOA
-        const float AOA = CalculateAOA_Internal(JetVelocity, JetForwardVector, JetUpVector);
-        AsyncOutput.FlightOutput.AOA = AOA;
-        const float AbsAOA = FMath::Abs(AOA);
-        if (StallAOA > 0.0f && Speed > 1.0f)
+        else if (AG < -C.GLoadAuthorityReductionOnset)
         {
-            AsyncOutput.FlightOutput.bIsStalling = AbsAOA >= StallAOA;
-            AsyncOutput.FlightOutput.StallAlpha = FMath::Clamp((AbsAOA - StallAOA) / StallAOA, 0.0f, 1.0f);
+            const float R = FMath::Max(C.MaxStructuralG_Negative - C.GLoadAuthorityReductionOnset, 0.1f);
+            GF = FMath::Lerp(1.f, C.GLoadAuthorityMinFraction,
+                FMath::Clamp((-AG - C.GLoadAuthorityReductionOnset) / R, 0.f, 1.f));
         }
+        PAuth *= GF;
+    }
+
+    // ── 14. CONTROL TORQUES ───────────────────────────────────────────────────
+    //  I_chaos = I_config (set in OnPostInitialize_Internal).
+    //  α = ω_error × Gain (tick-rate independent, τ = 1/Gain).
+    //  TV: torque = Thrust × θ_TV × TailArm (sin ≈ θ for small angles).
+    //  Roll: never TV — ailerons always provide full roll authority.
+
+    const float Ixx_UE = C.MomentOfInertia_Roll * JetPhysics::kMoItoUE;
+    const float Iyy_UE = C.MomentOfInertia_Pitch * JetPhysics::kMoItoUE;
+    const float Izz_UE = C.MomentOfInertia_Yaw * JetPhysics::kMoItoUE;
+
+    const float DesiredPitch = FMath::DegreesToRadians(C.MaxPitchRate) * sPitch * PAuth;
+    const float DesiredRoll = FMath::DegreesToRadians(C.MaxRollRate) * sRoll * RAuth;
+    const float DesiredYaw = FMath::DegreesToRadians(C.MaxYawRate) * sYaw * YAuth;
+
+    const float TVBlend = (C.ThrustVectoringMaxAngle > 0.f) ? C.ThrustVectoringBlend : 0.f;
+    const float TVAngle = FMath::DegreesToRadians(C.ThrustVectoringMaxAngle);
+    const float TVPitch = FMath::Clamp(sPitch * PAuth * TVAngle, -TVAngle, TVAngle) * TVBlend;
+    const float TVYaw_ang = FMath::Clamp(sYaw * YAuth * TVAngle, -TVAngle, TVAngle) * TVBlend;
+    const float TVPitchTq = Thrust_N * TVPitch * C.ThrustVectoringTailArm_m * JetPhysics::kNmToUE;
+    const float TVYawTq = Thrust_N * TVYaw_ang * C.ThrustVectoringTailArm_m * JetPhysics::kNmToUE;
+
+    FVector CtrlTorque_Local = FVector::ZeroVector;
+    CtrlTorque_Local.X = (DesiredRoll - LocalOmega.X) * Ixx_UE * C.ControlResponseGain * C.RollMomentScale;
+    CtrlTorque_Local.Y = (DesiredPitch - LocalOmega.Y) * Iyy_UE * C.ControlResponseGain * C.PitchMomentScale
+        * (1.f - TVBlend) + TVPitchTq;
+    CtrlTorque_Local.Z = (DesiredYaw - LocalOmega.Z) * Izz_UE * C.ControlResponseGain * C.YawMomentScale
+        * (1.f - TVBlend) + TVYawTq;
+
+    // ── 15. AERODYNAMIC DAMPING ───────────────────────────────────────────────
+
+    const float DampScale = C.bDampingScalesWithDynPressure
+        ? FMath::Clamp(q / FMath::Max(C.DampingReferenceDynPressure, 1.f), 0.f, 3.f) : 1.f;
+
+    const FVector DampTorque_Local(
+        -LocalOmega.X * C.RollDampingRate * DampScale * Ixx_UE,
+        -LocalOmega.Y * C.PitchDampingRate * DampScale * Iyy_UE,
+        -LocalOmega.Z * C.YawDampingRate * DampScale * Izz_UE);
+
+    // ── 16. STABILITY MOMENTS ─────────────────────────────────────────────────
+
+    const float TrimAoA_rad = FMath::DegreesToRadians(C.TrimAoA_Degrees);
+    FVector StabTorque_Local = FVector::ZeroVector;
+
+    if (FMath::Abs(C.LongitudinalStaticStability) > 0.001f)
+        StabTorque_Local.Y -= (AoA_rad - TrimAoA_rad)
+        * C.LongitudinalStaticStability * qS_chord * JetPhysics::kNmToUE;
+
+    if (C.DirectionalStability > 0.001f)
+        StabTorque_Local.Z -= Beta_rad * C.DirectionalStability * qS_span * JetPhysics::kNmToUE;
+
+    if (FMath::Abs(C.DihedralEffect) > 0.001f)
+        StabTorque_Local.X -= Beta_rad * C.DihedralEffect * qS_span * JetPhysics::kNmToUE;
+
+    if (FMath::Abs(C.YawRollCouplingFactor) > 0.001f)
+    {
+        const float CR = sYaw * C.YawRollCouplingFactor * RAuth * FMath::DegreesToRadians(C.MaxRollRate);
+        StabTorque_Local.X += CR * Ixx_UE * C.ControlResponseGain;
+    }
+
+    // ── 17. STABILITY ASSISTS ─────────────────────────────────────────────────
+
+    FVector AssistTorque_Local = FVector::ZeroVector;
+
+    if (C.AutoLevelRollStrength > 0.001f && FMath::Abs(InRoll) < 0.05f)
+    {
+        const float BS = FMath::Clamp(
+            static_cast<float>(FVector::DotProduct(Right, FVector::UpVector)), -1.f, 1.f);
+        AssistTorque_Local.X -= FMath::Asin(BS)
+            * C.AutoLevelRollStrength * Ixx_UE * C.ControlResponseGain;
+    }
+
+    if (C.AutoLevelPitchStrength > 0.001f && FMath::Abs(InPitch) < 0.05f)
+    {
+        const float PS = FMath::Clamp(
+            static_cast<float>(FVector::DotProduct(Fwd, FVector::UpVector)), -1.f, 1.f);
+        AssistTorque_Local.Y -= FMath::Asin(PS)
+            * C.AutoLevelPitchStrength * Iyy_UE * C.ControlResponseGain;
+    }
+
+    if (C.CoordinatedTurnAssist > 0.001f)
+    {
+        const float TYR = -Beta_rad * C.CoordinatedTurnAssist * FMath::DegreesToRadians(C.MaxYawRate);
+        AssistTorque_Local.Z += (TYR - LocalOmega.Z) * Izz_UE * C.ControlResponseGain;
+    }
+
+    // ── 18. AIRBRAKE + FLAP PITCH MOMENTS ────────────────────────────────────
+    //  Airbrake: nose-up (+Y). Flap: nose-down (-Y). Both use qS_chord (Cm scale).
+
+    const FVector AirbrakeFlapTorque_Local(0.f,
+        (InAirbrake * C.AirbrakePitchMoment - InFlap * C.FlapCm_Max) * qS_chord * JetPhysics::kNmToUE,
+        0.f);
+
+    // ── 19. STALL TORQUES ─────────────────────────────────────────────────────
+
+    BuffetRollPhase = FMath::Fmod(BuffetRollPhase + C.StallBuffetRollFrequency * JetPhysics::kTwoPi * Dt, JetPhysics::kTwoPi);
+    BuffetPitchPhase = FMath::Fmod(BuffetPitchPhase + C.StallBuffetPitchFrequency * JetPhysics::kTwoPi * Dt, JetPhysics::kTwoPi);
+
+    CurrentStallIntensity = FMath::FInterpTo(
+        CurrentStallIntensity, bIsStalled ? (1.f - StallFactor) : 0.f, Dt, C.StallIntensityInterpRate);
+
+    FVector StallTorque_Local = FVector::ZeroVector;
+    if (CurrentStallIntensity > 0.001f && C.StallBehavior != EStallBehavior::None)
+    {
+        const float K = CurrentStallIntensity * C.StallTorquePeak * JetPhysics::kNmToUE;
+        if (C.StallBehavior == EStallBehavior::SoftDrop)
+            StallTorque_Local.Y -= K * C.SoftDropPitchMomentFraction;
         else
         {
-            AsyncOutput.FlightOutput.bIsStalling = false;
-            AsyncOutput.FlightOutput.StallAlpha = 0.0f;
-        }
-
-        const float MaxLiftForce = Mass * AsyncInput->MaxLiftAcceleration * 100.0f;
-        float LiftForceResult = CalculateLift_Internal(MaxLiftForce, Speed, AsyncInput->LiftMultiplier, AsyncInput->LiftCurve, AOA);
-        AsyncOutput.FlightOutput.AppliedLift = LiftForceResult;
-
-        const FVector LocalVelocityForSlip = JetRotation.UnrotateVector(JetVelocity);
-        AsyncOutput.FlightOutput.SlipAngleDeg = FMath::RadiansToDegrees(FMath::Atan2(LocalVelocityForSlip.Y, LocalVelocityForSlip.X));
-
-        FVector LiftForce = JetUpVector * LiftForceResult;
-
-        // C. DRAG (uses previous frame's turn rate for induced drag – acceptable for arcade)
-        const float BaseDrag = FMath::Max<float>(0.0f, FMath::Lerp(AsyncInput->MinDragCoefficient, AsyncInput->MaxDragCoefficient, ThrottleInput));
-        const float AirBrakeInput = FMath::Clamp(FMath::Abs(BrakeInput), 0.0f, 1.0f);
-        const float AirBrakeDrag = AirBrakeInput * AsyncInput->AirBrakeIntensity;
-
-        const float TurnRateDegPrev = AsyncOutput.FlightOutput.TurnRateDeg; // from last frame
-        const float TurnRateScale = FMath::Clamp(TurnRateDegPrev / 90.0f, 0.0f, 2.0f);
-        const float BleedDrag = TurnRateScale * AsyncInput->InducedDragMultiplier * BaseDrag;
-
-        const float TotalTargetDrag = FMath::Max<float>(0.0f, BaseDrag + AirBrakeDrag + BleedDrag);
-        const float DragInterpSpeed = FMath::Max<float>(0.0f, AsyncInput->DragInterpolationSpeed);
-        SmoothedDragCoeff = (DragInterpSpeed > 0.0f)
-            ? FMath::FInterpConstantTo(SmoothedDragCoeff, TotalTargetDrag, DeltaTime, DragInterpSpeed)
-            : TotalTargetDrag;
-
-        const float SpeedScaled = Speed * 0.01f;
-        FVector DragForce = JetVelocity * -1.0f * SpeedScaled * SmoothedDragCoeff;
-
-        if (DragForce.SizeSquared() > UE_SMALL_NUMBER && !DragForce.ContainsNaN())
-        {
-            RigidParticle->AddForce(DragForce, true);
-        }
-
-        // -----------------------------------------------------------------
-        // 3. G‑FORCE & TURN RATE (raw, from total force)
-        // -----------------------------------------------------------------
-        FVector TotalForce = ThrustForce + LiftForce + DragForce;
-        FVector AccelerationFromForces = TotalForce / Mass;
-        const FVector Gravity = FVector(0.0f, 0.0f, -980.0f);
-        FVector ProperAccel = AccelerationFromForces - Gravity;
-
-        float LoadFactor = FVector::DotProduct(ProperAccel, JetUpVector) / 980.0f;
-        LoadFactor = FMath::Clamp(LoadFactor, -3.0f, 12.0f); // clamp for safety, but no smoothing
-        SmoothedGForce = LoadFactor; // store raw value
-        AsyncOutput.FlightOutput.AppliedGForce = SmoothedGForce;
-
-        // Turn rate from lateral proper acceleration
-        const FVector LateralProperAccel = ProperAccel - (FVector::DotProduct(ProperAccel, JetForwardVector) * JetForwardVector);
-        const float LateralProperAccelMag = LateralProperAccel.Size();
-        const float TurnRateRad = (Speed > 1.0f) ? (LateralProperAccelMag / Speed) : 0.0f;
-        AsyncOutput.FlightOutput.TurnRateDeg = FMath::RadiansToDegrees(TurnRateRad);
-    }
-    else
-    {
-        // Physics off: output last known values (or zeros)
-        AsyncOutput.FlightOutput.AOA = 0.0f;
-        AsyncOutput.FlightOutput.AppliedLift = 0.0f;
-        AsyncOutput.FlightOutput.SlipAngleDeg = 0.0f;
-        AsyncOutput.FlightOutput.StallAlpha = 0.0f;
-        AsyncOutput.FlightOutput.bIsStalling = false;
-        AsyncOutput.FlightOutput.AppliedGForce = SmoothedGForce; // last known G
-        AsyncOutput.FlightOutput.TurnRateDeg = 0.0f;             // no turn when physics off
-    }
-    
-    // -----------------------------------------------------------------
-    // 4. TORQUE (Rotation)
-    // -----------------------------------------------------------------
-    if (bShouldRunPhysics)
-    {
-        const FVector TorqueForce = CalculateTorques_Internal(AsyncInput);
-        if (TorqueForce.SizeSquared() > UE_SMALL_NUMBER && !TorqueForce.ContainsNaN())
-        {
-            RigidParticle->AddTorque(TorqueForce, true);
-        }
-    }
-}
-// ----------------------------------------------------------------------------------
-//                                 HELPER FUNCTIONS
-// ----------------------------------------------------------------------------------
-
-float FPhysicsJetAsync::CalculateThrust_Internal(float ThrustPower, float Mass)
-{
-    // Force = Mass * Acceleration
-    // 100.0f converts m/s^2 to cm/s^2
-    return Mass * ThrustPower * 100.0f;
-}
-
-float FPhysicsJetAsync::CalculateAOA_Internal(FVector Velocity, FVector ForwardVector, FVector UpVector)
-{
-    if (Velocity.SizeSquared() < 1.0f) return 0.0f;
-
-    const FQuat Rotation = FRotationMatrix::MakeFromXZ(ForwardVector, UpVector).ToQuat();
-    const FVector LocalVelocity = Rotation.UnrotateVector(Velocity);
-    const float ForwardSpeed = FMath::Max<float>(1e-3f, FVector2D(LocalVelocity.X, LocalVelocity.Y).Size());
-    const float AoaRad = FMath::Atan2(LocalVelocity.Z, ForwardSpeed);
-
-    return FMath::RadiansToDegrees(AoaRad);
-}
-
-float FPhysicsJetAsync::CalculateLift_Internal(float MaxLiftForce, float Speed, float LiftMultiplier, const FRichCurve& LiftCurve, float AOA)
-{
-    // Lift Formula approx: L = V^2 * Cl * Coeff
-    float PoweredSpeed = Speed * Speed;
-    float BaseLift = (PoweredSpeed * 0.01f) * LiftMultiplier;
-
-    float ClampedBase = FMath::Clamp(BaseLift, 0.0f, MaxLiftForce);
-
-    // Evaluate Curve safely
-    return LiftCurve.Eval(AOA) * ClampedBase;
-}
-
-FVector FPhysicsJetAsync::CalculateTorques_Internal(const FJetAsyncInput* Input)
-{
-    if (!RigidParticle) return FVector::ZeroVector;
-
-    // GET PLAYER INPUT 
-    const FJetPhysicsInput PlayerInput = Input->PlayerInput;
-
-    // --------------------------------------------------------------
-    // LIFT-BASED TORQUE REDUCTION (new)
-    // --------------------------------------------------------------
-    float EffectivePitchInput = PlayerInput.PitchInput;
-    float EffectiveYawInput = PlayerInput.YawInput;
-
-    if (Input->bEnableLiftBasedTorque)
-    {
-        // Get world rotation and right vector (local Y in world space)
-        FQuat WorldRotation = RigidParticle->GetR();
-        FVector RightVec = WorldRotation.RotateVector(FVector::RightVector);
-
-        // |RightVec.Z| = |sin(roll)| -> 0 when wings level, 1 when vertical
-        float RollSin = FMath::Abs(RightVec.Z);
-        // Clamp to avoid numerical issues, then get roll angle in degrees
-        float RollAngleDeg = FMath::RadiansToDegrees(
-            FMath::Asin(FMath::Clamp(RollSin, 0.0f, 1.0f))
-        ); // Result is between 0 and 90
-
-        // Calculate lift factor based on roll angle
-        float LiftFactor = 1.0f;
-        if (RollAngleDeg > Input->LiftStallAngle)
-        {
-            // Normalized t from stall angle to 90°
-            float T = (RollAngleDeg - Input->LiftStallAngle) /
-                (90.0f - Input->LiftStallAngle);
-            T = FMath::Clamp(T, 0.0f, 1.0f);
-
-            // Apply curve exponent if desired (non-linear falloff)
-            if (Input->LiftCurveExponent > 0.0f)
-            {
-                T = FMath::Pow(T, Input->LiftCurveExponent);
-            }
-
-            // Lerp between full (1.0) and minimum effectiveness
-            LiftFactor = FMath::Lerp(1.0f, Input->LiftMinEffectiveness, T);
-        }
-
-        // Apply to pitch and yaw inputs (roll remains unchanged)
-        EffectivePitchInput *= LiftFactor;
-        EffectiveYawInput *= LiftFactor;
-    }
-
-    // 1. Get Local Angular Velocity
-    Chaos::FVec3 LocalAngularVel = RigidParticle->GetR().UnrotateVector(RigidParticle->GetW());
-
-    // Sanitize
-    if (LocalAngularVel.ContainsNaN())
-    {
-        LocalAngularVel = Chaos::FVec3(0.0f);
-    }
-
-    Chaos::FVec3 LocalAccel = Chaos::FVec3(0.0f);
-
-    // Using Input-> properties directly
-    if (Input->TorqueControlMethod == ETorqueControlMethod::SimpleTorque)
-    {
-        // Simple torque – use adjusted pitch/yaw inputs
-        LocalAccel = Chaos::FVec3(
-            PlayerInput.RollInput * Input->RollIntensity,
-            EffectivePitchInput * Input->PitchIntensity,
-            EffectiveYawInput * Input->YawIntensity
-        );
-    }
-    else
-    {
-        // Advanced torque – use adjusted inputs for desired rates
-        const float RollRateRad = FMath::DegreesToRadians(Input->MaxRollRate) * PlayerInput.RollInput * Input->RollIntensity;
-        const float PitchRateRad = FMath::DegreesToRadians(Input->MaxPitchRate) * EffectivePitchInput * Input->PitchIntensity;
-        const float YawRateRad = FMath::DegreesToRadians(Input->MaxYawRate) * EffectiveYawInput * Input->YawIntensity;
-
-        const Chaos::FVec3 DesiredRate(RollRateRad, PitchRateRad, YawRateRad);
-        const float InputMag = FMath::Max3(FMath::Abs(PlayerInput.RollInput),
-            FMath::Abs(EffectivePitchInput),
-            FMath::Abs(EffectiveYawInput));
-
-        if (InputMag > Input->TorqueDeadZone)
-        {
-            LocalAccel = (DesiredRate - LocalAngularVel) * Input->RateResponse;
+            StallTorque_Local.X = FMath::Sin(BuffetRollPhase) * K;
+            StallTorque_Local.Y = FMath::Sin(BuffetPitchPhase + C.StallBuffetPitchPhaseOffset)
+                * K * C.StallBuffetPitchFraction;
         }
     }
 
-    // 4. Apply Damping
-    LocalAccel -= LocalAngularVel * Input->DampingFactor;
+    // ── 20. TOTAL TORQUE → WORLD SPACE ───────────────────────────────────────
 
-    if (Input->TorqueControlMethod == ETorqueControlMethod::AdvancedTorque)
+    const FVector TotalTorque_World = Q.RotateVector(
+        CtrlTorque_Local + DampTorque_Local + StabTorque_Local
+        + AssistTorque_Local + AirbrakeFlapTorque_Local + StallTorque_Local);
+
+    // ── 21. TOTAL FORCE + SIGNED STRUCTURAL CLAMP ────────────────────────────
+    //  Aero forces clamped on the axial axis only (gravity excluded).
+    //  Consistent with GForce_Axial which also excludes gravity.
+
+    FVector AeroOnly_UE = ThrustForce_UE + LiftForce_UE + DragForce_UE
+        + SideForce_UE + BrakeForce_UE;
+
+    if (C.bClampForcesAtStructuralLimit)
     {
-        // 5. Clamp
-        const float MaxAccelRad = FMath::DegreesToRadians(Input->MaxAngularAccel);
-        LocalAccel.X = FMath::Clamp(LocalAccel.X, -MaxAccelRad, MaxAccelRad);
-        LocalAccel.Y = FMath::Clamp(LocalAccel.Y, -MaxAccelRad, MaxAccelRad);
-        LocalAccel.Z = FMath::Clamp(LocalAccel.Z, -MaxAccelRad, MaxAccelRad);
+        const float W = Mass_kg * JetPhysics::kGravity_UE;
+        const float MaxPosF = C.MaxStructuralG_Positive * W;
+        const float MaxNegF = -C.MaxStructuralG_Negative * W;
+        const float AxialF = static_cast<float>(FVector::DotProduct(AeroOnly_UE, Up));
+        const float ClampF = FMath::Clamp(AxialF, MaxNegF, MaxPosF);
+        if (!FMath::IsNearlyEqual(AxialF, ClampF, 1.f))
+            AeroOnly_UE += Up * (ClampF - AxialF);
     }
 
-    // 6. Calculate Torque: Tau = I * Alpha
-    Chaos::FVec3 LocalTorque = LocalAccel * RigidParticle->I();
+    const FVector TotalForce_UE = AeroOnly_UE + GravForce_UE;
 
-    // 7. Transform back to World Space
-    return RigidParticle->GetR().RotateVector(LocalTorque);
+    // ── 22. APPLY TO RIGID PARTICLE ───────────────────────────────────────────
+    //  AddForce / AddTorque — UE5.6 Chaos additive API.
+    //  Accumulates with contacts/constraints. bInvalidate=false: Chaos syncs at substep end.
+
+    RigidParticle->AddForce(Chaos::FVec3(TotalForce_UE), false);
+    RigidParticle->AddTorque(Chaos::FVec3(TotalTorque_World), false);
+
+    // ── 23. OUTPUT ────────────────────────────────────────────────────────────
+
+    Out.CurrentThrottle = CurrentThrottle;
+    Out.Airspeed_ms = Airspeed;
+    Out.CurrentMach = TrueMach;
+    Out.DynPressure = q;
+    Out.AirDensity = Rho;
+    Out.AoA_Degrees = AoA_deg;
+    Out.SideslipAngle_Degrees = FMath::RadiansToDegrees(Beta_rad);
+    Out.Altitude_m = Alt_m;
+    Out.CurrentFlap = InFlap;
+    Out.bIsStalled = bIsStalled;
+    Out.StallIntensity = CurrentStallIntensity;
+    Out.bEngineOn = bEngineOn;
+    Out.bAfterburnerOn = bAB;
+    Out.bExceedingVNE = (Airspeed > C.VNE_Speed);
+    Out.bExceedingPositiveGLimit = (Out.GForce_Axial > C.MaxStructuralG_Positive);
+    Out.bExceedingNegativeGLimit = (Out.GForce_Axial < -C.MaxStructuralG_Negative);
 }

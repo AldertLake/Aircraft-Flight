@@ -10,423 +10,87 @@
 #include "JetMovementCore.h"
 #include "ChaosWheeledVehicleMovementComponent.h"
 
-// warning : brake is not rep
 
-void AJetMovementCore::SetFlapsMode(EFlapMode Mode)
+
+void AJetMovementCore::SetThrottleInput(float Value)
 {
-    if (!HasAuthority())
-    {
-        Server_SetFlapsMode(Mode);
-        return;
-    }
-
-    if (FlapsState.Mode != Mode)
-    {
-        FlapsState.Mode = Mode;
-
-        // Auto-adjust level if not custom
-        if (FlapsState.Mode != EFlapMode::FlapCustom)
-        {
-            switch (Mode)
-            {
-            case EFlapMode::FlapRetracted:
-                FlapsState.Level = 0.0f;
-                break;
-            case EFlapMode::FlapExtended:
-                FlapsState.Level = 1.0f;
-                break;
-            default:
-                FlapsState.Level = 0.0f;
-                break;
-            }
-        }
-
-        OnRep_FlapsState(); // Manual fire for Server
-    }
+    if (!HasAuthority()) { Server_SetThrottleInput(Value); return; }
+    PlayerInput.ThrottleInput = FMath::Clamp(Value, 0.0f, 1.0f);
 }
+void AJetMovementCore::Server_SetThrottleInput_Implementation(float Value) { SetThrottleInput(Value); }
+bool AJetMovementCore::Server_SetThrottleInput_Validate(float Value) { return true; }
 
-void AJetMovementCore::Server_SetFlapsMode_Implementation(EFlapMode Mode)
+
+void AJetMovementCore::SetPitchInput(float Value)
 {
-    SetFlapsMode(Mode);
+    if (!HasAuthority()) { Server_SetPitchInput(Value); return; }
+    PlayerInput.PitchInput = FMath::Clamp(Value, -1.0f, 1.0f);
 }
+void AJetMovementCore::Server_SetPitchInput_Implementation(float Value) { SetPitchInput(Value); }
+bool AJetMovementCore::Server_SetPitchInput_Validate(float Value) { return true; }
 
-void AJetMovementCore::SetCustomFlapsLevel(float Level, bool bApplyMode)
+
+void AJetMovementCore::SetRollInput(float Value)
 {
-    if (!HasAuthority())
-    {
-        Server_SetCustomFlapsLevel(Level, bApplyMode);
-        return;
-    }
-
-    bool bChanged = false;
-    const float ClampedLevel = FMath::Clamp(Level, 0.0f, 1.0f);
-
-    // Update Mode if requested
-    if (bApplyMode && FlapsState.Mode != EFlapMode::FlapCustom)
-    {
-        FlapsState.Mode = EFlapMode::FlapCustom;
-        bChanged = true;
-    }
-
-    // Update Level
-    if (FlapsState.Level != ClampedLevel)
-    {
-        FlapsState.Level = ClampedLevel;
-        bChanged = true;
-    }
-
-    // Fire events if anything changed
-    if (bChanged)
-    {
-        OnRep_FlapsState(); // Manual fire for Server
-    }
+    if (!HasAuthority()) { Server_SetRollInput(Value); return; }
+    PlayerInput.RollInput = FMath::Clamp(Value, -1.0f, 1.0f);
 }
+void AJetMovementCore::Server_SetRollInput_Implementation(float Value) { SetRollInput(Value); }
+bool AJetMovementCore::Server_SetRollInput_Validate(float Value) { return true; }
 
-void AJetMovementCore::Server_SetCustomFlapsLevel_Implementation(float Level, bool bApplyMode)
+
+void AJetMovementCore::SetYawInput(float Value)
 {
-    SetCustomFlapsLevel(Level, bApplyMode);
+    if (!HasAuthority()) { Server_SetYawInput(Value); return; }
+    PlayerInput.YawInput = FMath::Clamp(Value, -1.0f, 1.0f);
 }
+void AJetMovementCore::Server_SetYawInput_Implementation(float Value) { SetYawInput(Value); }
+bool AJetMovementCore::Server_SetYawInput_Validate(float Value) { return true; }
 
 
-
-// ==========================================
-//               REP NOTIFY
-// ==========================================
-
-void AJetMovementCore::OnRep_FlapsState()
+void AJetMovementCore::SetBrakeInput(float Value)
 {
-    // Fires EXACTLY ONCE on clients with perfectly synced Mode and Level
-    OnFlapsModeChanged(FlapsState.Mode, FlapsState.Level);
+    if (!HasAuthority()) { Server_SetBrakeInput(Value); return; }
+    PlayerInput.BrakeInput = FMath::Clamp(Value, 0.0f, 1.0f);
 }
+void AJetMovementCore::Server_SetBrakeInput_Implementation(float Value) { SetBrakeInput(Value); }
+bool AJetMovementCore::Server_SetBrakeInput_Validate(float Value) { return true; }
 
 
-
-
-
-
-
-
-
-// 1. PUBLIC ENTRY POINT & SERVER LOGIC
-void AJetMovementCore::SetJetEngineState(bool bEnabled)
+void AJetMovementCore::SetAirBrakeInput(float Value)
 {
-    // A. CLIENT: Send Request
-    if (!HasAuthority())
-    {
-        Server_SetJetEngineState(bEnabled);
-        return;
-    }
-
-    // B. SERVER: Validate and Update State
-    if (bEnabled)
-    {
-        if (bIsEngineOn)
-        {
-            PrintError("Engine already ON");
-            return;
-        }
-
-        bIsEngineOn = true;
-        PrintError("Engine turned ON Succesfully");
-    }
-    else
-    {
-        if (!bIsEngineOn)
-        {
-            PrintError("Engine already OFF");
-            return;
-        }
-
-        if (!FMath::IsNearlyZero(TargetThrottle))
-        {
-            PrintError("Cannot turn engine OFF while Throttle Is Not Null");
-            return;
-        }
-
-        bIsEngineOn = false;
-        PrintError("Jet Engine turned OFF Succesfully");
-    }
-
-    // C. SERVER: Manually trigger the RepNotify to update itself
-    OnRep_IsEngineOn();
+    if (!HasAuthority()) { Server_SetAirBrakeInput(Value); return; }
+    PlayerInput.AirBrakeInput = FMath::Clamp(Value, 0.0f, 1.0f);
 }
+void AJetMovementCore::Server_SetAirBrakeInput_Implementation(float Value) { SetAirBrakeInput(Value); }
+bool AJetMovementCore::Server_SetAirBrakeInput_Validate(float Value) { return true; }
 
-// 2. SERVER RPC IMPLEMENTATION
-void AJetMovementCore::Server_SetJetEngineState_Implementation(bool bEnabled)
+
+void AJetMovementCore::SetFlapsInput(float Value)
 {
-    SetJetEngineState(bEnabled);
+    if (!HasAuthority()) { Server_SetFlapsInput(Value); return; }
+    PlayerInput.FlapInput = FMath::Clamp(Value, 0.0f, 1.0f);
 }
+void AJetMovementCore::Server_SetFlapsInput_Implementation(float Value) { SetFlapsInput(Value); }
+bool AJetMovementCore::Server_SetFlapsInput_Validate(float Value) { return true; }
 
+// ---------------------------------------------------------
+// BOOLS (Reliable RPCs)
+// ---------------------------------------------------------
 
-
-// 3. REP NOTIFIER (Executes on EVERY machine: Server + Clients)
-void AJetMovementCore::OnRep_IsEngineOn()
+void AJetMovementCore::SetEngineInput(bool bState)
 {
-    // 1. Apply Physical logic (Handbrake)
-    if (bBrakeOnEngineOff && GetVehicleMovementComponent())
-    {
-        // If Engine is ON, Handbrake is FALSE. If Engine is OFF, Handbrake is TRUE.
-        GetVehicleMovementComponent()->SetHandbrakeInput(!bIsEngineOn);
-        GetVehicleMovementComponent()->SetBrakeInput(bIsEngineOn ? 0.0f : 1.0f);
-    }
-
-    // 2. Fire Blueprint Event (Sounds, Particles, UI)
-    OnEngineStateChanged(bIsEngineOn);
+    if (!HasAuthority()) { Server_SetEngineInput(bState); return; }
+    PlayerInput.bEngineToggleInput = bState;
 }
+void AJetMovementCore::Server_SetEngineInput_Implementation(bool bState) { SetEngineInput(bState); }
+bool AJetMovementCore::Server_SetEngineInput_Validate(bool bState) { return true; }
 
 
-
-// 1. PUBLIC ENTRY POINT
-void AJetMovementCore::SetThrottleInput(float Input)
+void AJetMovementCore::SetGearInput(bool bState)
 {
-    // A. CLIENT: Request Server to do the math
-    if (!HasAuthority())
-    {
-        Server_SetThrottleInput(Input);
-        return;
-    }
-
-    // B. SERVER: Execute Your Original Logic
-    Server_SetThrottleInput_Implementation(Input);
+    if (!HasAuthority()) { Server_SetGearInput(bState); return; }
+    PlayerInput.bGearRetractionInput = bState;
 }
-
-void AJetMovementCore::Server_SetThrottleInput_Implementation(float input)
-{
-    if (!bIsEngineOn || input == 0.f) return;
-
-    // Renamed local variable to ClampedInput to avoid conflict with class member ThrottleInput
-    const float ClampedInput = FMath::Clamp(input, -1.0f, 1.0f);
-
-    // 1. SAVE RAW INPUT FOR BLUEPRINT
-    ThrottleInput = ClampedInput;
-
-    // 2. STORE OLD VALUE TO CHECK FOR CHANGES
-    const float OldTarget = TargetThrottle;
-
-    // 3. SELECT WHICH VALUE TO UPDATE DEPENDING ON INTERPOLATION
-    float& ValueToUpdate = bInterpolateThrottle ? TargetThrottle : Throttle;
-
-    if (ClampedInput > 0.0f)
-    {
-        // ACCELERATION - AUGMENTE THROTTLE
-        float AccelVal = AccelerationCurve ? AccelerationCurve->GetFloatValue(ValueToUpdate) : ClampedInput;
-        ValueToUpdate = FMath::Clamp(ValueToUpdate + AccelVal, 0.0f, 1.0f);
-    }
-    else
-    {
-        // DECELERATION - DIMINUE THROTTLE
-        UCurveFloat* CurveToUse = bUseOneThrottleCurve ? AccelerationCurve : DecelerationCurve;
-        float DecayVal = CurveToUse ? CurveToUse->GetFloatValue(ValueToUpdate) : 0.0f;
-        ValueToUpdate = FMath::Clamp(ValueToUpdate - DecayVal, 0.0f, 1.0f);
-    }
-
-    // 4. IN CASE OF INTERPOLATION OFF, DIRECTLY TRANSFER TO TARGET THROTTLE FOR NETWORK SYNC
-    if (!bInterpolateThrottle)
-    {
-        TargetThrottle = Throttle;
-    }
-
-    // 5. MANUAL REP NOTIFY FOR SERVER VISUALS/EVENTS IF CHANGED
-    if (TargetThrottle != OldTarget)
-    {
-        OnRep_TargetThrottle();
-    }
-}
-
-
-
-// 3. REP NOTIFIER (Runs on Clients + Server Manual Call)
-void AJetMovementCore::OnRep_TargetThrottle()
-{
-    // Notify Blueprint
-    OnThrottleInputReceived(ThrottleInput);
-}
-
-void AJetMovementCore::SetPitchInput(float Input)
-{
-    const float ClampedInput = FMath::Clamp(Input, -1.0f, 1.0f);
-
-    if (!HasAuthority())
-    {
-        Server_SetPitchInput(ClampedInput);
-        return;
-    }
-
-    if (!FMath::IsNearlyEqual(PitchInput, ClampedInput, 0.01f))
-    {
-        PitchInput = ClampedInput;
-        OnRep_PitchInput(); // Manual call for Server
-    }
-}
-
-void AJetMovementCore::Server_SetPitchInput_Implementation(float Input)
-{
-    SetPitchInput(Input);
-}
-
-void AJetMovementCore::OnRep_PitchInput()
-{
-    // Notify Blueprint
-    OnPitchInputReceived(PitchInput);
-}
-
-// ==========================================
-//                 ROLL
-// ==========================================
-
-void AJetMovementCore::SetRollInput(float Input)
-{
-    const float ClampedInput = FMath::Clamp(Input, -1.0f, 1.0f);
-
-    if (!HasAuthority())
-    {
-        Server_SetRollInput(ClampedInput);
-        return;
-    }
-
-    if (!FMath::IsNearlyEqual(RollInput, ClampedInput, 0.01f))
-    {
-        RollInput = ClampedInput;
-        OnRep_RollInput(); // Manual call for Server
-    }
-}
-
-void AJetMovementCore::Server_SetRollInput_Implementation(float Input)
-{
-    SetRollInput(Input);
-}
-
-
-void AJetMovementCore::OnRep_RollInput()
-{
-    // Notify Blueprint
-    OnRollInputReceived(RollInput);
-}
-
-// ==========================================
-//                 YAW
-// ==========================================
-
-void AJetMovementCore::SetYawInput(float Input)
-{
-    const float ClampedInput = FMath::Clamp(Input, -1.0f, 1.0f);
-
-    if (!HasAuthority())
-    {
-        Server_SetYawInput(ClampedInput);
-        return;
-    }
-
-    if (!FMath::IsNearlyEqual(YawInput, ClampedInput, 0.01f))
-    {
-        YawInput = ClampedInput;
-        OnRep_YawInput(); // Manual call for Server
-    }
-}
-
-void AJetMovementCore::Server_SetYawInput_Implementation(float Input)
-{
-    SetYawInput(Input);
-}
-
-void AJetMovementCore::OnRep_YawInput()
-{
-    // 1. Handle Ground Steering vs Air Yaw
-    if (!IsJetFlying())
-    {
-        // On ground, apply as steering to the vehicle component
-        if (GetVehicleMovementComponent())
-        {
-            GetVehicleMovementComponent()->SetSteeringInput(YawInput);
-        }
-    }
-
-    // 2. Notify Blueprint
-    OnYawInputReceived(YawInput);
-}
-
-
-
-
-
-
-void AJetMovementCore::SetLandingWheelsState(bool bRetracted)
-{
-    if (!HasAuthority())
-    {
-        Server_SetLandingWheelsState(bRetracted);
-        return;
-    }
-
-    if (bAreWheelsRetracted != bRetracted)
-    {
-        bAreWheelsRetracted = bRetracted;
-        OnRep_AreWheelsRetracted();
-    }
-}
-
-void AJetMovementCore::Server_SetLandingWheelsState_Implementation(bool bRetracted)
-{
-    SetLandingWheelsState(bRetracted);
-}
-
-void AJetMovementCore::OnRep_AreWheelsRetracted()
-{
-    EnableFlightWheels(bAreWheelsRetracted);
-    OnWheelsStatueChanged(bAreWheelsRetracted);
-}
-
-
-// ---------- INPUT HELPERS ---------- //
-
-float AJetMovementCore::ApplyRotationFactor_Implementation(float Input) const {
-    return 0; //IMPLEMENTED IN THE BP CHILD
-}
-
-
-
-
-void AJetMovementCore::SetAirBrakeInput(float Input)
-{
-    const float ClampedInput = FMath::Clamp(Input, 0.0f, 1.0f);
-
-    if (!HasAuthority())
-    {
-        Server_SetAirBrakeInput(ClampedInput);
-        return;
-    }
-
-    if (!FMath::IsNearlyEqual(AirBrakeInput, ClampedInput, 0.01f))
-    {
-        AirBrakeInput = ClampedInput;
-
-        OnRep_AirBrakeInput();
-    }
-}
-
-void AJetMovementCore::Server_SetAirBrakeInput_Implementation(float Input)
-{
-    SetAirBrakeInput(Input);
-}
-
-void AJetMovementCore::OnRep_AirBrakeInput()
-{
-    /*
-    if (!IsJetFlying() && GetVehicleMovementComponent())
-    {
-        GetVehicleMovementComponent()->SetBrakeInput(AirBrakeInput);
-    }
-    */
-    OnAirBrakeInputReceived(AirBrakeInput);
-
-}
-
-void AJetMovementCore::SetBrakeInput(float Input) {
-
-    if (GetVehicleMovementComponent())
-    {
-        GetVehicleMovementComponent()->SetBrakeInput(Input);
-        OnBrakeInputReceived(Input);
-    }
-
-}
+void AJetMovementCore::Server_SetGearInput_Implementation(bool bState) { SetGearInput(bState); }
+bool AJetMovementCore::Server_SetGearInput_Validate(bool bState) { return true; }

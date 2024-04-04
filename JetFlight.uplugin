@@ -17,11 +17,6 @@
       "Name": "JetFlightUncooked",
       "Type": "UncookedOnly",
       "LoadingPhase": "PreDefault"
-    },
-    {
-      "Name": "JetWeapons",
-      "Type": "Runtime",
-      "LoadingPhase": "Default"
     }
   ],
   "FriendlyName": "JetFlight",

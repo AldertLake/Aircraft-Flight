@@ -27,57 +27,214 @@ AJetMovementCore::AJetMovementCore()
     SetPhysicsReplicationMode(EPhysicsReplicationMode::Default);
 
 
-    FlapsState.Mode = EFlapMode::FlapRetracted;
-    FlapsState.Level = 0.f;
-
 
     if (JetMesh) {
         JetMesh->SetSimulatePhysics(true);
-        JetMesh->SetEnableGravity(true);
+        JetMesh->SetEnableGravity(false);
         JetMesh->SetIsReplicated(false);
-        JetMesh->SetAngularDamping(1.5f);
-        JetMesh->SetLinearDamping(0.02f);
+        JetMesh->SetAngularDamping(0.f);
+        JetMesh->SetLinearDamping(0.f);
     }
+
+
+
+
+
+
+
+
+
+    // Async physics tick fires once per Chaos substep — not once per game frame.
+    bAsyncPhysicsTickEnabled = true;
+
+    // ── F-16 default curve keys ───────────────────────────────────────────────
+    //  These give a smooth, physically plausible F-16 experience out of the box.
+    //  Override in your subclass constructor (after Super()) to customise.
+    //
+    //  Lift curve: CL vs AoA (degrees)
+    //    F-16 delta wing has good lift up to ~20° before stalling.
+    {
+        FRichCurve* C = FlightConfiguration.LiftCurve_AoA.GetRichCurve();
+        C->AddKey(-15.f, -0.90f);
+        C->AddKey(-10.f, -0.60f);
+        C->AddKey(-5.f, -0.25f);
+        C->AddKey(0.f, 0.05f);
+        C->AddKey(5.f, 0.50f);
+        C->AddKey(10.f, 1.00f);
+        C->AddKey(15.f, 1.40f);
+        C->AddKey(20.f, 1.65f);
+        C->AddKey(25.f, 1.50f);   // stall onset
+        C->AddKey(30.f, 1.10f);
+        C->AddKey(35.f, 0.60f);   // deep stall
+        C->AddKey(45.f, 0.40f);
+    }
+
+    //  Thrust vs Mach: F-16 F110 turbofan
+    //  Slight thrust rise through transonic (ram effect), then falls supersonically.
+    {
+        FRichCurve* C = FlightConfiguration.ThrustVsMachCurve.GetRichCurve();
+        C->AddKey(0.0f, 1.00f);
+        C->AddKey(0.5f, 0.97f);
+        C->AddKey(0.9f, 1.02f);   // slight transonic boost
+        C->AddKey(1.0f, 1.05f);
+        C->AddKey(1.2f, 0.95f);
+        C->AddKey(1.5f, 0.88f);
+        C->AddKey(2.0f, 0.72f);
+    }
+
+    //  Authority curves: linear ramp with speed (0 at 0 m/s → 1 at MinControllableAirspeed)
+    //  then stays at 1. Using curves makes this explicit and editable in the Details panel.
+    //  MinControllableAirspeed = 65 m/s (default), so authority is 0 below that.
+    //  At 100 m/s: ~1.5× reference authority (control feels crisper fast).
+    {
+        auto AddAuthorityKeys = [](FRichCurve* C)
+            {
+                C->AddKey(0.f, 0.00f);
+                C->AddKey(30.f, 0.30f);
+                C->AddKey(65.f, 0.80f);   // near MinControllableAirspeed
+                C->AddKey(100.f, 1.00f);   // reference speed
+                C->AddKey(200.f, 1.20f);   // over-speed boost
+                C->AddKey(400.f, 1.40f);   // high-speed precision
+                C->AddKey(686.f, 1.50f);   // VNE
+            };
+        AddAuthorityKeys(FlightConfiguration.PitchAuthorityCurve.GetRichCurve());
+        AddAuthorityKeys(FlightConfiguration.RollAuthorityCurve.GetRichCurve());
+        AddAuthorityKeys(FlightConfiguration.YawAuthorityCurve.GetRichCurve());
+    }
+
+
+    FlightConfiguration.DragCurve_Mach.GetRichCurve()->AddKey(0.0f, 0.02f);
+    FlightConfiguration.DragCurve_Mach.GetRichCurve()->AddKey(2.0f, 0.03f);
+
+    // Apply SemiRealistic preset defaults over these values.
+    FlightConfiguration.ApplyFlightModelPreset();
+
+
 
 }
 
 void AJetMovementCore::PostInitializeComponents()
 {
     Super::PostInitializeComponents();
-
+    /*
     UWorld* World = GetWorld();
-    if (World)
-    {
-        if (FPhysScene* PhysScene = World->GetPhysicsScene())
-        {
-            if (Chaos::FPhysicsSolver* Solver = PhysScene->GetSolver())
-            {
-                PhysicsJetAsync = Solver->CreateAndRegisterSimCallbackObject_External<FPhysicsJetAsync>();
+    if (!World) return;
 
-                if (PhysicsJetAsync && JetMesh)
-                {
-                    PhysicsJetAsync->PhysicsObject = JetMesh->GetPhysicsObjectByName(NAME_None);
-                }
+    FPhysScene* PhysScene = World->GetPhysicsScene();
+    if (!PhysScene) return;
+
+    Chaos::FPhysicsSolver* Solver = PhysScene->GetSolver();
+    if (Solver)
+    {
+        PhysicsJetAsync = Solver->CreateAndRegisterSimCallbackObject_External<FPhysicsJetAsync>();
+
+        if (PhysicsJetAsync && JetMesh)
+        {
+            PhysicsJetAsync->PhysicsObject = JetMesh->GetPhysicsObjectByName(NAME_None);
+
+            if (auto AsyncInput = PhysicsJetAsync->GetProducerInputData_External())
+            {
+
             }
         }
     }
 
+    */
+
+
+
+
+    if (!JetMesh) return;
+
+    UWorld* World = GetWorld();
+    if (!World) return;
+
+    FPhysScene* PhysScene = World->GetPhysicsScene();
+    if (!PhysScene) return;
+
+    Chaos::FPhysicsSolver* Solver = PhysScene->GetSolver();
+    if (!Solver) return;
+
+    // ── Register the physics callback ─────────────────────────────────────────
+    PhysicsJetAsync = Solver->CreateAndRegisterSimCallbackObject_External<FPhysicsJetAsync>();
+    if (!PhysicsJetAsync)
+    {
+        UE_LOG(LogTemp, Error, TEXT("AJetMovementCore: Failed to register physics callback."));
+        return;
+    }
+
+    // ── Bind PhysicsObject so OnPostInitialize_Internal can acquire the particle ──
+    PhysicsJetAsync->PhysicsObject = JetMesh->GetPhysicsObjectByName(NAME_None);
+    if (!PhysicsJetAsync->PhysicsObject)
+    {
+        UE_LOG(LogTemp, Error,
+            TEXT("AJetMovementCore: No PhysicsObject on JetMesh. "
+                "Ensure JetMesh has 'Simulate Physics' enabled in its Body Instance."));
+    }
+
+    // ── Send configuration ONCE ───────────────────────────────────────────────
+    //  This is the only place Configuration is written unless UpdateFlightConfiguration()
+    //  is called explicitly. Reset() in FJetAsyncInput does NOT reset Configuration,
+    //  so this value persists across all subsequent Chaos buffer swaps.
+    if (auto* AsyncInput = PhysicsJetAsync->GetProducerInputData_External())
+    {
+        FlightConfiguration.ApplyFlightModelPreset();
+        AsyncInput->Configuration = FlightConfiguration;
+    }
+
+
+
+
+
+
+
+
     ChaosWheeledVehicleComponent = Cast<UChaosWheeledVehicleMovementComponent>(GetVehicleMovementComponent());
 
-    // Cache default wheels for retraction logic
-    if (ChaosWheeledVehicleComponent)
+    if (!ChaosWheeledVehicleComponent) return;
+
+    const TArray<FChaosWheelSetup>& WheelSetups = ChaosWheeledVehicleComponent->WheelSetups;
+    DefaultWheelClasses.Reset(WheelSetups.Num());
+
+    for (const FChaosWheelSetup& Setup : WheelSetups)
     {
-        DefaultWheelClasses.Empty();
-        for (const FChaosWheelSetup& Setup : ChaosWheeledVehicleComponent->WheelSetups)
-        {
-            DefaultWheelClasses.Add(Setup.WheelClass);
-        }
+        DefaultWheelClasses.Add(Setup.WheelClass);
     }
 }
+
+
+void AJetMovementCore::UpdateFlightConfiguration()
+{
+    if (!PhysicsJetAsync) return;
+
+    FlightConfiguration.ApplyFlightModelPreset();
+
+    if (auto* AsyncInput = PhysicsJetAsync->GetProducerInputData_External())
+    {
+        AsyncInput->Configuration = FlightConfiguration;
+    }
+}
+
 
 void AJetMovementCore::BeginPlay()
 {
     Super::BeginPlay();
+
+    if (!JetMesh)
+    {
+        UE_LOG(LogTemp, Error,
+            TEXT("AJetMovementCore: JetMesh is null. "
+                "Create and assign it in your subclass constructor."));
+        return;
+    }
+
+    // Warn if callback wasn't created (PostInitializeComponents may have failed).
+    if (!PhysicsJetAsync)
+    {
+        UE_LOG(LogTemp, Error,
+            TEXT("AJetMovementCore: PhysicsJetAsync is null at BeginPlay. "
+                "PostInitializeComponents may not have found a physics solver."));
+    }
 
     //Get Refference To Animation Instacne 
     if (JetMesh)
@@ -92,75 +249,38 @@ void AJetMovementCore::BeginPlay()
         PrintError("Jet Mesh Is Not Valid, Reffear To Docs To Setup The Plugin Correctly !");
     }
 
-    //Match Flaps Level With Default Flap Mode.
-    switch (FlapsState.Mode)
-    {
-    case EFlapMode::FlapRetracted:
-        FlapsState.Level = 0.0f;
-        break;
 
-    case EFlapMode::FlapExtended:
-        FlapsState.Level = 1.0f;
-        break;
-
-    default:
-        FlapsState.Level = 0.0f;
-        break;
-    }
-
-    /* Apply Brake When Engine Is Off & User Want brake On When Engine Off */
+    /* Apply Brake When Engine Is Off & User Want brake On When Engine Off 
     const float BrakeValue = (bBrakeOnEngineOff && !bIsEngineOn) ? 1.0f : 0.0f;
-    GetVehicleMovementComponent()->SetBrakeInput(BrakeValue);
-
+    GetVehicleMovementComponent()->SetBrakeInput(BrakeValue);*/
+    
 }
 
 void AJetMovementCore::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-    Super::EndPlay(EndPlayReason);
-
     if (PhysicsJetAsync)
     {
         if (UWorld* World = GetWorld())
         {
             if (FPhysScene* PhysScene = World->GetPhysicsScene())
             {
-                if (Chaos::FPhysicsSolver* Solver = PhysScene->GetSolver())
+                if (auto* Solver = PhysScene->GetSolver())
                 {
                     Solver->UnregisterAndFreeSimCallbackObject_External(PhysicsJetAsync);
+                    PhysicsJetAsync = nullptr;
                 }
             }
         }
-        PhysicsJetAsync = nullptr;
     }
+
+    Super::EndPlay(EndPlayReason);
+
 }
 
 void AJetMovementCore::Tick(float DeltaTime)
 {
     Super::Tick(DeltaTime);
 
-    if (!JetMesh) return;
-
-    if (bInterpolateThrottle)
-    {
-        Throttle = FMath::FInterpConstantTo(Throttle, TargetThrottle, DeltaTime, ThrottleInterpolationSpeed);
-    }
-    else
-    {
-        Throttle = TargetThrottle;
-    }
-
-    auto AssignRotationInput = [&](float& Out, bool bAffected, float In)
-        {
-            Out = (bRotationFactorEnabled && bAffected) ? ApplyRotationFactor(In) : In;
-        };
-
-    AssignRotationInput(PlayerInput.PitchInput, AffectedRotations.AffectPitch, PitchInput);
-    AssignRotationInput(PlayerInput.RollInput, AffectedRotations.AffectRoll, RollInput);
-    AssignRotationInput(PlayerInput.YawInput, AffectedRotations.AffectYaw, YawInput);
-
-
-    PlayerInput.ThrottleInput = Throttle;
-    PlayerInput.AirBrakeInput = AirBrakeInput;
 
     DrawJetDebugUI();
 
