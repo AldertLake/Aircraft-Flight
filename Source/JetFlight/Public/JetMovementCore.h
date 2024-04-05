@@ -104,7 +104,7 @@ public:
 
 };
 
-
+ 
 
 class UJetAnimationInstance;
 class UChaosWheeledVehicleMovementComponent;
@@ -222,42 +222,68 @@ public:
 
 
 
+protected:
 
+    /** Sets engine throttle [0.0 to 1.0]. No effect if the engine is OFF. */
+    UFUNCTION(BlueprintCallable, Category = "Flight Control", meta = (DisplayName = "Set Throttle Input"))
+    void SetThrottleInput(float Value);
 
+    /** Sets pitch axis [-1.0 to 1.0]. +1 pulls the nose up. */
+    UFUNCTION(BlueprintCallable, Category = "Flight Control", meta = (DisplayName = "Set Pitch Input"))
+    void SetPitchInput(float Value);
 
+    /** Sets roll axis [-1.0 to 1.0]. +1 drops the right wing down. */
+    UFUNCTION(BlueprintCallable, Category = "Flight Control", meta = (DisplayName = "Set Roll Input"))
+    void SetRollInput(float Value);
 
+    /** Sets yaw axis [-1.0 to 1.0]. +1 yaws the nose to the right. */
+    UFUNCTION(BlueprintCallable, Category = "Flight Control", meta = (DisplayName = "Set Yaw Input"))
+    void SetYawInput(float Value);
 
+    /** Sets wheel brake [0.0 to 1.0]. Only applies when grounded with gear down. */
+    UFUNCTION(BlueprintCallable, Category = "Flight Control", meta = (DisplayName = "Set Wheel Brake Input"))
+    void SetBrakeInput(float Value);
 
+    /** Sets flap deployment [0.0 to 1.0]. 0 is retracted, 1 is fully extended. */
+    UFUNCTION(BlueprintCallable, Category = "Surfaces Control", meta = (DisplayName = "Set Flap Input"))
+    void SetFlapInput(float Value);
 
+    /** Sets speed/air brake [0.0 to 1.0]. 0 is stowed, 1 is fully deployed. */
+    UFUNCTION(BlueprintCallable, Category = "Surfaces Control", meta = (DisplayName = "Set Air Brake Input"))
+    void SetAirBrakeInput(float Value);
 
+    /** Toggles main engine power. True = ON (thrust active), False = OFF. */
+    UFUNCTION(BlueprintCallable, Category = "Systems Control", meta = (DisplayName = "Set Engine Toggle Input"))
+    void SetEngineToggleInput(bool bIsOn);
 
+    /** Controls landing gear. True = UP (retracted), False = DOWN (deployed). */
+    UFUNCTION(BlueprintCallable, Category = "Systems Control", meta = (DisplayName = "Set Gear Retraction Input"))
+    void SetGearRetractionInput(bool bIsRetracted);
 
-
-
-
-public:
-    // Callable Functions
-    UFUNCTION(BlueprintCallable, Category = "Flight Control") void SetThrottleInput(float Value);
-    UFUNCTION(BlueprintCallable, Category = "Flight Control") void SetPitchInput(float Value);
-    UFUNCTION(BlueprintCallable, Category = "Flight Control") void SetRollInput(float Value);
-    UFUNCTION(BlueprintCallable, Category = "Flight Control") void SetYawInput(float Value);
-    UFUNCTION(BlueprintCallable, Category = "Flight Control") void SetBrakeInput(float Value);
-    UFUNCTION(BlueprintCallable, Category = "Surfaces Control") void SetAirBrakeInput(float Value);
-    UFUNCTION(BlueprintCallable, Category = "Surfaces Control") void SetFlapsInput(float Value);
-    UFUNCTION(BlueprintCallable, Category = "Surfaces Control") void SetEngineInput(bool bState);
-    UFUNCTION(BlueprintCallable, Category = "Surfaces Control") void SetGearInput(bool bState);
+    /** Toggles afterburner thrust multiplier. True = Lit, False = Dry thrust. */
+    UFUNCTION(BlueprintCallable, Category = "Systems Control", meta = (DisplayName = "Set Afterburner Input"))
+    void SetAfterburnerInput(bool bIsActive);
 
 protected:
-    // RPCs
-    UFUNCTION(Server, Unreliable, WithValidation) void Server_SetThrottleInput(float Value);
-    UFUNCTION(Server, Unreliable, WithValidation) void Server_SetPitchInput(float Value);
-    UFUNCTION(Server, Unreliable, WithValidation) void Server_SetRollInput(float Value);
-    UFUNCTION(Server, Unreliable, WithValidation) void Server_SetYawInput(float Value);
-    UFUNCTION(Server, Unreliable, WithValidation) void Server_SetBrakeInput(float Value);
-    UFUNCTION(Server, Unreliable, WithValidation) void Server_SetAirBrakeInput(float Value);
-    UFUNCTION(Server, Unreliable, WithValidation) void Server_SetFlapsInput(float Value);
-    UFUNCTION(Server, Reliable, WithValidation) void Server_SetEngineInput(bool bState);
-    UFUNCTION(Server, Reliable, WithValidation) void Server_SetGearInput(bool bState);
+
+    // INPUT SERVER RPCs (INPUT IS FULLY REPLICATED BTW)
+
+    UFUNCTION(Server, Unreliable) void Server_SetThrottleInput(float Value);
+    UFUNCTION(Server, Unreliable) void Server_SetPitchInput(float Value);
+    UFUNCTION(Server, Unreliable) void Server_SetRollInput(float Value);
+    UFUNCTION(Server, Unreliable) void Server_SetYawInput(float Value);
+    UFUNCTION(Server, Unreliable) void Server_SetBrakeInput(float Value);
+    UFUNCTION(Server, Unreliable) void Server_SetFlapInput(float Value);
+    UFUNCTION(Server, Unreliable) void Server_SetAirBrakeInput(float Value);
+    UFUNCTION(Server, Reliable) void Server_SetEngineToggleInput(bool bIsOn);
+    UFUNCTION(Server, Reliable) void Server_SetGearRetractionInput(bool bIsRetracted);
+    UFUNCTION(Server, Reliable) void Server_SetAfterburnerInput(bool bIsActive);
+
+
+
+
+
+
 
 
 

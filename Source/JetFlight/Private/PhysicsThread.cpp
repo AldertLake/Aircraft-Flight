@@ -578,7 +578,8 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
     //  Accumulates with contacts/constraints. bInvalidate=false: Chaos syncs at substep end.
 
     RigidParticle->AddForce(Chaos::FVec3(TotalForce_UE), false);
-    RigidParticle->AddTorque(Chaos::FVec3(TotalTorque_World), false);
+    //RigidParticle->AddTorque(Chaos::FVec3(TotalTorque_World), false);
+    RigidParticle->SetTorque(Chaos::FVec3(TotalTorque_World), false);
 
     // ── 23. OUTPUT ────────────────────────────────────────────────────────────
 
