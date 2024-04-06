@@ -7,13 +7,13 @@
 //THIS FILE IS USED TO DEFINE STATIC FUNCTIONS 
 //RETURNING A SPECIFIC DATA OR STATE ABOUT THE JET
 
-#include "JetMovementCore.h"
+#include "JetAircraftPawn.h"
 #include "JetAnimationInstance.h"
 #include "ChaosWheeledVehicleMovementComponent.h"
 
 // DEBUG FUNCTIONS ------ //
 
-void AJetMovementCore::PrintError(FString ErrorText)
+void AJetAircraftPawn::PrintError(FString ErrorText)
 {
 #if WITH_EDITOR
     if (GEngine && bEnableDebugMode)
@@ -23,10 +23,10 @@ void AJetMovementCore::PrintError(FString ErrorText)
 #endif
 }
 
-void AJetMovementCore::DrawJetDebugUI()
+void AJetAircraftPawn::DrawJetDebugUI()
 {
 #if WITH_EDITOR
-    if (!bEnableDebugMode || !GEngine || !GetMesh()) return;
+    if (!bEnableDebugMode || !GEngine) return;
     
     FColor DrawColor = DebugColor.ToFColor(true);
     /*
@@ -142,29 +142,44 @@ void AJetMovementCore::DrawJetDebugUI()
 #endif
 }
 
-// GET STATE OF THROTTLE INPUT ------ //
-
-
-
-float AJetMovementCore::GetJetBrakeInput() const {
-
-    if (GetVehicleMovementComponent())
+UChaosWheeledVehicleMovementComponent* AJetAircraftPawn::GetVehicleMovementComponent() const
+{
+    if (VehicleMovementComponent)
     {
-        return GetVehicleMovementComponent()->GetBrakeInput();
+        return VehicleMovementComponent;
     }
 
-    else return 0.f;
+    const_cast<AJetAircraftPawn*>(this)->PrintError(TEXT("VehicleMovementComponent Is Not Valid !"));
+    return nullptr;
 }
 
-// GET ANIMATION INSTANCE ------ //
 
-UJetAnimationInstance* AJetMovementCore::GetJetAnimationInstance() const {
-	return JetAnimationInstance.IsValid() ? JetAnimationInstance.Get() : nullptr;
-}
 
-FJetAnimRates AJetMovementCore::GetJetCurrentAnimationRates() const
+UJetAnimationInstance* AJetAircraftPawn::GetJetAnimationInstance() const
 {
-    if (JetAnimationInstance.IsValid())
+    if (JetAnimationInstance)
+    {
+        return JetAnimationInstance.Get();
+    }
+
+    const_cast<AJetAircraftPawn*>(this)->PrintError(TEXT("Jet Animation Instance Is Not Valid !"));
+    return nullptr;
+}
+
+USkeletalMeshComponent* AJetAircraftPawn::GetJetMesh() const
+{
+    if (Mesh)
+    {
+        return Mesh;
+    }
+
+    const_cast<AJetAircraftPawn*>(this)->PrintError(TEXT("Jet Mesh Component Is Not Valid !"));
+    return nullptr;
+}
+
+FJetAnimRates AJetAircraftPawn::GetJetCurrentAnimationRates() const
+{
+    if (JetAnimationInstance)
     {
         return JetAnimationInstance.Get()->GetAnimationRates();
     }
@@ -172,31 +187,102 @@ FJetAnimRates AJetMovementCore::GetJetCurrentAnimationRates() const
     return FJetAnimRates{};
 }
 
-UJetAnimConfig* AJetMovementCore::GetJetAnimationConfiguration() const {
+UJetAnimConfig* AJetAircraftPawn::GetJetAnimationConfiguration() const {
     return AnimationConfiguration;
 }
 
-FJetAnimRates AJetMovementCore::GetJetLocalAnimationRates() const {
+UJetFlightConfig* AJetAircraftPawn::GetFlightConfiguration() const
+{
+    if (FlightConfiguration)
+    {
+        return FlightConfiguration;
+    }
+
+    const_cast<AJetAircraftPawn*>(this)->PrintError(TEXT("FlightConfiguration Asset Is Not Valid !"));
+    return nullptr;
+}
+
+
+void AJetAircraftPawn::SetFlightConfiguration(UJetFlightConfig* Configuration, bool bPhysicsThread)
+{
+    if (Configuration)
+    {
+        FlightConfiguration = Configuration;
+        CachedFlightConfiguration = FlightConfiguration->FlightConfiguration;
+        
+        if (bPhysicsThread)
+        {
+            if (!PhysicsJetAsync) 
+            {
+                PrintError(TEXT("Physics Thread Is Undefined/Expired, Maybe you did recreat physics without updating refference."));
+                return;
+            }
+
+            CachedFlightConfiguration.ApplyFlightModelPreset();
+
+            if (auto* AsyncInput = PhysicsJetAsync->GetProducerInputData_External())
+            {
+                AsyncInput->Configuration = CachedFlightConfiguration;
+            }
+        }
+    }
+    else { PrintError(TEXT("Tried to set an invalid FlightConfiguration asset !")); }
+
+}
+
+void AJetAircraftPawn::RecreateJetPhysics() {
+    if (!GetVehicleMovementComponent()) return;
+    if (!GetJetMesh()) return;
+
+    UPrimitiveComponent* PrimComp = GetVehicleMovementComponent()->UpdatedPrimitive;
+
+    //Save current velocities so the aircraft doesn't freeze mid-flight
+    FVector SavedLinearVel = FVector::ZeroVector;
+    FVector SavedAngularVel = FVector::ZeroVector;
+
+    if (PrimComp)
+    {
+        SavedLinearVel = PrimComp->GetPhysicsLinearVelocity();
+        SavedAngularVel = PrimComp->GetPhysicsAngularVelocityInDegrees();
+    }
+
+    //Invalidate the physics handle before recreation to avoid stale pointer access
+    if (PhysicsJetAsync)
+    {
+        PhysicsJetAsync->PhysicsObject = nullptr;
+    }
+
+    //Recreate the physics state
+    GetVehicleMovementComponent()->RecreatePhysicsState();
+
+    //Restore velocities
+    if (PrimComp)
+    {
+        PrimComp->SetPhysicsLinearVelocity(SavedLinearVel);
+        PrimComp->SetPhysicsAngularVelocityInDegrees(SavedAngularVel);
+    }
+
+    // 5. Rebind the new physics object handle to the existing callback
+    if (PhysicsJetAsync && GetJetMesh())
+    {
+        PhysicsJetAsync->PhysicsObject = GetJetMesh()->GetPhysicsObjectByName(NAME_None);
+    }
+
+    //Re-push the current flight configuration to the physics thread
+    SetFlightConfiguration(FlightConfiguration, true);
+}
+
+FJetAnimRates AJetAircraftPawn::GetJetLocalAnimationRates() const {
     return AnimationRates;
 }
 
-// GET JET PHYSICS RESULT ------ //
 
+bool AJetAircraftPawn::IsJetFlying() const {
+#if WITH_CHAOS_VEHICLE
+    const auto* VMC = GetVehicleMovementComponent();
+    if (!VMC || VMC->Wheels.Num() == 0) return false;
 
-
-FVector AJetMovementCore::GetJetVelocity() const {
-    if (!JetMesh) return FVector::ZeroVector;
-    return JetMesh->GetComponentVelocity();
-}
-
-
-bool AJetMovementCore::IsJetFlying() const
-{
-    if (!ChaosWheeledVehicleComponent) return false;
-
-    if (ChaosWheeledVehicleComponent->Wheels.Num() == 0) return false;
-
-    for (const UChaosVehicleWheel* Wheel : ChaosWheeledVehicleComponent->Wheels)
+    for (const UChaosVehicleWheel* Wheel : VMC->Wheels)
     {
         if (Wheel && !Wheel->IsInAir())
         {
@@ -205,19 +291,8 @@ bool AJetMovementCore::IsJetFlying() const
     }
 
     return true;
+#else
+    return false;
+#endif
+
 }
-
-
-float AJetMovementCore::GetJetForwardSpeed() const
-{
-    if (!JetMesh) return 0.0f;
-
-    const float ForwardCmPerSec = FVector::DotProduct(JetMesh->GetComponentVelocity(), JetMesh->GetForwardVector());
-    return FMath::Max(ForwardCmPerSec, 0.0f);
-}
-
-float AJetMovementCore::GetJetCurrentSpeed() const {
-    const float speed = JetMesh->GetComponentVelocity().Size();
-    return speed;
-}
-

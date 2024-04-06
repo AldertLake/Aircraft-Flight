@@ -7,7 +7,9 @@
 #include "FlightWheel.generated.h"
 
 /**
- * 
+ * Ghost wheel used when landing gear is retracted.
+ * Zeroes all suspension, friction, and drivetrain forces so the wheel
+ * slot exists for Chaos but contributes nothing to simulation.
  */
 UCLASS()
 class JETFLIGHT_API UFlightWheel : public UChaosVehicleWheel

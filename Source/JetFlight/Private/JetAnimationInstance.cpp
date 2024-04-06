@@ -1,5 +1,5 @@
 #include "JetAnimationInstance.h"
-#include "JetMovementCore.h"
+#include "JetAircraftPawn.h"
 #include "Engine/Engine.h" //maybe
 #include "Animation/AnimInstanceProxy.h"
 #include "Animation/AnimSequence.h"
@@ -16,7 +16,7 @@ void UJetAnimationInstance::NativeInitializeAnimation()
         return;
     }
 
-    AJetMovementCore* JetPawn = Cast<AJetMovementCore>(OwningPawn);
+    AJetAircraftPawn* JetPawn = Cast<AJetAircraftPawn>(OwningPawn);
 
     if (JetPawn)
     {
@@ -64,7 +64,7 @@ bool UJetAnimationInstance::IsJetFlying() const {
 	return bIsJetFlying;
 }
 
-AJetMovementCore* UJetAnimationInstance::GetJetReference() const {
+AJetAircraftPawn* UJetAnimationInstance::GetJetReference() const {
 	return JetPawnReff.Get();
 }
 
@@ -74,7 +74,7 @@ void FAnimNode_JetController::EvaluateSkeletalControl_AnyThread(FComponentSpaceP
 	UJetAnimationInstance* AnimInst = Cast<UJetAnimationInstance>(Output.AnimInstanceProxy->GetAnimInstanceObject());
 	if (!AnimInst) return;
 
-	AJetMovementCore* JetCore = AnimInst->GetJetReference();
+	AJetAircraftPawn* JetCore = AnimInst->GetJetReference();
 	if (!JetCore) return;
 
 	const UJetAnimConfig* Config = JetCore->GetJetAnimationConfiguration();

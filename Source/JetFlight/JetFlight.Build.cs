@@ -4,58 +4,28 @@ using UnrealBuildTool;
 
 public class JetFlight : ModuleRules
 {
-	public JetFlight(ReadOnlyTargetRules Target) : base(Target)
-	{
-		PCHUsage = ModuleRules.PCHUsageMode.UseExplicitOrSharedPCHs;
-		
-		PublicIncludePaths.AddRange(
-			new string[] {
-				// ... add public include paths required here ...
-			}
-			);
-				
-		
-		PrivateIncludePaths.AddRange(
-			new string[] {
-				// ... add other private include paths required here ...
-			}
-			);
-			
-		
-		PublicDependencyModuleNames.AddRange(
-			new string[]
-			{
-				"Core",
-                "AnimGraphRuntime",
-                "PhysicsCore",
+    private readonly bool bUseChaosVehicles = true;
 
-                "Chaos",            // Required for TSimCallbackObject and Solver
-            "ChaosCore",        // Required for basic Chaos types
+    public JetFlight(ReadOnlyTargetRules Target) : base(Target)
+    {
+        PCHUsage = ModuleRules.PCHUsageMode.UseExplicitOrSharedPCHs;
 
-			"ChaosVehicles",      // <--- ADD THIS
-        "ChaosVehiclesCore"  // <--- AND THIS (Safety)
-				// ... add other public dependencies that you statically link with here ...
-			}
-			);
-			
-		
-		PrivateDependencyModuleNames.AddRange(
-			new string[]
-			{
-				"CoreUObject",
-				"Engine",
-				"Slate",
-				"SlateCore",
-                "ChaosVehicles"
-            }
-			);
-		
-		
-		DynamicallyLoadedModuleNames.AddRange(
-			new string[]
-			{
-				// ... add any modules that your module loads dynamically here ...
-			}
-			);
-	}
+        PublicIncludePaths.AddRange(new string[] { });
+        PrivateIncludePaths.AddRange(new string[] { });
+
+        PublicDependencyModuleNames.AddRange(new string[] { "Core", "AnimGraphRuntime", "PhysicsCore" });
+        PrivateDependencyModuleNames.AddRange(new string[] { "CoreUObject", "Engine", "Slate", "SlateCore" });
+        DynamicallyLoadedModuleNames.AddRange(new string[] { });
+
+        if (bUseChaosVehicles)
+        {
+            PublicDefinitions.Add("WITH_CHAOS_VEHICLE=1");
+            PublicDependencyModuleNames.AddRange(new string[] { "Chaos", "ChaosCore", "ChaosVehicles", "ChaosVehiclesCore" });
+            PrivateDependencyModuleNames.AddRange(new string[] { "ChaosVehicles" });
+        }
+        else
+        {
+            PublicDefinitions.Add("WITH_CHAOS_VEHICLE=0");
+        }
+    }
 }

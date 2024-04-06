@@ -4,7 +4,7 @@
 // Support:  https://ko-fi.com/aldertlake
 // ---------------------------------------------------
 
-#include "JetMovementCore.h"
+#include "JetAircraftPawn.h"
 #include "Chaos/PhysicsObjectInternalInterface.h"
 #include "Chaos/PhysicsObject.h"
 #include "Math/UnrealMathUtility.h"
@@ -43,7 +43,10 @@ namespace JetPhysics
     constexpr float kTwoPi = 2.0f * UE_PI;
 }
 
-/* FRuntimeFloatCurve helpers (physics-thread reads, game-thread never writes during play) */
+// =============================================================================
+//  FRuntimeFloatCurve helpers (physics-thread reads, game-thread never writes during play)
+// =============================================================================
+
 namespace
 {
     FORCEINLINE bool HasCurve(const FRuntimeFloatCurve& Curve)
@@ -60,7 +63,7 @@ namespace
 }
 
 
-void AJetMovementCore::AsyncPhysicsTickActor(float DeltaTime, float SimTime)
+void AJetAircraftPawn::AsyncPhysicsTickActor(float DeltaTime, float SimTime)
 {
     Super::AsyncPhysicsTickActor(DeltaTime, SimTime);
 
@@ -74,9 +77,9 @@ void AJetMovementCore::AsyncPhysicsTickActor(float DeltaTime, float SimTime)
 }
 
 
-void AJetMovementCore::SendDataToPhysicsThread()
+void AJetAircraftPawn::SendDataToPhysicsThread()
 {
-    if (!PhysicsJetAsync || !JetMesh) return;
+    if (!PhysicsJetAsync || !Mesh) return;
 
     auto* AsyncInput = PhysicsJetAsync->GetProducerInputData_External();
     if (!AsyncInput) return;
@@ -88,9 +91,9 @@ void AJetMovementCore::SendDataToPhysicsThread()
     AsyncInput->DynamicData = DynamicData;
 }
 
-void AJetMovementCore::ReceiveDataFromPhysicsThread()
+void AJetAircraftPawn::ReceiveDataFromPhysicsThread()
 {
-    if (!PhysicsJetAsync || !JetMesh) return;
+    if (!PhysicsJetAsync || !Mesh) return;
 
     auto OutputHandle = PhysicsJetAsync->PopOutputData_External();
     if (OutputHandle.Get())
@@ -136,6 +139,9 @@ void FPhysicsJetAsync::OnPostInitialize_Internal()
     {
         const FJetFlightConfiguration& Cfg = Input->Configuration;
 
+        // SetI / SetInvI take TVec3<FRealSingle> — the three principal-axis diagonal values.
+        // Chaos internally reconstructs the full tensor as R·diag(I)·Rᵀ each integration step.
+        // This is the correct API; PMatrix was wrong and caused the compile error.
         using FCR = Chaos::FRealSingle;
         const FCR Ixx = static_cast<FCR>(Cfg.MomentOfInertia_Roll * JetPhysics::kMoItoUE);
         const FCR Iyy = static_cast<FCR>(Cfg.MomentOfInertia_Pitch * JetPhysics::kMoItoUE);
@@ -158,7 +164,9 @@ void FPhysicsJetAsync::OnPhysicsObjectUnregistered_Internal(Chaos::FConstPhysics
     }
 }
 
-
+// =============================================================================
+//  MEMBER HELPERS
+// =============================================================================
 
 float FPhysicsJetAsync::ComputeAirDensity(float AltM, float RhoSeaLevel) const
 {
@@ -307,16 +315,31 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
 
     // ── 7.  LIFT ──────────────────────────────────────────────────────────────
 
-    float CL = HasCurve(C.LiftCurve_AoA)
-        ? EvalCurve(C.LiftCurve_AoA, AoA_deg, 0.f)
-        : (C.CL_Zero + C.CL_Alpha * AoA_rad);
-
-    // Flap shifts stall AoA down.
+    // Stall AoA shifts down with flap deployment.
     const float EffectiveStallAoA = FMath::Max(C.StallAoA_Degrees - C.FlapStallAoAOffset * InFlap, 5.f);
+    const float EffectiveStallFullDrop = FMath::Max(C.StallAoA_FullDrop_Degrees, EffectiveStallAoA + 1.f);
+
+    // ComputeStallFactor drives bIsStalled and StallIntensity for ALL modes.
     const float StallFactor = ComputeStallFactor(FMath::Abs(AoA_deg),
-        EffectiveStallAoA, C.StallAoA_FullDrop_Degrees, C.StallCL_RetainFraction);
+        EffectiveStallAoA, EffectiveStallFullDrop, C.StallCL_RetainFraction);
     const bool bIsStalled = (StallFactor < 0.95f);
-    CL *= StallFactor;
+
+    float CL;
+    if (HasCurve(C.LiftCurve_AoA))
+    {
+        // Curve mode: the artist-authored curve already encodes the post-stall CL
+        // shape (keys at 25°, 30°, 35°, 45° capture the real drop).
+        // Multiplying by StallFactor would DOUBLE-DIP, reducing CL to ~67% of the
+        // curve value at 30° AoA. The curve IS the stall model — do not touch it.
+        CL = EvalCurve(C.LiftCurve_AoA, AoA_deg, 0.f);
+    }
+    else
+    {
+        // Linear model: CL_Zero + CL_Alpha × α has no built-in stall.
+        // StallFactor is the only thing preventing CL from growing without bound.
+        CL = C.CL_Zero + C.CL_Alpha * AoA_rad;
+        CL *= StallFactor;
+    }
 
     if (C.bEnableMachEffects)
         CL *= EvalCurve(C.LiftCurve_Mach, Mach, 1.f);
@@ -462,9 +485,22 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         * (1.f - TVBlend) + TVYawTq;
 
     // ── 15. AERODYNAMIC DAMPING ───────────────────────────────────────────────
+    //
+    //  T_damp = -ω [rad/s] × DampRate [1/s] × I_UE [kg·cm²] = [kg·cm²/s²]  ✓
+    //  Chaos AngularEtherDrag DISABLED → sole angular damping source.
+    //
+    //  FIX: DampScale floor at 0.1f.
+    //  Without this, at runway roll speeds (20–50 m/s) DampScale → near zero:
+    //    20 m/s: q = 245 Pa / DampRef = 2000 Pa → DampScale = 0.12  (OK with floor)
+    //     5 m/s: q =  15 Pa / DampRef = 2000 Pa → DampScale = 0.007 (catastrophic without floor)
+    //  Zero damping means any angular impulse from ground contacts accumulates
+    //  unchecked → uncontrolled spin before the pilot can react.
+    //  Floor of 0.1 gives 10% of rated damping at all speeds — enough to prevent
+    //  runaway rotation on the ground while remaining physically plausible.
 
     const float DampScale = C.bDampingScalesWithDynPressure
-        ? FMath::Clamp(q / FMath::Max(C.DampingReferenceDynPressure, 1.f), 0.f, 3.f) : 1.f;
+        ? FMath::Max(FMath::Clamp(q / FMath::Max(C.DampingReferenceDynPressure, 1.f), 0.f, 3.f), 0.1f)
+        : 1.f;
 
     const FVector DampTorque_Local(
         -LocalOmega.X * C.RollDampingRate * DampScale * Ixx_UE,
@@ -480,8 +516,18 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         StabTorque_Local.Y -= (AoA_rad - TrimAoA_rad)
         * C.LongitudinalStaticStability * qS_chord * JetPhysics::kNmToUE;
 
+    // Directional stability (Cnβ): weathervane — yaws nose toward velocity vector.
+    //
+    // Sign proof (right-hand rule, +Z up, +X forward, +Y right):
+    //   ω_z > 0 (nose yawing RIGHT) → body rotates right → LocalVel.Y becomes
+    //   negative (wind appears from left) → β < 0.
+    //   Correct response: yaw LEFT (negative torque) to restore β → 0.
+    //   τ_z = +β × Cnβ × qS_span: when β < 0 → negative torque → yaw left ✓
+    //
+    //   Previous code used -= which gave POSITIVE torque when β < 0 — added energy
+    //   to every yaw perturbation instead of removing it. That was the spiral bug.
     if (C.DirectionalStability > 0.001f)
-        StabTorque_Local.Z -= Beta_rad * C.DirectionalStability * qS_span * JetPhysics::kNmToUE;
+        StabTorque_Local.Z += Beta_rad * C.DirectionalStability * qS_span * JetPhysics::kNmToUE;
 
     if (FMath::Abs(C.DihedralEffect) > 0.001f)
         StabTorque_Local.X -= Beta_rad * C.DihedralEffect * qS_span * JetPhysics::kNmToUE;
@@ -498,9 +544,14 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
 
     if (C.AutoLevelRollStrength > 0.001f && FMath::Abs(InRoll) < 0.05f)
     {
+        // BankSin = DotProduct(Right_world, WorldUp) = Right.Z in world space.
+        // When rolled RIGHT 30°: Right.Z = -sin30 = -0.5 → BankSin < 0 → Asin < 0.
+        // Correct response: roll LEFT (-X torque) to bring right wing back up.
+        // AssistTorque.X += Asin(BankSin): += negative = -X torque = roll left ✓
+        // (Previous code used -= which added the negative value → +X → AMPLIFIED bank)
         const float BS = FMath::Clamp(
             static_cast<float>(FVector::DotProduct(Right, FVector::UpVector)), -1.f, 1.f);
-        AssistTorque_Local.X -= FMath::Asin(BS)
+        AssistTorque_Local.X += FMath::Asin(BS)
             * C.AutoLevelRollStrength * Ixx_UE * C.ControlResponseGain;
     }
 
@@ -514,7 +565,11 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
 
     if (C.CoordinatedTurnAssist > 0.001f)
     {
-        const float TYR = -Beta_rad * C.CoordinatedTurnAssist * FMath::DegreesToRadians(C.MaxYawRate);
+        // TYR = desired yaw rate to null sideslip.
+        // β < 0 (nose right of velocity) → TYR must be negative (yaw left) to correct.
+        // Previous code negated Beta_rad which made TYR positive for negative β —
+        // driving yaw in the same direction as the error (added to the spiral).
+        const float TYR = Beta_rad * C.CoordinatedTurnAssist * FMath::DegreesToRadians(C.MaxYawRate);
         AssistTorque_Local.Z += (TYR - LocalOmega.Z) * Izz_UE * C.ControlResponseGain;
     }
 
@@ -578,8 +633,7 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
     //  Accumulates with contacts/constraints. bInvalidate=false: Chaos syncs at substep end.
 
     RigidParticle->AddForce(Chaos::FVec3(TotalForce_UE), false);
-    //RigidParticle->AddTorque(Chaos::FVec3(TotalTorque_World), false);
-    RigidParticle->SetTorque(Chaos::FVec3(TotalTorque_World), false);
+    RigidParticle->AddTorque(Chaos::FVec3(TotalTorque_World), false);
 
     // ── 23. OUTPUT ────────────────────────────────────────────────────────────
 

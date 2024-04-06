@@ -5,13 +5,13 @@
 #include "CoreMinimal.h"
 #include "VehicleAnimationInstance.h"
 #include "BoneControllers/AnimNode_SkeletalControlBase.h"
-#include "JetMovementCore.h"
+#include "JetAircraftPawn.h"
 #include "JetAnimationInstance.generated.h"
 
 
-class AJetMovementCore;
+class AJetAircraftPawn;
 
-UCLASS()
+UCLASS(transient)
 class JETFLIGHT_API UJetAnimationInstance : public UVehicleAnimationInstance
 {
 	GENERATED_BODY()
@@ -27,7 +27,7 @@ public:
 	FJetAnimRates GetAnimationRates() const;
 
 	UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State", meta = (BlueprintThreadSafe))
-	AJetMovementCore* GetJetReference() const;
+	AJetAircraftPawn* GetJetReference() const;
 
 	UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State", meta = (BlueprintThreadSafe))
 	bool IsJetFlying() const;
@@ -38,7 +38,7 @@ private:
 	FJetAnimRates AnimationRates;
 
     UPROPERTY(Transient)
-    TWeakObjectPtr<AJetMovementCore> JetPawnReff;
+    TWeakObjectPtr<AJetAircraftPawn> JetPawnReff;
 
 	bool bIsJetFlying = true;
 
