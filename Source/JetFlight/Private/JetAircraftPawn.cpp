@@ -23,10 +23,28 @@ AJetAircraftPawn::AJetAircraftPawn() {
     Mesh->SetAnimInstanceClass(UJetAnimationInstance::StaticClass());
     
 #if WITH_CHAOS_VEHICLE
-    /* SETUP CHAOS WHEELED VEHICLE */
-    VehicleMovementComponent = CreateDefaultSubobject<UChaosWheeledVehicleMovementComponent>(TEXT("VehicleMovementComponent"));
-    VehicleMovementComponent->SetIsReplicated(true);
-    VehicleMovementComponent->UpdatedComponent = Mesh;
+    /* SETUP JET AIRCRAFT CONFIG COMPONENT (CHAOS WHEELED VEHICLE INCLUDED)*/
+    JetAircraftConfigComponent = CreateDefaultSubobject<UJetAircraftConfigComponent>(TEXT("Aircraft Configuration"));
+    JetAircraftConfigComponent->SetIsReplicated(true);
+    JetAircraftConfigComponent->UpdatedComponent = Mesh;
+
+    /* SET DEFAULT CHAOS CONFIGURATION VALUES */
+    JetAircraftConfigComponent->bReverseAsBrake = false;
+    JetAircraftConfigComponent->bThrottleAsBrake = false;
+    JetAircraftConfigComponent->bEnableCenterOfMassOverride = true;
+    JetAircraftConfigComponent->CenterOfMassOverride = FVector(-150.0f, 0.0f, 0.0f);
+
+    /* DISABLE CHAOS AERODYNAMICS (HANDLED BY JET FLIGHT PLUGIN) */
+    JetAircraftConfigComponent->DragCoefficient = 0.0f;
+    JetAircraftConfigComponent->DownforceCoefficient = 0.0f;
+
+    /* DISABLE SLEEP (KEEP PHYSICS ACTIVE AT ALL TIMES) */
+    JetAircraftConfigComponent->SleepThreshold = 0.0f;
+    JetAircraftConfigComponent->SleepSlopeLimit = 0.0f;
+
+    /* DISABLE MECHANICAL SIMULATION (NOT NEEDED FOR JET AIRCRAFT) */
+    JetAircraftConfigComponent->bMechanicalSimEnabled = false;
+    JetAircraftConfigComponent->TorqueControl.Enabled = false;
 #endif
 
     
@@ -66,11 +84,14 @@ void AJetAircraftPawn::PostInitializeComponents()
     if (!Solver) { PrintError("Chaos Physics Solver is null."); return; }
 
 #if WITH_CHAOS_VEHICLE
-    /* Apply Wheels Configuration & Recreate Physics */
-    if (VehicleMovementComponent) {
-        VehicleMovementComponent->WheelSetups = WheelsConfiguration;
-        VehicleMovementComponent->RecreatePhysicsState();
-    } else { PrintError("VehicleMovementComponent Is Not Valid !"); return; }
+    /* Cache base wheel classes for wheels swap after gear up*/
+    if (JetAircraftConfigComponent) {
+        BaseWheelClasses.Empty();
+        for (const FChaosWheelSetup& Setup : JetAircraftConfigComponent->WheelSetups)
+        {
+            BaseWheelClasses.Add(Setup.WheelClass);
+        }
+    } else { PrintError("JetAircraftConfigComponent Is Not Valid !"); return; }
 #endif
 
     /* Register the physics callback */
@@ -89,7 +110,7 @@ void AJetAircraftPawn::PostInitializeComponents()
     }
 
     /* Load & send initial flight configuration to physics thread */
-    SetFlightConfiguration(FlightConfiguration, true);
+    SetFlightConfiguration(JetAircraftConfigComponent->FlightConfiguration, true);
 
 }
 
@@ -104,7 +125,7 @@ void AJetAircraftPawn::BeginPlay()
 
 #if WITH_CHAOS_VEHICLE
     /* Apply Brake When Engine Is Off & User Want brake On When Engine Off */
-    const float BrakeValue = (bBrakeOnEngineOff && !PlayerInput.bEngineToggleInput) ? 1.0f : 0.0f;
+    const float BrakeValue = (JetAircraftConfigComponent->bBrakeOnEngineOff && !PlayerInput.bEngineToggleInput) ? 1.0f : 0.0f;
     GetVehicleMovementComponent()->SetBrakeInput(BrakeValue);
 #endif
     
@@ -148,16 +169,13 @@ void AJetAircraftPawn::Tick(float DeltaTime)
 
 void AJetAircraftPawn::EnableFlightWheels(bool bEnable) {
 #if WITH_CHAOS_VEHICLE
-    if (!GetVehicleMovementComponent()) return;
+    auto* VMC = GetVehicleMovementComponent();
+    if (!VMC || BaseWheelClasses.Num() != VMC->WheelSetups.Num()) return;
 
-    const int32 NumSetups = GetVehicleMovementComponent()->WheelSetups.Num();
-    if (WheelsConfiguration.Num() != NumSetups) return;
-
-    /* Swap wheel classes */
-    for (int32 i = 0; i < NumSetups; i++)
+    /* Swap wheel classes using cached original classes */
+    for (int32 i = 0; i < VMC->WheelSetups.Num(); i++)
     {
-        GetVehicleMovementComponent()->WheelSetups[i].WheelClass =
-            bEnable ? (TSubclassOf<UChaosVehicleWheel>)UFlightWheel::StaticClass() : WheelsConfiguration[i].WheelClass;
+        VMC->WheelSetups[i].WheelClass = bEnable ? (TSubclassOf<UChaosVehicleWheel>)UFlightWheel::StaticClass() : BaseWheelClasses[i];
     }
 
     RecreateJetPhysics();

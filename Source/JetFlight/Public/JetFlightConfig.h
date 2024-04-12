@@ -355,10 +355,14 @@ struct FJetFlightConfiguration
         meta = (EditCondition = "bEnableMachEffects", EditConditionHides))
     FRuntimeFloatCurve DragCurve_Mach;
 
-    /** Extra CD when speed brakes fully deployed. F-16: 0.70. */
+    /**
+     * Extra CD when speed brakes fully deployed.
+     * F-16 centerline speedbrake: ~0.25 (adds ~14× parasitic drag ratio → noticeable but gradual).
+     * 0.70 was 40× the parasitic drag — felt instant and unrealistic.
+     */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight | Drag",
         meta = (ClampMin = "0.0", ClampMax = "3.0"))
-    float AirbrakeDragCoefficient = 0.70f;
+    float AirbrakeDragCoefficient = 0.25f;
 
     /** Airbrake nose-up pitch Cm coefficient. Applied as: AirbrakePitchMoment × q × S × chord. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight | Drag",
@@ -460,36 +464,53 @@ struct FJetFlightConfiguration
     float YawMomentScale = 1.f;
 
     // =========================================================================
-    //  ANGULAR DAMPING  [1/s]
-    //  T_damp = -ω × DampRate × I_UE = [kg·cm²/s²] (Chaos torque)
+    //  AERODYNAMIC RATE DAMPING DERIVATIVES (dimensionless, all negative)
+    //
+    //  These are the physically correct way to model angular velocity damping.
+    //  Formula: T = C_rate × q × S × ref² × ω / (2V)
+    //    ref = MeanAerodynamicChord_m for pitch (Cmq)
+    //    ref = Wingspan_m for roll (Clp) and yaw (Cnr)
+    //
+    //  This approach is NUMERICALLY STABLE because:
+    //    - Zero effect at zero airspeed (no dynamic pressure)
+    //    - Scales as q/V — bounded at all speeds
+    //    - Does NOT multiply by inertia I, so no double-counting with CtrlTorque
+    //
+    //  Unlike the old DampTorque (which multiplied by I and caused the spiral),
+    //  these are aerodynamic moments, not inertia-scaled rate controllers.
+    //
+    //  Reference values (negative = stable, opposes rotation):
+    //    Cmq: pitch rate damping. F-16: -8.  Cessna 172: -12. Airliner: -20.
+    //    Clp: roll rate damping.  F-16: -0.35. Cessna: -0.45. High AR wing: -0.6.
+    //    Cnr: yaw rate damping.   F-16: -0.20. Cessna: -0.12. Delta wing: -0.10.
     // =========================================================================
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight | Damping",
-        meta = (ClampMin = "0.0", ClampMax = "50.0"))
-    float PitchDampingRate = 5.5f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight | Damping",
-        meta = (ClampMin = "0.0", ClampMax = "50.0"))
-    float RollDampingRate = 3.f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight | Damping",
-        meta = (ClampMin = "0.0", ClampMax = "50.0"))
-    float YawDampingRate = 4.5f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight | Damping")
-    bool bDampingScalesWithDynPressure = true;
-
     /**
-     * Dynamic pressure (Pa) at which DampingRate values are calibrated.
-     * The physics tick computes DampScale = q / DampingReferenceDynPressure,
-     * clamped [0.1, 3.0] — the 0.1 floor ensures minimum 10% damping at all speeds.
-     * 2000 Pa ≈ 57 m/s SSL → damping is at full rate from ~57 m/s upward.
-     * F-16 on runway at 50 m/s gets ~25% rated damping — enough to prevent spin.
+     * Pitch rate damping derivative Cmq (dimensionless, must be negative).
+     * Opposes pitch rate — the heavier the tail, the stronger the damping.
+     * F-16: -8.  Cessna 172: -12.  Large airliner: -20.
      */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight | Damping",
-        meta = (ClampMin = "100.0",
-            EditCondition = "bDampingScalesWithDynPressure", EditConditionHides))
-    float DampingReferenceDynPressure = 2000.f;
+        meta = (ClampMin = "-50.0", ClampMax = "0.0"))
+    float Cmq = -8.f;
+
+    /**
+     * Roll rate damping derivative Clp (dimensionless, must be negative).
+     * Opposes roll rate — mainly from the wings.
+     * F-16: -0.35.  Cessna 172: -0.45.  High-aspect-ratio sailplane: -0.60.
+     */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight | Damping",
+        meta = (ClampMin = "-5.0", ClampMax = "0.0"))
+    float Clp = -0.35f;
+
+    /**
+     * Yaw rate damping derivative Cnr (dimensionless, must be negative).
+     * Opposes yaw rate — mainly from the vertical tail.
+     * F-16: -0.20.  Cessna 172: -0.12.  Aircraft with large fin: -0.30.
+     */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight | Damping",
+        meta = (ClampMin = "-5.0", ClampMax = "0.0"))
+    float Cnr = -0.20f;
 
     // =========================================================================
     //  STABILITY  [per radian, dimensionless]
@@ -684,11 +705,11 @@ struct FJetFlightConfiguration
             bGLoadControlReduction = false;
             AutoLevelRollStrength = 0.6f;
             AutoLevelPitchStrength = 0.4f;
-            CoordinatedTurnAssist = 1.f;
+            CoordinatedTurnAssist = 0.2f;   // was 1.0 — caused double yaw controller spiral
             LongitudinalStaticStability = 0.3f;
             DirectionalStability = 0.5f;
             StallBehavior = EStallBehavior::None;
-            ControlResponseGain = 15.f;
+            ControlResponseGain = 8.f;    // was 15 — too fast (67ms), now 125ms
             break;
 
         case EFlightModel::SemiRealistic:
@@ -704,8 +725,8 @@ struct FJetFlightConfiguration
             CoordinatedTurnAssist = 0.f;
             LongitudinalStaticStability = -0.1f;
             DirectionalStability = 0.1f;
-            StallBehavior = EStallBehavior::SoftDrop;  // safe default, no spiral
-            ControlResponseGain = 8.f;
+            StallBehavior = EStallBehavior::SoftDrop;
+            ControlResponseGain = 4.f;    // was 8 — now 250ms response (more natural)
             break;
 
         case EFlightModel::Realistic:
@@ -722,7 +743,7 @@ struct FJetFlightConfiguration
             LongitudinalStaticStability = -0.1f;
             DirectionalStability = 0.1f;
             StallBehavior = EStallBehavior::SpinEntry;
-            ControlResponseGain = 5.f;
+            ControlResponseGain = 2.f;    // was 5 — now 500ms response (F-16 FBW realistic)
             break;
         }
     }

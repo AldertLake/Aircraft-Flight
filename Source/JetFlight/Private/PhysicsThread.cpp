@@ -102,6 +102,15 @@ void AJetAircraftPawn::ReceiveDataFromPhysicsThread()
     }
 }
 
+void FPhysicsJetAsync::OnPhysicsObjectUnregistered_Internal(Chaos::FConstPhysicsObjectHandle InPhysicsObject)
+{
+    if (PhysicsObject == InPhysicsObject)
+    {
+        PhysicsObject = nullptr;
+        RigidParticle = nullptr;
+    }
+}
+
 void FPhysicsJetAsync::OnPostInitialize_Internal()
 {
     if (!PhysicsObject) return;
@@ -129,7 +138,7 @@ void FPhysicsJetAsync::OnPostInitialize_Internal()
     // Disable linear ether drag — we model all drag via DragForce_UE.
     RigidParticle->SetLinearEtherDrag(0.f);
 
-    // Disable angular ether drag — we model all damping via DampTorque_Local.
+    // Disable angular ether drag — we do NOT use a separate damping torque — control torque already damps ω.
     RigidParticle->SetAngularEtherDrag(0.f);
 
     // Read configuration from the async input buffer to sync inertia and speed cap.
@@ -152,15 +161,6 @@ void FPhysicsJetAsync::OnPostInitialize_Internal()
 
         const FCR MaxCms = static_cast<FCR>(Cfg.VNE_Speed * JetPhysics::kMToCm * 4.f);
         RigidParticle->SetMaxLinearSpeedSq(MaxCms * MaxCms);
-    }
-}
-
-void FPhysicsJetAsync::OnPhysicsObjectUnregistered_Internal(Chaos::FConstPhysicsObjectHandle InPhysicsObject)
-{
-    if (PhysicsObject == InPhysicsObject)
-    {
-        PhysicsObject = nullptr;
-        RigidParticle = nullptr;
     }
 }
 
@@ -457,10 +457,20 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
     }
 
     // ── 14. CONTROL TORQUES ───────────────────────────────────────────────────
-    //  I_chaos = I_config (set in OnPostInitialize_Internal).
-    //  α = ω_error × Gain (tick-rate independent, τ = 1/Gain).
-    //  TV: torque = Thrust × θ_TV × TailArm (sin ≈ θ for small angles).
-    //  Roll: never TV — ailerons always provide full roll authority.
+    //
+    //  CtrlTorque = (DesiredRate - ω) × I × Gain
+    //
+    //  When DesiredRate = 0 (no input), this becomes:
+    //    CtrlTorque = -ω × I × Gain
+    //  After Chaos integration: ω_new = ω × (1 - Gain × dt)
+    //  This IS the angular damping. Gain IS the damping rate [1/s].
+    //  τ = 1/Gain (e.g. Gain=8 → τ=125 ms to damp out a rotation).
+    //
+    //  Per-axis feel is controlled by PitchMomentScale / RollMomentScale / YawMomentScale.
+    //  A separate DampTorque term is architecturally wrong here because it would double
+    //  the effective damping gain, potentially pushing (Gain + DampRate) × dt > 1,
+    //  which flips the sign of ω every substep → numerical oscillation / spiral.
+    //  The control torque is the ONLY angular damping source.
 
     const float Ixx_UE = C.MomentOfInertia_Roll * JetPhysics::kMoItoUE;
     const float Iyy_UE = C.MomentOfInertia_Pitch * JetPhysics::kMoItoUE;
@@ -484,30 +494,32 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
     CtrlTorque_Local.Z = (DesiredYaw - LocalOmega.Z) * Izz_UE * C.ControlResponseGain * C.YawMomentScale
         * (1.f - TVBlend) + TVYawTq;
 
-    // ── 15. AERODYNAMIC DAMPING ───────────────────────────────────────────────
+    // ── 15. AERODYNAMIC RATE DAMPING  (Cmq / Clp / Cnr) ─────────────────────
     //
-    //  T_damp = -ω [rad/s] × DampRate [1/s] × I_UE [kg·cm²] = [kg·cm²/s²]  ✓
-    //  Chaos AngularEtherDrag DISABLED → sole angular damping source.
+    //  T = C_rate × q × S × ref² × ω / (2V)
     //
-    //  FIX: DampScale floor at 0.1f.
-    //  Without this, at runway roll speeds (20–50 m/s) DampScale → near zero:
-    //    20 m/s: q = 245 Pa / DampRef = 2000 Pa → DampScale = 0.12  (OK with floor)
-    //     5 m/s: q =  15 Pa / DampRef = 2000 Pa → DampScale = 0.007 (catastrophic without floor)
-    //  Zero damping means any angular impulse from ground contacts accumulates
-    //  unchecked → uncontrolled spin before the pilot can react.
-    //  Floor of 0.1 gives 10% of rated damping at all speeds — enough to prevent
-    //  runaway rotation on the ground while remaining physically plausible.
+    //  This is the PHYSICALLY CORRECT angular damping from aerodynamics:
+    //    Cmq:  pitch rate damping from horizontal tail sweeping through air.
+    //    Clp:  roll rate damping from differential drag on advancing/retreating wing.
+    //    Cnr:  yaw rate damping from vertical tail.
+    //
+    //  Unlike the old DampTorque (which multiplied by I and double-counted the
+    //  P-controller gain causing numerical instability), this scales as q/V:
+    //    - Zero at zero airspeed → no phantom damping at rest
+    //    - Grows with airspeed → heavy controls at high speed (realistic)
+    //    - Numerically stable: effective rate << 1/dt at all speeds
+    //
+    //  All derivatives must be negative (stable convention — opposes rotation).
 
-    const float DampScale = C.bDampingScalesWithDynPressure
-        ? FMath::Max(FMath::Clamp(q / FMath::Max(C.DampingReferenceDynPressure, 1.f), 0.f, 3.f), 0.1f)
-        : 1.f;
+    const float inv2V = bMoving ? 0.5f / Airspeed : 0.f;
 
-    const FVector DampTorque_Local(
-        -LocalOmega.X * C.RollDampingRate * DampScale * Ixx_UE,
-        -LocalOmega.Y * C.PitchDampingRate * DampScale * Iyy_UE,
-        -LocalOmega.Z * C.YawDampingRate * DampScale * Izz_UE);
-
-    // ── 16. STABILITY MOMENTS ─────────────────────────────────────────────────
+    // Multiply by kNmToUE to convert N·m → Chaos torque units (kg·cm²/s²).
+    // Note: these are NOT multiplied by I — that is intentional.
+    // The Chaos integrator divides by I internally: ω += InvI × τ × dt.
+    const FVector AeroDampTorque_Local(
+        C.Clp * q * C.WingArea * C.Wingspan_m * C.Wingspan_m * LocalOmega.X * inv2V * JetPhysics::kNmToUE,
+        C.Cmq * q * C.WingArea * C.MeanAerodynamicChord_m * C.MeanAerodynamicChord_m * LocalOmega.Y * inv2V * JetPhysics::kNmToUE,
+        C.Cnr * q * C.WingArea * C.Wingspan_m * C.Wingspan_m * LocalOmega.Z * inv2V * JetPhysics::kNmToUE);
 
     const float TrimAoA_rad = FMath::DegreesToRadians(C.TrimAoA_Degrees);
     FVector StabTorque_Local = FVector::ZeroVector;
@@ -538,7 +550,7 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         StabTorque_Local.X += CR * Ixx_UE * C.ControlResponseGain;
     }
 
-    // ── 17. STABILITY ASSISTS ─────────────────────────────────────────────────
+    // ── 16. STABILITY ASSISTS ─────────────────────────────────────────────────
 
     FVector AssistTorque_Local = FVector::ZeroVector;
 
@@ -566,21 +578,25 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
     if (C.CoordinatedTurnAssist > 0.001f)
     {
         // TYR = desired yaw rate to null sideslip.
-        // β < 0 (nose right of velocity) → TYR must be negative (yaw left) to correct.
-        // Previous code negated Beta_rad which made TYR positive for negative β —
-        // driving yaw in the same direction as the error (added to the spiral).
+        // Uses a fixed small gain (not ControlResponseGain) to avoid the
+        // double-yaw-controller problem: CtrlTorque already drives ω_z toward
+        // DesiredYaw. Using ControlResponseGain here would make the combined
+        // effective damping rate 2×Gain — at Gain=8 this is safe, but in Arcade
+        // mode (previously Gain=15) it caused the spiral.
+        // Fixed gain of 1.5 /s gives a 670ms washout — noticeable but gentle.
+        constexpr float kCoordGain = 1.5f;
         const float TYR = Beta_rad * C.CoordinatedTurnAssist * FMath::DegreesToRadians(C.MaxYawRate);
-        AssistTorque_Local.Z += (TYR - LocalOmega.Z) * Izz_UE * C.ControlResponseGain;
+        AssistTorque_Local.Z += (TYR - LocalOmega.Z) * Izz_UE * kCoordGain;
     }
 
-    // ── 18. AIRBRAKE + FLAP PITCH MOMENTS ────────────────────────────────────
+    // ── 17. AIRBRAKE + FLAP PITCH MOMENTS ────────────────────────────────────
     //  Airbrake: nose-up (+Y). Flap: nose-down (-Y). Both use qS_chord (Cm scale).
 
     const FVector AirbrakeFlapTorque_Local(0.f,
         (InAirbrake * C.AirbrakePitchMoment - InFlap * C.FlapCm_Max) * qS_chord * JetPhysics::kNmToUE,
         0.f);
 
-    // ── 19. STALL TORQUES ─────────────────────────────────────────────────────
+    // ── 18. STALL TORQUES ─────────────────────────────────────────────────────
 
     BuffetRollPhase = FMath::Fmod(BuffetRollPhase + C.StallBuffetRollFrequency * JetPhysics::kTwoPi * Dt, JetPhysics::kTwoPi);
     BuffetPitchPhase = FMath::Fmod(BuffetPitchPhase + C.StallBuffetPitchFrequency * JetPhysics::kTwoPi * Dt, JetPhysics::kTwoPi);
@@ -602,13 +618,13 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         }
     }
 
-    // ── 20. TOTAL TORQUE → WORLD SPACE ───────────────────────────────────────
+    // ── 19. TOTAL TORQUE → WORLD SPACE ───────────────────────────────────────
 
     const FVector TotalTorque_World = Q.RotateVector(
-        CtrlTorque_Local + DampTorque_Local + StabTorque_Local
+        CtrlTorque_Local + AeroDampTorque_Local + StabTorque_Local
         + AssistTorque_Local + AirbrakeFlapTorque_Local + StallTorque_Local);
 
-    // ── 21. TOTAL FORCE + SIGNED STRUCTURAL CLAMP ────────────────────────────
+    // ── 20. TOTAL FORCE + SIGNED STRUCTURAL CLAMP ────────────────────────────
     //  Aero forces clamped on the axial axis only (gravity excluded).
     //  Consistent with GForce_Axial which also excludes gravity.
 
@@ -628,14 +644,14 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
 
     const FVector TotalForce_UE = AeroOnly_UE + GravForce_UE;
 
-    // ── 22. APPLY TO RIGID PARTICLE ───────────────────────────────────────────
+    // ── 21. APPLY TO RIGID PARTICLE ───────────────────────────────────────────
     //  AddForce / AddTorque — UE5.6 Chaos additive API.
     //  Accumulates with contacts/constraints. bInvalidate=false: Chaos syncs at substep end.
 
     RigidParticle->AddForce(Chaos::FVec3(TotalForce_UE), false);
     RigidParticle->AddTorque(Chaos::FVec3(TotalTorque_World), false);
 
-    // ── 23. OUTPUT ────────────────────────────────────────────────────────────
+    // ── 22. OUTPUT ────────────────────────────────────────────────────────────
 
     Out.CurrentThrottle = CurrentThrottle;
     Out.Airspeed_ms = Airspeed;

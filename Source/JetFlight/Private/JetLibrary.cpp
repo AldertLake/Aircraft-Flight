@@ -142,14 +142,14 @@ void AJetAircraftPawn::DrawJetDebugUI()
 #endif
 }
 
-UChaosWheeledVehicleMovementComponent* AJetAircraftPawn::GetVehicleMovementComponent() const
+UJetAircraftConfigComponent* AJetAircraftPawn::GetVehicleMovementComponent() const
 {
-    if (VehicleMovementComponent)
+    if (JetAircraftConfigComponent)
     {
-        return VehicleMovementComponent;
+        return JetAircraftConfigComponent;
     }
 
-    const_cast<AJetAircraftPawn*>(this)->PrintError(TEXT("VehicleMovementComponent Is Not Valid !"));
+    const_cast<AJetAircraftPawn*>(this)->PrintError(TEXT("JetAircraftConfigComponent Is Not Valid !"));
     return nullptr;
 }
 
@@ -188,14 +188,17 @@ FJetAnimRates AJetAircraftPawn::GetJetCurrentAnimationRates() const
 }
 
 UJetAnimConfig* AJetAircraftPawn::GetJetAnimationConfiguration() const {
-    return AnimationConfiguration;
+    return GetVehicleMovementComponent() ? GetVehicleMovementComponent()->AnimationConfiguration : nullptr;
 }
 
 UJetFlightConfig* AJetAircraftPawn::GetFlightConfiguration() const
 {
-    if (FlightConfiguration)
+    if (auto* VMC = GetVehicleMovementComponent())
     {
-        return FlightConfiguration;
+        if (VMC->FlightConfiguration)
+        {
+            return VMC->FlightConfiguration;
+        }
     }
 
     const_cast<AJetAircraftPawn*>(this)->PrintError(TEXT("FlightConfiguration Asset Is Not Valid !"));
@@ -207,8 +210,11 @@ void AJetAircraftPawn::SetFlightConfiguration(UJetFlightConfig* Configuration, b
 {
     if (Configuration)
     {
-        FlightConfiguration = Configuration;
-        CachedFlightConfiguration = FlightConfiguration->FlightConfiguration;
+        if (auto* VMC = GetVehicleMovementComponent())
+        {
+            VMC->FlightConfiguration = Configuration;
+        }
+        CachedFlightConfiguration = Configuration->FlightConfiguration;
         
         if (bPhysicsThread)
         {
@@ -269,7 +275,8 @@ void AJetAircraftPawn::RecreateJetPhysics() {
     }
 
     //Re-push the current flight configuration to the physics thread
-    SetFlightConfiguration(FlightConfiguration, true);
+    UJetFlightConfig* CurrentConfig = GetVehicleMovementComponent() ? GetVehicleMovementComponent()->FlightConfiguration : nullptr;
+    SetFlightConfiguration(CurrentConfig, true);
 }
 
 FJetAnimRates AJetAircraftPawn::GetJetLocalAnimationRates() const {
