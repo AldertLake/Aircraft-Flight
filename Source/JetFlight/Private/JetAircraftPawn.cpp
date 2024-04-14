@@ -128,6 +128,8 @@ void AJetAircraftPawn::BeginPlay()
     const float BrakeValue = (JetAircraftConfigComponent->bBrakeOnEngineOff && !PlayerInput.bEngineToggleInput) ? 1.0f : 0.0f;
     GetVehicleMovementComponent()->SetBrakeInput(BrakeValue);
 #endif
+
+    if (!PhysicsJetAsync) { PrintError("PhysicsJetAsync is null at BeginPlay!"); }
     
 }
 
@@ -188,15 +190,16 @@ void AJetAircraftPawn::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
     if (PhysicsJetAsync)
     {
-        const UWorld* World = GetWorld();
-        FPhysScene* PhysScene = World ? World->GetPhysicsScene() : nullptr;
-        auto* Solver = PhysScene ? PhysScene->GetSolver() : nullptr;
-
-        if (Solver)
+        if (UWorld* World = GetWorld())
         {
-            Solver->UnregisterAndFreeSimCallbackObject_External(PhysicsJetAsync);
+            if (FPhysScene* PhysScene = World->GetPhysicsScene())
+            {
+                if (auto* Solver = PhysScene->GetSolver())
+                {
+                    Solver->UnregisterAndFreeSimCallbackObject_External(PhysicsJetAsync);
+                }
+            }
         }
-
         PhysicsJetAsync = nullptr;
     }
 

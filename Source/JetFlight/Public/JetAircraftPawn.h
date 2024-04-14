@@ -37,31 +37,30 @@
 struct FJetAsyncInput : public Chaos::FSimCallbackInput {
 
 
+    /**
+     * Reset is called by Chaos before returning the producer buffer to the game thread.
+     * We intentionally do NOT reset Configuration here — see class comment above.
+     */
+    void Reset()
+    {
+        PlayerInput  = FJetPlayerInput{};
+        DynamicData  = FJetDynamics{};
+        // Configuration is preserved — sent once, valid until UpdateFlightConfiguration().
+    }
+ 
     /** Pilot axes and switches. Written every AsyncPhysicsTick. */
     FJetPlayerInput PlayerInput;
-
+ 
     /** World-sensed runtime state. Written every AsyncPhysicsTick. */
     FJetDynamics DynamicData;
-
+ 
     /**
      * Aircraft configuration.
      * Written once in PostInitializeComponents().
-     * Updated manually via AJetAircraftPawn::UpdateFlightConfiguration().
+     * Updated manually via AJetMovementCore::UpdateFlightConfiguration().
      * NOT reset in Reset() — persists across Chaos buffer swaps.
      */
     FJetFlightConfiguration Configuration;
-
-
-    /**
- * Reset is called by Chaos before returning the producer buffer to the game thread.
- * We intentionally do NOT reset Configuration here — see class comment above.
- */
-    void Reset()
-    {
-        PlayerInput = FJetPlayerInput{};
-        DynamicData = FJetDynamics{};
-        // Configuration is preserved — sent once, valid until UpdateFlightConfiguration().
-    }
 
 
 };
@@ -69,12 +68,12 @@ struct FJetAsyncInput : public Chaos::FSimCallbackInput {
 /* Data sent from the physics thread to the game thread */
 struct FJetAsyncOutput : public Chaos::FSimCallbackOutput {
 
-    FFlightOutput FlightDataOutput;
-
     void Reset()
     {
         FlightDataOutput = FFlightOutput{};
     }
+ 
+    FFlightOutput FlightDataOutput;
 
 };
 
@@ -114,7 +113,6 @@ public:
 
 
     Chaos::FConstPhysicsObjectHandle PhysicsObject = nullptr; // filled in game thread in PostInitializeComponents Btw
-    Chaos::FPBDRigidParticleHandle* RigidParticle = nullptr;
 
 
     // =========================================================================
@@ -139,54 +137,37 @@ public:
     /** Main physics tick — applies all aerodynamic forces and torques. */
     virtual void OnPreSimulate_Internal() override;
 
+    /** Accessor for the particle handle — safe to call from external threads (External suffix). */
+    Chaos::FPBDRigidParticleHandle* GetRigidParticle_External() const { return RigidParticle; }
+
 private:
-    // =========================================================================
-    //  Physics-thread-only state
-    //  Never read from the game thread. Export via FFlightOutput.
-    // =========================================================================
 
     /** Handle to the Chaos rigid particle being simulated. Acquired in OnPostInitialize_Internal(). */
-    //Chaos::FPBDRigidParticleHandle* RigidParticle = nullptr;
-
+    Chaos::FPBDRigidParticleHandle* RigidParticle = nullptr;
+ 
     /** Spooled throttle, lags toward ThrottleInput at ThrottleSpoolRate [1/s]. */
     float CurrentThrottle = 0.f;
-
+ 
     /** Smoothed stall intensity [0, 1]. Drives FFlightOutput::StallIntensity. */
     float CurrentStallIntensity = 0.f;
-
+ 
     /**
      * Continuous phase accumulators [0, 2π) for stall buffet oscillation.
      * Incremented each substep by 2π × freq × Dt, wrapped at 2π.
      * Wrapping at 2π is always an exact oscillation period — no discontinuity.
      */
-    float BuffetRollPhase = 0.f;
+    float BuffetRollPhase  = 0.f;
     float BuffetPitchPhase = 0.f;
 
-    // =========================================================================
-    //  Game-thread accessors
-    // =========================================================================
 
-    /**
-     * Returns the rigid particle pointer for use in game-thread commands
-     * (e.g. Solver::EnqueueCommandImmediate in UpdateFlightConfiguration).
-     * The pointer is set on the physics thread in OnPostInitialize_Internal.
-     * Read on the game thread is safe ONLY when the physics thread is not
-     * simultaneously writing it — i.e. after the first substep completes.
-     * Used exclusively in UpdateFlightConfiguration to pass the pointer into
-     * a physics-thread lambda; the lambda itself runs on the physics thread.
-     */
-    Chaos::FPBDRigidParticleHandle* GetRigidParticle_External() const { return RigidParticle; }
-
+ 
     float ComputeAirDensity(float AltM, float RhoSeaLevel) const;
     float ShapeInput(float Input, float Exponent) const;
     float ComputeStallFactor(float AoADeg, float OnsetDeg,
-        float FullDeg, float RetainFraction) const;
+                             float FullDeg, float RetainFraction) const;
     float ComputeAxisAuthority(const FRuntimeFloatCurve& Curve, float Airspeed,
-        float DynPressure, float RefDynPressure,
-        float SpeedFactor) const;
-
-
-
+                               float DynPressure, float RefDynPressure,
+                               float SpeedFactor) const;
 
 };
 
@@ -268,6 +249,7 @@ private:
 
     /** Refference to aircraft animation instance */
     UPROPERTY() TObjectPtr<UJetAnimationInstance> JetAnimationInstance;
+
 
 
 
@@ -473,6 +455,7 @@ protected:
 
 
 
+    
 
 
 
