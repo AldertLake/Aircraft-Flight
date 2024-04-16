@@ -172,7 +172,7 @@ private:
 };
 
 
-UCLASS(HideCategories = ("Setup", "MechanicalSetup", "Vehicle", "Velocity", "AerofoilSetup", "ThrusterSetup", "ArcadeControl", "VehicleInput", "NavMovement", "MovementComponent", "Sockets"))
+UCLASS(HideCategories = ("Setup", "MechanicalSetup", "Vehicle", "Velocity", "AerofoilSetup", "ThrusterSetup", "ArcadeControl", "VehicleInput", "NavMovement", "MovementComponent", "VehicleSetup"))
 class JETFLIGHT_API UJetAircraftConfigComponent : public UChaosWheeledVehicleMovementComponent
 {
     GENERATED_BODY()
@@ -180,35 +180,51 @@ class JETFLIGHT_API UJetAircraftConfigComponent : public UChaosWheeledVehicleMov
 public:
 
     /** Run and calculate physics directly inside the physics thread for highest accuracy and performance. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Flight Physics Configuration", meta = (EditCondition = "false", DisplayPriority = "0"))
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aircraft Physics Settings", meta = (DisplayName = "Enable Async Physics Thread", EditCondition = "false", DisplayPriority = "0"))
     bool bEnablePhysicsThread = true;
 
     /** Main aircraft flight configuration asset. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Variable|Mesh|Flight Physics")
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Flight Configuration Asset", meta = (DisplayName = "Flight Configuration Asset", DisplayPriority = "1"))
     TObjectPtr<UJetFlightConfig> FlightConfiguration;
 
+    /** Overall mass of the aircraft in kg. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aircraft Physics Settings", meta = (DisplayName = "Aircraft Mass (kg)", DisplayPriority = "2"))
+    float AircraftMass = 1500.0f;
+
+    /** If true, overrides the automatically calculated center of mass with the CenterOfMass vector. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aircraft Physics Settings", meta = (DisplayName = "Override Center of Mass", InlineEditConditionToggle, DisplayPriority = "3"))
+    bool bOverrideCOM = false;
+
+    /** Custom center of mass location relative to the root component. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aircraft Physics Settings", meta = (DisplayName = "Center of Mass Offset", EditCondition = "bOverrideCOM", DisplayPriority = "4"))
+    FVector CenterOfMass = FVector::ZeroVector;
+
+    /** Scales the calculated inertia tensor of the aircraft. Values > 1 make rotation more sluggish. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aircraft Physics Settings", meta = (DisplayName = "Inertia Tensor Scale", DisplayPriority = "5"))
+    FVector InertiaScale = FVector(1.0f, 1.0f, 1.0f);
+
     /** If true, automatically applies brakes when the engine is off. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Variable|Mesh|Chaos Wheels Properties")
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Vehicle Ground Mechanics", meta = (DisplayName = "Brake When Engine Off", DisplayPriority = "6"))
     bool bBrakeOnEngineOff = true;
 
     /** Send animation rates to the animation instance (eg. engine rotation, Roll, Yaw, Pitch Rates, etc) */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Variable|Animation", meta = (DisplayName = "Send Animation Rates To Instance"))
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation Integration", meta = (DisplayName = "Send Animation Rates To Instance", DisplayPriority = "7"))
     bool bSendAnimationRatesToInstance = true;
 
     /** Enable built-in jet animation logic for this aircraft. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Variable|Animation", meta = (DisplayName = "Enable Jet Animation Configuration", EditCondition = "bSendAnimationRatesToInstance"))
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation Integration", meta = (DisplayName = "Enable Jet Animation Logic", EditCondition = "bSendAnimationRatesToInstance", DisplayPriority = "8"))
     bool bEnableJetAnimationConfiguration = false;
 
     /** Animation configuration asset used by the jet animation system. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Variable|Animation", meta = (EditCondition = "bSendAnimationRatesToInstance && bEnableJetAnimationConfiguration"))
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation Integration", meta = (DisplayName = "Animation Configuration Asset", EditCondition = "bSendAnimationRatesToInstance && bEnableJetAnimationConfiguration", DisplayPriority = "9"))
     TObjectPtr<UJetAnimConfig> AnimationConfiguration = nullptr;
 
     /** Enable this if the aircraft uses a turbofan or propeller engine. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Variable|Animation", meta = (EditCondition = "bSendAnimationRatesToInstance && bEnableJetAnimationConfiguration"))
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation Integration", meta = (DisplayName = "Has Turbofan/Propeller Engine", EditCondition = "bSendAnimationRatesToInstance && bEnableJetAnimationConfiguration", DisplayPriority = "10"))
     bool bHasTurbofanEngine = false;
 
     /** Minimum turbofan rotation rate when throttle is zero but engine is running. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Variable|Animation", meta = (EditCondition = "bSendAnimationRatesToInstance && bEnableJetAnimationConfiguration && bHasTurbofanEngine", ClampMin = "0.0", ClampMax = "1.0", UIMin = "0.0", UIMax = "1.0"))
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation Integration", meta = (DisplayName = "Turbofan Idle Rate", EditCondition = "bSendAnimationRatesToInstance && bEnableJetAnimationConfiguration && bHasTurbofanEngine", ClampMin = "0.0", ClampMax = "1.0", UIMin = "0.0", UIMax = "1.0", DisplayPriority = "11"))
     float TurbofanIdleRate = 0.2f;
 
 };

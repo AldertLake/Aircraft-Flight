@@ -73,6 +73,9 @@ void UJetFlightConfig::PostEditChangeProperty(FPropertyChangedEvent& PropertyCha
 {
     Super::PostEditChangeProperty(PropertyChangedEvent);
 
-    FlightConfiguration.ApplyFlightModelPreset();
+    if (PropertyChangedEvent.GetPropertyName() == GET_MEMBER_NAME_CHECKED(FJetFlightConfiguration, FlightModel))
+    {
+        FlightConfiguration.ApplyFlightModelPreset();
+    }
 }
 #endif
