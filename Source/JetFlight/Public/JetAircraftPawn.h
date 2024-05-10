@@ -43,17 +43,17 @@ struct FJetAsyncInput : public Chaos::FSimCallbackInput {
      */
     void Reset()
     {
-        PlayerInput  = FJetPlayerInput{};
-        DynamicData  = FJetDynamics{};
+        PlayerInput = FJetPlayerInput{};
+        DynamicData = FJetDynamics{};
         // Configuration is preserved — sent once, valid until UpdateFlightConfiguration().
     }
- 
+
     /** Pilot axes and switches. Written every AsyncPhysicsTick. */
     FJetPlayerInput PlayerInput;
- 
+
     /** World-sensed runtime state. Written every AsyncPhysicsTick. */
     FJetDynamics DynamicData;
- 
+
     /**
      * Aircraft configuration.
      * Written once in PostInitializeComponents().
@@ -61,6 +61,7 @@ struct FJetAsyncInput : public Chaos::FSimCallbackInput {
      * NOT reset in Reset() — persists across Chaos buffer swaps.
      */
     FJetFlightConfiguration Configuration;
+
 
 
 };
@@ -72,8 +73,9 @@ struct FJetAsyncOutput : public Chaos::FSimCallbackOutput {
     {
         FlightDataOutput = FFlightOutput{};
     }
- 
+
     FFlightOutput FlightDataOutput;
+
 
 };
 
@@ -147,17 +149,18 @@ private:
  
     /** Spooled throttle, lags toward ThrottleInput at ThrottleSpoolRate [1/s]. */
     float CurrentThrottle = 0.f;
- 
+
     /** Smoothed stall intensity [0, 1]. Drives FFlightOutput::StallIntensity. */
     float CurrentStallIntensity = 0.f;
- 
+
     /**
      * Continuous phase accumulators [0, 2π) for stall buffet oscillation.
      * Incremented each substep by 2π × freq × Dt, wrapped at 2π.
      * Wrapping at 2π is always an exact oscillation period — no discontinuity.
      */
-    float BuffetRollPhase  = 0.f;
+    float BuffetRollPhase = 0.f;
     float BuffetPitchPhase = 0.f;
+
 
 
  
@@ -267,7 +270,7 @@ private:
     UPROPERTY() TObjectPtr<UJetAnimationInstance> JetAnimationInstance;
 
 
-
+    
 
     // JET AIRCRAFT DATA VARIABLES //
 
