@@ -139,6 +139,9 @@ public:
     /** Main physics tick — applies all aerodynamic forces and torques. */
     virtual void OnPreSimulate_Internal() override;
 
+    /** Syncs Chaos body properties that depend on the active flight configuration. Physics thread only. */
+    static void SyncRigidParticleFlightConfiguration(Chaos::FPBDRigidParticleHandle* Particle, const FJetFlightConfiguration& Configuration);
+
     /** Accessor for the particle handle — safe to call from external threads (External suffix). */
     Chaos::FPBDRigidParticleHandle* GetRigidParticle_External() const { return RigidParticle; }
 
@@ -181,6 +184,8 @@ class JETFLIGHT_API UJetAircraftConfigComponent : public UChaosWheeledVehicleMov
     GENERATED_BODY()
 
 public:
+
+    UJetAircraftConfigComponent();
 
     /** Run and calculate physics directly inside the physics thread for highest accuracy and performance. */
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aircraft Physics Settings", meta = (DisplayName = "Enable Async Physics Thread", EditCondition = "false", DisplayPriority = "0"))
@@ -230,10 +235,22 @@ public:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation Integration", meta = (DisplayName = "Turbofan Idle Rate", EditCondition = "bSendAnimationRatesToInstance && bEnableJetAnimationConfiguration && bHasTurbofanEngine", ClampMin = "0.0", ClampMax = "1.0", UIMin = "0.0", UIMax = "1.0", DisplayPriority = "11"))
     float TurbofanIdleRate = 0.2f;
 
+#if WITH_EDITOR
+    virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
+#endif
+
+    virtual void OnCreatePhysicsState() override;
+
+private:
+
+    /** Copies the JetFlight-facing vehicle setup properties into the inherited Chaos vehicle fields. */
+    void SyncChaosVehicleSetup();
+
 };
 
  
 class UJetAnimationInstance;
+struct FPropertyChangedEvent;
 //class UJetAnimConfig;
 //class UJetAircraftConfigComponent;
 //class UChaosVehicleWheel;
@@ -273,9 +290,6 @@ private:
     
 
     // JET AIRCRAFT DATA VARIABLES //
-
-    /* Filled by flight config asset & include the flight config used by physics thread. */
-    UPROPERTY() FJetFlightConfiguration CachedFlightConfiguration;
 
     /* Player main inputs structure fully replicated & filled by input functions. */
     UPROPERTY(Replicated) FJetPlayerInput PlayerInput;
@@ -343,7 +357,7 @@ public:
     UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
     UJetFlightConfig* GetFlightConfiguration() const;
 
-    /** Sets the active flight configuration asset and updates cached data. */
+    /** Sets the active flight configuration asset and syncs the resolved config to physics. */
     UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|State")
     void SetFlightConfiguration(UJetFlightConfig* Configuration, bool bPhysicsThread = true);
 
@@ -676,63 +690,6 @@ protected:
 
 
 
-
-
-
-
-
-    //--------------------------------------------------------------------------
-    //                           Networking mode
-    //--------------------------------------------------------------------------
-
-    /** If false, jet runs fully local physics (no custom replication logic used). */
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking")
-    bool bFlightJetReplication = true;
-
-    /** Networking simulation mode. */
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Replicated, Category = "Networking")
-    EJetNetSimMode FlightJetRepMode = EJetNetSimMode::ServerAuthoritative;
-
-    /** How many times per second the owning client sends state to server (ClientAuthoritative only). */
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking", meta = (ClampMin = "1.0", ClampMax = "120.0", UIMin = "5.0", UIMax = "60.0"))
-    float ClientStateSendRateHz = 30.0f;
-
-
-
-    UPROPERTY(Replicated) FJetRepState ReplicationState;
-
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") bool bSyncLinearVelocity = true; //
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") bool bSyncAngularVelocity = true; //
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") bool bSyncPawnLocation = true; //
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") bool bSyncPawnRotation = true; //
-
-
-
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") bool bPositionReconciliation = false; //
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") float LocationErrorThreshold = 100.f;
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") float RotationErrorThreshold = 5.f;
-
-
-     
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") bool bInterpolatePawnRotation = true; //
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") bool bInterpolatePawnLocation = true; //
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") bool bInterpolateLinearVelocity = true; //
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") bool bInterpolateAngularVelocity = true; //
-
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") float LinearVelocityInterpSpeed = 3.f; //
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") float AngularVelocityInterpSpeed = 3.f; //
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") float LocationInterpSpeed = 5.f;  //
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Networking") float RotationInterpSpeed = 5.f;  //
-
-
-    void ApplySimulatedJetState(float DeltaTime, FJetRepState State); //
-
-    FJetRepState GetSimulatedJetState() const;
-    bool IsLocationErrorExceeded();
-    bool IsRotationErrorExceeded();
 
 
 

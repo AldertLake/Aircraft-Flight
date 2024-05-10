@@ -214,59 +214,46 @@ void AJetAircraftPawn::SetFlightConfiguration(UJetFlightConfig* Configuration, b
 {
     if (Configuration)
     {
-        if (auto* VMC = GetVehicleMovementComponent())
+        auto* VMC = GetVehicleMovementComponent();
+        if (!VMC)
         {
-            VMC->FlightConfiguration = Configuration;
+            return;
         }
-        CachedFlightConfiguration = Configuration->FlightConfiguration;
-        
-        if (bPhysicsThread)
+
+        // Keep the component's asset reference in sync with the runtime setter.
+        VMC->FlightConfiguration = Configuration;
+
+        FJetFlightConfiguration ResolvedConfiguration = Configuration->FlightConfiguration;
+        ResolvedConfiguration.ApplyFlightModelPreset();
+
+        if (!bPhysicsThread)
         {
-            if (!PhysicsJetAsync) 
-            {
-                PrintError(TEXT("Physics Thread Is Undefined/Expired, Maybe you did recreat physics without updating refference."));
-                return;
-            }
+            return;
+        }
 
-            CachedFlightConfiguration.ApplyFlightModelPreset();
+        if (!PhysicsJetAsync) 
+        {
+            PrintError(TEXT("Physics Thread Is Undefined/Expired, Maybe you did recreat physics without updating refference."));
+            return;
+        }
 
-            if (auto* AsyncInput = PhysicsJetAsync->GetProducerInputData_External())
-            {
-                AsyncInput->Configuration = CachedFlightConfiguration;
-            }
+        if (auto* AsyncInput = PhysicsJetAsync->GetProducerInputData_External())
+        {
+            AsyncInput->Configuration = ResolvedConfiguration;
+        }
 
-            // Re-sync the Chaos particle's inertia tensor and max speed cap.
-            // OnPostInitialize_Internal only runs once (at registration) so it won't
-            // automatically pick up a new MoI or VNE from an aircraft swap at runtime.
-            // We call SetI/SetInvI/SetMaxLinearSpeedSq on the physics thread directly
-            // by posting a lambda to the physics scene's command queue.
-            if (UWorld* World = GetWorld())
+        // Re-sync the Chaos particle state that depends on the active configuration.
+        if (UWorld* World = GetWorld())
+        {
+            if (FPhysScene* PhysScene = World->GetPhysicsScene())
             {
-                if (FPhysScene* PhysScene = World->GetPhysicsScene())
+                if (Chaos::FPhysicsSolver* Solver = PhysScene->GetSolver())
                 {
-                    if (Chaos::FPhysicsSolver* Solver = PhysScene->GetSolver())
+                    Chaos::FPBDRigidParticleHandle* Particle = PhysicsJetAsync->GetRigidParticle_External();
+                    Solver->EnqueueCommandImmediate([Particle, ResolvedConfiguration]()
                     {
-                        // Capture by value — lambda executes on physics thread after this frame.
-                        const float Ixx_UE = CachedFlightConfiguration.MomentOfInertia_Roll  * 10000.f;
-                        const float Iyy_UE = CachedFlightConfiguration.MomentOfInertia_Pitch * 10000.f;
-                        const float Izz_UE = CachedFlightConfiguration.MomentOfInertia_Yaw   * 10000.f;
-                        const float MaxCms = CachedFlightConfiguration.VNE_Speed * 100.f * 4.f;
-                        Chaos::FPBDRigidParticleHandle* Particle = PhysicsJetAsync->GetRigidParticle_External();
-
-                        Solver->EnqueueCommandImmediate([Particle, Ixx_UE, Iyy_UE, Izz_UE, MaxCms]()
-                        {
-                            if (!Particle) return;
-                            using FCR = Chaos::FRealSingle;
-                            const FCR Ixx = static_cast<FCR>(Ixx_UE);
-                            const FCR Iyy = static_cast<FCR>(Iyy_UE);
-                            const FCR Izz = static_cast<FCR>(Izz_UE);
-                            // TVec3 diagonal form — same API as OnPostInitialize_Internal.
-                            Particle->SetI   (Chaos::TVec3<FCR>(Ixx,       Iyy,       Izz));
-                            Particle->SetInvI(Chaos::TVec3<FCR>(1.f / Ixx, 1.f / Iyy, 1.f / Izz));
-                            const FCR MaxSpeedSq = static_cast<FCR>(MaxCms * MaxCms);
-                            Particle->SetMaxLinearSpeedSq(MaxSpeedSq);
-                        });
-                    }
+                        FPhysicsJetAsync::SyncRigidParticleFlightConfiguration(Particle, ResolvedConfiguration);
+                    });
                 }
             }
         }

@@ -287,66 +287,8 @@ struct FJetAnimRates
 
 
 UENUM(BlueprintType)
-enum class EJetNetSimMode : uint8
-{
-    /** NIGGA */
-    ReplicationDisabled UMETA(DisplayName = "Fully Disabled"),
-
-    /** Server simulates physics, clients follow replicated state (authoritative). */
-    ServerAuthoritative UMETA(DisplayName = "Server Authoritative"),
-
-    /** Owning client simulates physics and streams state to server for relay (trust-based). */
-    ClientAuthoritative UMETA(DisplayName = "Client Authoritative")
-};
-
-USTRUCT(BlueprintType)
-struct FJetRepState
-{
-    GENERATED_BODY()
-
-    UPROPERTY(BlueprintReadOnly)
-    FVector Location = FVector::ZeroVector;
-
-    UPROPERTY(BlueprintReadOnly)
-    FRotator Rotation = FRotator::ZeroRotator;
-
-    UPROPERTY(BlueprintReadOnly)
-    FVector LinearVelocity = FVector::ZeroVector;
-
-    UPROPERTY(BlueprintReadOnly)
-    FVector AngularVelocity = FVector::ZeroVector;
-};
-
-struct FJetErrorState
-{
-    float LocationError;
-    float RotationError;
-    float LinearVelocityError;
-    float AngularVelocityError;
-};
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-UENUM(BlueprintType)
 enum class EJetBindingType : uint8
-{
+{   
     BoneRotation    UMETA(DisplayName = "Bone Rotation"),
     BoneScale       UMETA(DisplayName = "Bone Scale"),
     BoneLocation    UMETA(DisplayName = "Bone Location") 

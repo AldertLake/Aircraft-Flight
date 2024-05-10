@@ -111,6 +111,22 @@ void FPhysicsJetAsync::OnPhysicsObjectUnregistered_Internal(Chaos::FConstPhysics
         RigidParticle = nullptr;
     }
 }
+
+void FPhysicsJetAsync::SyncRigidParticleFlightConfiguration(Chaos::FPBDRigidParticleHandle* Particle, const FJetFlightConfiguration& Configuration)
+{
+    if (!Particle) return;
+
+    using FCR = Chaos::FRealSingle;
+    const FCR Ixx = static_cast<FCR>(Configuration.MomentOfInertia_Roll * JetPhysics::kMoItoUE);
+    const FCR Iyy = static_cast<FCR>(Configuration.MomentOfInertia_Pitch * JetPhysics::kMoItoUE);
+    const FCR Izz = static_cast<FCR>(Configuration.MomentOfInertia_Yaw * JetPhysics::kMoItoUE);
+
+    Particle->SetI(Chaos::TVec3<FCR>(Ixx, Iyy, Izz));
+    Particle->SetInvI(Chaos::TVec3<FCR>(1.f / Ixx, 1.f / Iyy, 1.f / Izz));
+
+    const FCR MaxCms = static_cast<FCR>(Configuration.VNE_Speed * JetPhysics::kMToCm * 4.f);
+    Particle->SetMaxLinearSpeedSq(MaxCms * MaxCms);
+}
  
 // =============================================================================
 //  OnPostInitialize_Internal
@@ -164,21 +180,7 @@ void FPhysicsJetAsync::OnPostInitialize_Internal()
     // call in PostInitializeComponents, so Configuration is already populated.
     if (const FJetAsyncInput* Input = GetConsumerInput_Internal())
     {
-        const FJetFlightConfiguration& Cfg = Input->Configuration;
-
-        // SetI / SetInvI take TVec3<FRealSingle> — the three principal-axis diagonal values.
-        // Chaos internally reconstructs the full tensor as R·diag(I)·Rᵀ each integration step.
-        // This is the correct API; PMatrix was wrong and caused the compile error.
-        using FCR = Chaos::FRealSingle;
-        const FCR Ixx = static_cast<FCR>(Cfg.MomentOfInertia_Roll * JetPhysics::kMoItoUE);
-        const FCR Iyy = static_cast<FCR>(Cfg.MomentOfInertia_Pitch * JetPhysics::kMoItoUE);
-        const FCR Izz = static_cast<FCR>(Cfg.MomentOfInertia_Yaw * JetPhysics::kMoItoUE);
-
-        RigidParticle->SetI(Chaos::TVec3<FCR>(Ixx, Iyy, Izz));
-        RigidParticle->SetInvI(Chaos::TVec3<FCR>(1.f / Ixx, 1.f / Iyy, 1.f / Izz));
-
-        const FCR MaxCms = static_cast<FCR>(Cfg.VNE_Speed * JetPhysics::kMToCm * 4.f);
-        RigidParticle->SetMaxLinearSpeedSq(MaxCms * MaxCms);
+        SyncRigidParticleFlightConfiguration(RigidParticle, Input->Configuration);
     }
 }
 

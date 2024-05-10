@@ -8,6 +8,33 @@
 #include "ChaosVehicleWheel.h"
 #endif
 
+UJetAircraftConfigComponent::UJetAircraftConfigComponent()
+{
+    SyncChaosVehicleSetup();
+}
+
+void UJetAircraftConfigComponent::SyncChaosVehicleSetup()
+{
+    Mass = AircraftMass;
+    bEnableCenterOfMassOverride = bOverrideCOM;
+    CenterOfMassOverride = CenterOfMass;
+    InertiaTensorScale = InertiaScale;
+}
+
+void UJetAircraftConfigComponent::OnCreatePhysicsState()
+{
+    SyncChaosVehicleSetup();
+    Super::OnCreatePhysicsState();
+}
+
+#if WITH_EDITOR
+void UJetAircraftConfigComponent::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
+{
+    Super::PostEditChangeProperty(PropertyChangedEvent);
+    SyncChaosVehicleSetup();
+}
+#endif
+
 
 AJetAircraftPawn::AJetAircraftPawn() {
 
@@ -31,8 +58,6 @@ AJetAircraftPawn::AJetAircraftPawn() {
     /* SET DEFAULT CHAOS CONFIGURATION VALUES */
     JetAircraftConfigComponent->bReverseAsBrake = false;
     JetAircraftConfigComponent->bThrottleAsBrake = false;
-    JetAircraftConfigComponent->bEnableCenterOfMassOverride = true;
-    JetAircraftConfigComponent->CenterOfMassOverride = FVector(-150.0f, 0.0f, 0.0f);
 
     /* DISABLE CHAOS AERODYNAMICS (HANDLED BY JET FLIGHT PLUGIN) */
     JetAircraftConfigComponent->DragCoefficient = 0.0f;
