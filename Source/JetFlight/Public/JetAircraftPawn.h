@@ -255,6 +255,9 @@ struct FPropertyChangedEvent;
 //class UJetAircraftConfigComponent;
 //class UChaosVehicleWheel;
 
+class UCanvas;
+class FDebugDisplayInfo;
+
 /* Aicraft pawn class, override this class to creat your new beatiful aircraft. */
 UCLASS(abstract, config = Game, BlueprintType)
 class JETFLIGHT_API AJetAircraftPawn : public APawn
@@ -406,6 +409,8 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
     virtual void AsyncPhysicsTickActor(float DeltaTime, float SimTime) override;
+
+    virtual void DisplayDebug(UCanvas* Canvas, const FDebugDisplayInfo& DebugDisplay, float& YL, float& YPos) override;
 
     void SendDataToPhysicsThread();
     void ReceiveDataFromPhysicsThread();
@@ -633,6 +638,8 @@ protected:
     //--------------------------------------------------------------------------
     //                           Animation Properties
     //--------------------------------------------------------------------------
+
+    void HandleJetAnimation(float DeltaSeconds);
 
     
 

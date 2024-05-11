@@ -8,6 +8,30 @@
 #include "ChaosVehicleWheel.h"
 #endif
 
+namespace
+{
+    float ConvertJetInputToAnimationRate(float Input)
+    {
+        return FMath::GetMappedRangeValueClamped(FVector2D(-1.0f, 1.0f), FVector2D(0.0f, 1.0f), Input);
+    }
+
+    float ResolveJetAnimationRate(float CurrentRate, float TargetRate, const FJetAnimResponseConfig& ResponseConfig, float DeltaSeconds)
+    {
+        switch (ResponseConfig.ResponseMode)
+        {
+        case EJetAnimResponseMode::Instant:
+            return TargetRate;
+
+        case EJetAnimResponseMode::FastResponse:
+            return FMath::FInterpConstantTo(CurrentRate, TargetRate, DeltaSeconds, ResponseConfig.ResponseSpeed);
+
+        case EJetAnimResponseMode::Smooth:
+        default:
+            return FMath::FInterpTo(CurrentRate, TargetRate, DeltaSeconds, ResponseConfig.ResponseSpeed);
+        }
+    }
+}
+
 UJetAircraftConfigComponent::UJetAircraftConfigComponent()
 {
     SyncChaosVehicleSetup();
@@ -163,6 +187,7 @@ void AJetAircraftPawn::Tick(float DeltaTime)
 {
     Super::Tick(DeltaTime);
 
+    HandleJetAnimation(DeltaTime);
 
     DrawJetDebugUI();
 
@@ -191,6 +216,41 @@ void AJetAircraftPawn::Tick(float DeltaTime)
 
     else return;
 */      
+}
+
+void AJetAircraftPawn::HandleJetAnimation(float DeltaSeconds)
+{
+    UJetAircraftConfigComponent* VehicleConfig = JetAircraftConfigComponent.Get();
+    if (!VehicleConfig) return;
+    if (!VehicleConfig->bSendAnimationRatesToInstance) return;
+    if (!VehicleConfig->bEnableJetAnimationConfiguration) return;
+
+    UJetAnimConfig* AnimConfig = VehicleConfig->AnimationConfiguration.Get();
+    if (!AnimConfig) return;
+    if (!JetAnimationInstance) return;
+
+    const FJetAnimRates CurrentRates = GetJetCurrentAnimationRates();
+    FJetAnimRates UpdatedRates = AnimationRates;
+
+    UpdatedRates.PitchRate = ResolveJetAnimationRate(
+        CurrentRates.PitchRate,
+        ConvertJetInputToAnimationRate(PlayerInput.PitchInput),
+        AnimConfig->PitchResponse,
+        DeltaSeconds);
+
+    UpdatedRates.RollRate = ResolveJetAnimationRate(
+        CurrentRates.RollRate,
+        ConvertJetInputToAnimationRate(PlayerInput.RollInput),
+        AnimConfig->RollResponse,
+        DeltaSeconds);
+
+    UpdatedRates.YawRate = ResolveJetAnimationRate(
+        CurrentRates.YawRate,
+        ConvertJetInputToAnimationRate(PlayerInput.YawInput),
+        AnimConfig->YawResponse,
+        DeltaSeconds);
+
+    AnimationRates = UpdatedRates;
 }
 
 

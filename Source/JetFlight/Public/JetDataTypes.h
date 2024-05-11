@@ -367,8 +367,9 @@ struct FJetSurfaceConfig
 UENUM(BlueprintType)
 enum class EJetAnimResponseMode : uint8
 {
-    Smooth    UMETA(DisplayName = "Smooth Response"),
-    Instant   UMETA(DisplayName = "Instant Response")
+    Smooth        UMETA(DisplayName = "Smooth Response"),
+    FastResponse  UMETA(DisplayName = "Fast Response"),
+    Instant       UMETA(DisplayName = "Instant Response")
 };
 
 
@@ -382,7 +383,7 @@ struct FJetAnimResponseConfig
     EJetAnimResponseMode ResponseMode = EJetAnimResponseMode::Smooth;
 
     // How fast the surface responds. Higher = faster interpolation.
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animation", meta = (DisplayName = "Response Speed", ClampMin = "0.0001", ClampMax = "20.0", UIMin = "0.0001", UIMax = "20.0"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animation", meta = (DisplayName = "Response Speed", EditCondition = "ResponseMode != EJetAnimResponseMode::Instant", ClampMin = "0.0001", ClampMax = "20.0", UIMin = "0.0001", UIMax = "20.0"))
     float ResponseSpeed = 1.0f;
 };
 
