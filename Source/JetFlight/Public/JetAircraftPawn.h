@@ -239,12 +239,17 @@ public:
     virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
 #endif
 
-    virtual void OnCreatePhysicsState() override;
+    //virtual void OnCreatePhysicsState() override;
 
 private:
 
     /** Copies the JetFlight-facing vehicle setup properties into the inherited Chaos vehicle fields. */
     void SyncChaosVehicleSetup();
+
+
+
+    virtual void OnCreatePhysicsState() override;
+    virtual void OnDestroyPhysicsState() override;
 
 };
 
@@ -415,8 +420,6 @@ public:
     void SendDataToPhysicsThread();
     void ReceiveDataFromPhysicsThread();
     void EnableFlightWheels(bool bEnable);
-
-
 
 
 

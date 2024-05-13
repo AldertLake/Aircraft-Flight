@@ -265,6 +265,7 @@ void AJetAircraftPawn::SetFlightConfiguration(UJetFlightConfig* Configuration, b
 void AJetAircraftPawn::RecreateJetPhysics() {
     if (!GetVehicleMovementComponent()) return;
     if (!GetJetMesh()) return;
+    /*
 
     UPrimitiveComponent* PrimComp = GetVehicleMovementComponent()->UpdatedPrimitive;
 
@@ -283,10 +284,11 @@ void AJetAircraftPawn::RecreateJetPhysics() {
     {
         PhysicsJetAsync->PhysicsObject = nullptr;
     }
-
+    */
     //Recreate the physics state
     GetVehicleMovementComponent()->RecreatePhysicsState();
 
+    /*
     //Restore velocities
     if (PrimComp)
     {
@@ -303,6 +305,7 @@ void AJetAircraftPawn::RecreateJetPhysics() {
     //Re-push the current flight configuration to the physics thread
     UJetFlightConfig* CurrentConfig = GetVehicleMovementComponent() ? GetVehicleMovementComponent()->FlightConfiguration : nullptr;
     SetFlightConfiguration(CurrentConfig, true);
+    */
 }
 
 FJetAnimRates AJetAircraftPawn::GetJetLocalAnimationRates() const {

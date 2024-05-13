@@ -34,83 +34,100 @@ void AJetAircraftPawn::DisplayDebug(
 
     const float X = 50.0f;
     const float Y = 80.0f;
-    const float W = 360.0f;
-    const float H = 230.0f;
+    const float W = 320.0f;
+    const float H = 420.0f;
 
-    const FLinearColor BgColor(0.f, 0.f, 0.f, 0.65f);
-    const FLinearColor BorderColor(FColor::Cyan);
-    const FLinearColor TextColor(FColor::White);
-    const FLinearColor TitleColor(FColor::Cyan);
+    const FLinearColor BgColor(0.02f, 0.02f, 0.02f, 0.75f);
+    const FLinearColor BorderColor(0.1f, 0.1f, 0.1f, 1.0f);
+    const FLinearColor SectionTitleColor(0.0f, 0.8f, 1.0f, 1.0f); // Bright Cyan
+    const FLinearColor LabelColor(0.7f, 0.7f, 0.7f, 1.0f);
+    const FLinearColor ValueColor(1.0f, 1.0f, 1.0f, 1.0f);
+    const FLinearColor WarningColor(1.0f, 0.2f, 0.2f, 1.0f);
+    const FLinearColor SuccessColor(0.2f, 1.0f, 0.2f, 1.0f);
 
     // Background
-    FCanvasTileItem Background(
-        FVector2D(X, Y),
-        FVector2D(W, H),
-        BgColor
-    );
+    FCanvasTileItem Background(FVector2D(X, Y), FVector2D(W, H), BgColor);
     Background.BlendMode = SE_BLEND_Translucent;
     Canvas->DrawItem(Background);
 
-    // Border
-    auto DrawBoxLine = [&](float LineX, float LineY, float LineW, float LineH)
-        {
-            FCanvasTileItem Line(
-                FVector2D(LineX, LineY),
-                FVector2D(LineW, LineH),
-                BorderColor
-            );
-            Line.BlendMode = SE_BLEND_Translucent;
-            Canvas->DrawItem(Line);
-        };
+    // Helper for lines
+    auto DrawBoxLine = [&](float LineX, float LineY, float LineW, float LineH, const FLinearColor& Color)
+    {
+        FCanvasTileItem Line(FVector2D(LineX, LineY), FVector2D(LineW, LineH), Color);
+        Line.BlendMode = SE_BLEND_Translucent;
+        Canvas->DrawItem(Line);
+    };
 
-    DrawBoxLine(X, Y, W, 2.0f);          // Top
-    DrawBoxLine(X, Y + H, W, 2.0f);      // Bottom
-    DrawBoxLine(X, Y, 2.0f, H);          // Left
-    DrawBoxLine(X + W, Y, 2.0f, H);      // Right
+    // Border & Header Line
+    DrawBoxLine(X, Y, W, 1.0f, BorderColor);          // Top
+    DrawBoxLine(X, Y + H, W, 1.0f, BorderColor);      // Bottom
+    DrawBoxLine(X, Y, 1.0f, H, BorderColor);          // Left
+    DrawBoxLine(X + W, Y, 1.0f, H, BorderColor);      // Right
+    DrawBoxLine(X, Y + 35.0f, W, 1.0f, BorderColor);  // Header Separator
 
     // Title
-    FCanvasTextItem TitleItem(
-        FVector2D(X + 12.0f, Y + 10.0f),
-        FText::FromString(TEXT("JetFlight Debug")),
-        Font,
-        TitleColor
-    );
-    TitleItem.Scale = FVector2D(1.2f, 1.2f);
+    FCanvasTextItem TitleItem(FVector2D(X + 12.0f, Y + 10.0f), FText::FromString(TEXT("JETFLIGHT SYSTEM DIAGNOSTICS")), Font, SectionTitleColor);
+    TitleItem.Scale = FVector2D(1.0f, 1.0f);
     Canvas->DrawItem(TitleItem);
 
-    // Columns
-    const float LeftCol = X + 16.0f;
-    const float RightCol = X + 185.0f;
-    float RowY = Y + 48.0f;
-    const float RowStep = 22.0f;
+    float CurrentY = Y + 45.0f;
+    const float RowStep = 18.0f;
+    const float Indent = 12.0f;
+    const float ColumnX = X + 180.0f;
 
-    auto DrawRow = [&](const TCHAR* Label, const TCHAR* Value)
-        {
-            FCanvasTextItem LabelItem(
-                FVector2D(LeftCol, RowY),
-                FText::FromString(Label),
-                Font,
-                TextColor
-            );
-            Canvas->DrawItem(LabelItem);
+    auto DrawSection = [&](const TCHAR* Title)
+    {
+        CurrentY += 5.0f;
+        FCanvasTextItem SectionItem(FVector2D(X + 8.0f, CurrentY), FText::FromString(Title), Font, SectionTitleColor);
+        SectionItem.Scale = FVector2D(0.85f, 0.85f);
+        Canvas->DrawItem(SectionItem);
+        CurrentY += RowStep;
+    };
 
-            FCanvasTextItem ValueItem(
-                FVector2D(RightCol, RowY),
-                FText::FromString(Value),
-                Font,
-                TextColor
-            );
-            Canvas->DrawItem(ValueItem);
+    auto DrawRow = [&](const TCHAR* Label, const FString& Value, FLinearColor Color = FLinearColor::White)
+    {
+        FCanvasTextItem LabelItem(FVector2D(X + Indent, CurrentY), FText::FromString(Label), Font, LabelColor);
+        LabelItem.Scale = FVector2D(0.9f, 0.9f);
+        Canvas->DrawItem(LabelItem);
 
-            RowY += RowStep;
-        };
+        FCanvasTextItem ValueItem(FVector2D(ColumnX, CurrentY), FText::FromString(Value), Font, Color);
+        ValueItem.Scale = FVector2D(0.9f, 0.9f);
+        Canvas->DrawItem(ValueItem);
+        CurrentY += RowStep;
+    };
 
-    DrawRow(TEXT("Airspeed"), TEXT("850 km/h"));
-    DrawRow(TEXT("Altitude"), TEXT("4500 m"));
-    DrawRow(TEXT("Throttle"), TEXT("92%"));
-    DrawRow(TEXT("Engine RPM"), TEXT("2300"));
-    DrawRow(TEXT("Pitch"), TEXT("12.5"));
-    DrawRow(TEXT("Roll"), TEXT("-4.2"));
-    DrawRow(TEXT("Stall"), TEXT("NO"));
+    // --- DYNAMICS ---
+    DrawSection(TEXT("[ FLIGHT DYNAMICS ]"));
+    DrawRow(TEXT("Airspeed"), FString::Printf(TEXT("%.1f m/s (%.0f km/h)"), FlightDataOutput.Airspeed_ms, FlightDataOutput.Airspeed_ms * 3.6f));
+    DrawRow(TEXT("Altitude"), FString::Printf(TEXT("%.1f m"), FlightDataOutput.Altitude_m));
+    DrawRow(TEXT("Mach"), FString::Printf(TEXT("%.2f"), FlightDataOutput.CurrentMach));
+    DrawRow(TEXT("Angle of Attack"), FString::Printf(TEXT("%.2f deg"), FlightDataOutput.AoA_Degrees));
+    DrawRow(TEXT("G-Force (Total)"), FString::Printf(TEXT("%.2f G"), FlightDataOutput.GForce_Total), 
+        (FlightDataOutput.bExceedingPositiveGLimit || FlightDataOutput.bExceedingNegativeGLimit) ? WarningColor : FLinearColor::White);
+
+    // --- CONTROLS ---
+    DrawSection(TEXT("[ PILOT INPUTS ]"));
+    DrawRow(TEXT("Throttle"), FString::Printf(TEXT("%.1f%%"), PlayerInput.ThrottleInput * 100.0f));
+    DrawRow(TEXT("Stick Pitch"), FString::Printf(TEXT("%.2f"), PlayerInput.PitchInput));
+    DrawRow(TEXT("Stick Roll"), FString::Printf(TEXT("%.2f"), PlayerInput.RollInput));
+    DrawRow(TEXT("Rudder Yaw"), FString::Printf(TEXT("%.2f"), PlayerInput.YawInput));
+    DrawRow(TEXT("Brakes"), FString::Printf(TEXT("%.1f%%"), PlayerInput.BrakeInput * 100.0f), PlayerInput.BrakeInput > 0.1f ? SuccessColor : FLinearColor::White);
+
+    // --- SYSTEMS ---
+    DrawSection(TEXT("[ AIRCRAFT SYSTEMS ]"));
+    DrawRow(TEXT("Engine Status"), FlightDataOutput.bEngineOn ? TEXT("RUNNING") : TEXT("OFF"), FlightDataOutput.bEngineOn ? SuccessColor : WarningColor);
+    DrawRow(TEXT("Afterburner"), FlightDataOutput.bAfterburnerOn ? TEXT("ENGAGED") : TEXT("IDLE"), FlightDataOutput.bAfterburnerOn ? SuccessColor : LabelColor);
+    DrawRow(TEXT("Landing Gear"), PlayerInput.bGearRetractionInput ? TEXT("RETRACTED") : TEXT("DEPLOYED"), PlayerInput.bGearRetractionInput ? LabelColor : SuccessColor);
+    DrawRow(TEXT("Flaps"), FString::Printf(TEXT("%.0f%%"), FlightDataOutput.CurrentFlap * 100.0f));
+    
+    // --- STATUS / WARNINGS ---
+    DrawSection(TEXT("[ SAFETY LIMITS ]"));
+    DrawRow(TEXT("Stall Condition"), FlightDataOutput.bIsStalled ? TEXT("STALLED") : TEXT("NOMINAL"), FlightDataOutput.bIsStalled ? WarningColor : SuccessColor);
+    DrawRow(TEXT("VNE Limit"), FlightDataOutput.bExceedingVNE ? TEXT("EXCEEDED") : TEXT("SAFE"), FlightDataOutput.bExceedingVNE ? WarningColor : SuccessColor);
+    
+    if (FlightDataOutput.bIsStalled)
+    {
+        DrawRow(TEXT("Stall Intensity"), FString::Printf(TEXT("%.2f"), FlightDataOutput.StallIntensity), WarningColor);
+    }
 #endif
 }

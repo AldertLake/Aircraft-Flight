@@ -8,8 +8,8 @@
 #include "ChaosVehicleWheel.h"
 #endif
 
-namespace
-{
+namespace {
+
     float ConvertJetInputToAnimationRate(float Input)
     {
         return FMath::GetMappedRangeValueClamped(FVector2D(-1.0f, 1.0f), FVector2D(0.0f, 1.0f), Input);

@@ -90,6 +90,7 @@ void AJetAircraftPawn::SendDataToPhysicsThread()
 
     AsyncInput->PlayerInput = PlayerInput;
     AsyncInput->DynamicData = DynamicData;
+    //write
 }
 
 void AJetAircraftPawn::ReceiveDataFromPhysicsThread()
@@ -229,7 +230,7 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
     AsyncOutput.Reset();
 
     if (!AsyncInput || !RigidParticle) return;
-
+    
     // GetDeltaTime_Internal() returns the exact Chaos substep Dt for this call.
     // Critical: AsyncPhysicsTickActor fires once per game frame but
     // OnPreSimulate_Internal fires once per substep. With 2 substeps per frame,
