@@ -254,7 +254,7 @@ private:
 };
 
  
-class UAircraftAnimationInstance;
+class UFixedWingAnimationInstance;
 struct FPropertyChangedEvent;
 //class UJetAnimConfig;
 //class UAircraftFlightComponent;
@@ -292,7 +292,7 @@ private:
     TObjectPtr<UAircraftFlightComponent> JetAircraftConfigComponent;
 
     /** Refference to aircraft animation instance */
-    UPROPERTY() TObjectPtr<UAircraftAnimationInstance> JetAnimationInstance;
+    UPROPERTY() TObjectPtr<UFixedWingAnimationInstance> JetAnimationInstance;
 
 
     
@@ -345,7 +345,7 @@ public:
 
     /** Returns the aircraft animation instance. */
     UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Animation")
-    UAircraftAnimationInstance* GetJetAnimationInstance() const;
+    UFixedWingAnimationInstance* GetJetAnimationInstance() const;
 
     /* Return the current animation rates used in the anime instance.*/
     UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Animation")

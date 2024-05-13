@@ -159,7 +159,7 @@ UAircraftFlightComponent* AAircraftPawn::GetVehicleMovementComponent() const
 
 
 
-UAircraftAnimationInstance* AAircraftPawn::GetJetAnimationInstance() const
+UFixedWingAnimationInstance* AAircraftPawn::GetJetAnimationInstance() const
 {
     if (JetAnimationInstance)
     {

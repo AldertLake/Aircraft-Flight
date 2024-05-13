@@ -11,15 +11,14 @@
 
 class AAircraftPawn;
 
+/* Fixed-wing animation instance */
 UCLASS(transient)
-class AIRCRAFTFLIGHTRUNTIME_API UAircraftAnimationInstance : public UVehicleAnimationInstance
-{
+class AIRCRAFTFLIGHTRUNTIME_API UFixedWingAnimationInstance : public UVehicleAnimationInstance {
 	GENERATED_BODY()
 
 public:
     
-    // --- Overrides needed for the C++ logic to run --- \\
-
+    /* Override functions */
     virtual void NativeInitializeAnimation() override;
     virtual void NativeUpdateAnimation(float DeltaTime) override;
 
@@ -65,4 +64,14 @@ private:
 
     // Remembers continuous rotation angles to prevent snapping and precision death
     TMap<FName, float> PersistentSpinAngles; 
+};
+
+
+
+/* Rotary-wing animation instance */
+UCLASS(transient)
+class AIRCRAFTFLIGHTRUNTIME_API URotaryWingAnimationInstance : public UVehicleAnimationInstance {
+    GENERATED_BODY()    
+
+    // i will do ths later, don't touch it & forget about it for now, it's a whole different system for helicopters.
 };

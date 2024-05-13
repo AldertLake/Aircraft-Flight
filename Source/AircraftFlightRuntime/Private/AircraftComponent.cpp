@@ -76,7 +76,7 @@ AAircraftPawn::AAircraftPawn() {
     Mesh->SetGenerateOverlapEvents(true);
     Mesh->SetCanEverAffectNavigation(false);
     RootComponent = Mesh;
-    Mesh->SetAnimInstanceClass(UAircraftAnimationInstance::StaticClass());
+    Mesh->SetAnimInstanceClass(UFixedWingAnimationInstance::StaticClass());
     
 #if WITH_CHAOS_VEHICLE
     /* SETUP JET AIRCRAFT CONFIG COMPONENT (CHAOS WHEELED VEHICLE INCLUDED)*/
@@ -174,7 +174,7 @@ void AAircraftPawn::BeginPlay()
     Super::BeginPlay();
 
     /* Get and cache Jet Animation Instance reference */
-    JetAnimationInstance = Mesh ? Cast<UAircraftAnimationInstance>(Mesh->GetAnimInstance()) : nullptr;
+    JetAnimationInstance = Mesh ? Cast<UFixedWingAnimationInstance>(Mesh->GetAnimInstance()) : nullptr;
     if (!JetAnimationInstance) { PrintError("Failed to get Jet Animation Instance. Check your mesh and AnimBP setup.");}
 
 #if WITH_CHAOS_VEHICLE

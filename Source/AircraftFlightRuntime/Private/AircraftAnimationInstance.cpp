@@ -4,9 +4,33 @@
 #include "Animation/AnimInstanceProxy.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/AnimCurveTypes.h"   
-#include "Animation/AnimAttributes.h"    
+#include "Animation/AnimAttributes.h"
 
-void UAircraftAnimationInstance::NativeInitializeAnimation()
+/* Helper im using to print errors */
+namespace AircraftAnimationDebug
+{
+	void PrintError(const FString& ErrorMessage)
+	{
+		// Print to log with ERROR prefix (appears red)
+		UE_LOG(LogTemp, Error, TEXT("%s"), *ErrorMessage);
+
+		// Print to screen
+		if (UWorld* World = GEngine->GetWorld())
+		{
+			if (World && World->IsGameWorld() && GEngine)
+			{
+				GEngine->AddOnScreenDebugMessage(
+					-1,
+					10.f,
+					FColor::Red,
+					*ErrorMessage
+				);
+			}
+		}
+	}
+}
+
+void UFixedWingAnimationInstance::NativeInitializeAnimation()
 {
     
     APawn* OwningPawn = TryGetPawnOwner();
@@ -24,25 +48,12 @@ void UAircraftAnimationInstance::NativeInitializeAnimation()
     }
     else
     {
-
-        UWorld* World = GetWorld();
-        if (World && World->IsGameWorld())
-        {
-            if (GEngine)
-            {
-                GEngine->AddOnScreenDebugMessage(
-                    -1,
-                    10.f,
-                    FColor::Red,
-                    TEXT("ERROR: UAircraftAnimationInstance cast failed! Are you using the wrong Pawn?")
-                );
-            }
-        }
+        AircraftAnimationDebug::PrintError(TEXT("ERROR: UFixedWingAnimationInstance cast failed! Are you using the wrong Pawn?"));
     }
     
 }
 
-void UAircraftAnimationInstance::NativeUpdateAnimation(float DeltaTime)
+void UFixedWingAnimationInstance::NativeUpdateAnimation(float DeltaTime)
 {
     // Validate pawn reference is still valid - handles dynamic possession changes
     if (!JetPawnReff.IsValid())
@@ -56,22 +67,22 @@ void UAircraftAnimationInstance::NativeUpdateAnimation(float DeltaTime)
 	bIsJetFlying = JetPawnReff->IsJetFlying();
 }
 
-FJetAnimRates UAircraftAnimationInstance::GetAnimationRates() const {
+FJetAnimRates UFixedWingAnimationInstance::GetAnimationRates() const {
 	return AnimationRates;
 }
 
-bool UAircraftAnimationInstance::IsJetFlying() const {
+bool UFixedWingAnimationInstance::IsJetFlying() const {
 	return bIsJetFlying;
 }
 
-AAircraftPawn* UAircraftAnimationInstance::GetJetReference() const {
+AAircraftPawn* UFixedWingAnimationInstance::GetJetReference() const {
 	return JetPawnReff.Get();
 }
 
 void FAnimNode_JetController::EvaluateSkeletalControl_AnyThread(FComponentSpacePoseContext& Output, TArray<FBoneTransform>& OutBoneTransforms)
 {
 	// 1. SAFE ACCESS
-	UAircraftAnimationInstance* AnimInst = Cast<UAircraftAnimationInstance>(Output.AnimInstanceProxy->GetAnimInstanceObject());
+	UFixedWingAnimationInstance* AnimInst = Cast<UFixedWingAnimationInstance>(Output.AnimInstanceProxy->GetAnimInstanceObject());
 	if (!AnimInst) return;
 
 	AAircraftPawn* JetCore = AnimInst->GetJetReference();
