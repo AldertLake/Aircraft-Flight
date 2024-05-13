@@ -1,0 +1,41 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "1.0",
+  "Modules": [
+    {
+      "Name": "AircraftFlightRuntime",
+      "Type": "Runtime",
+      "LoadingPhase": "PreLoadingScreen"
+    },
+    {
+      "Name": "AircraftFlightEditor",
+      "Type": "Editor",
+      "LoadingPhase": "PostEngineInit"
+    },
+    {
+      "Name": "AircraftFlightUncooked",
+      "Type": "UncookedOnly",
+      "LoadingPhase": "PreDefault"
+    }
+  ],
+  "FriendlyName": "AircraftFlight",
+  "Description": "",
+  "Category": "Other",
+  "CreatedBy": "AldertLake",
+  "CreatedByURL": "",
+  "DocsURL": "",
+  "MarketplaceURL": "",
+  "SupportURL": "",
+  "CanContainContent": "true",
+  "Installed": false,
+  "IsBetaVersion": true,
+  "Plugins": [
+    {
+      "Name": "ChaosVehiclesPlugin",
+      "Enabled": true,
+      "SupportedTargetPlatforms": null
+    }
+  ],
+  "SupportedTargetPlatforms": null
+}
