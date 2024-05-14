@@ -56,6 +56,22 @@ void UAircraftFlightComponent::OnDestroyPhysicsState()
     Super::OnDestroyPhysicsState();
 }
 
+void UAircraftFlightComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+}
+
+void UAircraftFlightComponent::AsyncPhysicsTickComponent(float DeltaTime, float SimTime)
+{
+}
+
+void UAircraftFlightComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+}
+
+void UAircraftFlightComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+}
+
 #if WITH_EDITOR
 void UAircraftFlightComponent::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
 {

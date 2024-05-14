@@ -1,7 +1,7 @@
 @echo off
 setlocal
 
-set "ENGINE_ROOT=C:\Program Files\Epic Games\UE_5.5"
+set "ENGINE_ROOT=C:\Program Files\Epic Games\UE_5.6"
 set "UBT_BATCH=%ENGINE_ROOT%\Engine\Build\BatchFiles\Build.bat"
 set "PROJECT_FILE=C:\Users\AldertLake\Documents\Unreal Projects\CombatZone\CombatZone.uproject"
 set "TARGET=CombatZoneEditor"

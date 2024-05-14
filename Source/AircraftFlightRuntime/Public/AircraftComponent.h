@@ -241,6 +241,13 @@ public:
 
     //virtual void OnCreatePhysicsState() override;
 
+protected:
+
+    virtual void TickComponent(float DeltaTime, enum ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+    virtual void AsyncPhysicsTickComponent(float DeltaTime, float SimTime) override;
+    virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
 private:
 
     /** Copies the AircraftFlight-facing vehicle setup properties into the inherited Chaos vehicle fields. */
@@ -250,6 +257,37 @@ private:
 
     virtual void OnCreatePhysicsState() override;
     virtual void OnDestroyPhysicsState() override;
+
+
+
+
+
+    /* Refference to the active physics thread required for simulation. */
+    FPhysicsJetAsync* PhysicsJetAsync = nullptr;
+
+    /** Refference to aircraft animation instance */
+    UPROPERTY() TObjectPtr<UFixedWingAnimationInstance> JetAnimationInstance = nullptr;
+
+    /** Main Aircraft Skeletal Mesh Component */
+    UPROPERTY() TObjectPtr<USkeletalMeshComponent> Mesh = nullptr;
+
+
+
+
+
+
+
+
+
+
+
+
+    /** Handles jet rates interpolation logic. */
+    void HandleJetAnimation(float DeltaSeconds);
+
+    /** Prints an error message to the console. */
+    void PrintError(FString ErrorText); 
+
 
 };
 
@@ -272,27 +310,14 @@ class AIRCRAFTFLIGHTRUNTIME_API AAircraftPawn : public APawn
 
 private:
 
-    // JET AIRCRAFT PHYSICS THREAD //
-
-    /* Has defaults (constructor) */
     AAircraftPawn();
 
-    /* Refference to the active physics thread required for simulation. */
-    FPhysicsJetAsync* PhysicsJetAsync = nullptr;
-
-
-
-    // JET AIRCRAFT PAWN COMPONENTS //
-
-    /** Main Aircraft Skeletal Mesh Component */
     UPROPERTY(Category = "Components", VisibleDefaultsOnly, BlueprintReadOnly, meta = (AllowPrivateAccess = "true"))
     TObjectPtr<USkeletalMeshComponent> Mesh;
 
     UPROPERTY(Category = "Components", VisibleDefaultsOnly, meta = (AllowPrivateAccess = "true"))
     TObjectPtr<UAircraftFlightComponent> JetAircraftConfigComponent;
 
-    /** Refference to aircraft animation instance */
-    UPROPERTY() TObjectPtr<UFixedWingAnimationInstance> JetAnimationInstance;
 
 
     
@@ -313,17 +338,6 @@ private:
 
     /** Original wheel classes cached from the movement component for gear retraction swapping. */
     TArray<TSubclassOf<UChaosVehicleWheel>> BaseWheelClasses;
-
-protected:
-
-    // JET AIRCRAFT DEFAULT PROPERTIES //
-
-
-
-
-
-
-
 
 
 
@@ -381,32 +395,6 @@ public:
 
     UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
     bool IsJetFlying() const;
-
-    /*
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
-    FVector GetJetVelocity() const;
-
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
-    float GetJetCurrentSpeed() const;
-
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
-    float GetJetForwardSpeed() const;
-    */
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     virtual void Tick(float DeltaTime) override;
     virtual void BeginPlay() override;
@@ -503,39 +491,6 @@ protected:
 
 
 
-
-    //--------------------------------------------------------------------------
-    //                              THROTTLE PROPERTIES
-    //--------------------------------------------------------------------------
-
-
-
-    //--------------------------------------------------------------------------
-    //                              TORQUE PROPERTIES
-    //--------------------------------------------------------------------------
-
-    //--------------------------------------------------------------------------
-    //                           Lift Properties
-    //--------------------------------------------------------------------------
-
-
-
-
-
-    //--------------------------------------------------------------------------
-    //                           Flaps Properties
-    //--------------------------------------------------------------------------
-
-
-    //--------------------------------------------------------------------------
-    //                           Drag Properties
-    //--------------------------------------------------------------------------
-
-
-
-    //--------------------------------------------------------------------------
-    //                           Flight Output Properties
-    //--------------------------------------------------------------------------
 public:
 
     /** Returns the current spooled throttle [0.0 to 1.0]. */
@@ -629,78 +584,5 @@ public:
     /** Returns the current player input. */
     UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|Flight Input")
     FJetPlayerInput GetPlayerInput() const { return PlayerInput; }
-
-
-
-
-
-
-
-protected:
-
-    //--------------------------------------------------------------------------
-    //                           Animation Properties
-    //--------------------------------------------------------------------------
-
-    void HandleJetAnimation(float DeltaSeconds);
-
-    
-
-
-    //--------------------------------------------------------------------------
-    //                           Debug Properties
-    //--------------------------------------------------------------------------
-
-    /** Enable debug prints and on-screen messages. */
-    UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Optimization|Jet Flight Debugging")
-    bool bEnableDebugMode = false;
-
-    /** Debug message color for on-screen output. */
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Optimization|Jet Flight Debugging", meta = (EditCondition = "bEnableDebugMode"))
-    FLinearColor DebugColor;
-
-    /** Show debug informations related to flight physics & forces calculations. */
-    UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Optimization|Jet Flight Debugging", meta = (EditCondition = "bEnableDebugMode"))
-    bool bShowAerodynamicsState = false;
-
-    /** Show debug informations related to input registration. */
-    UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Optimization|Jet Flight Debugging", meta = (EditCondition = "bEnableDebugMode"))
-    bool bShowInputState = false;
-
-    /** Will tick print a sphere on jet center of mass (may jiter at hight speeds). */
-    UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Optimization|Jet Flight Debugging", meta = (EditCondition = "bEnableDebugMode"))
-    bool bShowCenterOfMass = false;
-
-    /** Display the location, rotation & physics simulation state. */
-    UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Optimization|Jet Flight Debugging", meta = (EditCondition = "bEnableDebugMode"))
-    bool bShowPhysicsState = false;
-
-    /** Display the Repliaction state in server (real simulation) & correction state. */
-    UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Optimization|Jet Flight Debugging", meta = (EditCondition = "bEnableDebugMode"))
-    bool bShowReplicationState = false;
-
-    /** I use this function to print, it will not print if EnableDebugMode is not true ! */
-    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Debug")
-    void PrintError(FString ErrorText); 
-
-    
-    void DrawJetDebugUI();
-
-
-    bool bShowGForceState = true;
-
-    bool bShowSystemsState = true;
-
-
-
-
-
-
-
-
-
-
-
-
 
 };
