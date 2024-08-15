@@ -127,6 +127,7 @@ AAircraftPawn::AAircraftPawn() {
     Mesh->SetIsReplicated(false);
     Mesh->SetAngularDamping(0.0f);
     Mesh->SetLinearDamping(0.0f);
+    
 
 
     /* REPLICATION PROPERTIES */

@@ -4,6 +4,33 @@
 #include "Curves/CurveFloat.h"
 #include "AircraftDataTypes.generated.h"
 
+// -----------------------------------------------------------------------------
+// Aircraft physics settings
+// A compact struct to hold common aircraft physics tuning values so they can
+// be reused across components and data assets.
+// -----------------------------------------------------------------------------
+USTRUCT(BlueprintType)
+struct FAircraftPhysicsSettings
+{
+    GENERATED_BODY()
+
+    /** Overall mass of the aircraft in kg. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aircraft Physics Settings", meta = (DisplayName = "Aircraft Mass (kg)", DisplayPriority = "2"))
+    float AircraftMass = 1500.0f;
+
+    /** If true, overrides the automatically calculated center of mass with the CenterOfMass vector. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aircraft Physics Settings", meta = (DisplayName = "Override Center of Mass", InlineEditConditionToggle, DisplayPriority = "3"))
+    bool bOverrideCOM = false;
+
+    /** Custom center of mass location relative to the root component. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aircraft Physics Settings", meta = (DisplayName = "Center of Mass Offset", EditCondition = "bOverrideCOM", DisplayPriority = "4"))
+    FVector CenterOfMass = FVector::ZeroVector;
+
+    /** Scales the calculated inertia tensor of the aircraft. Values > 1 make rotation more sluggish. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aircraft Physics Settings", meta = (DisplayName = "Inertia Tensor Scale", DisplayPriority = "5"))
+    FVector InertiaScale = FVector(1.0f, 1.0f, 1.0f);
+};
+
 // =============================================================================
 //  FLIGHT CONFIG
 //
