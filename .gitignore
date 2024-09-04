@@ -75,3 +75,8 @@ DerivedDataCache/*
 
 # Don't ignore batch files
 !*.bat
+
+AGENTS.md
+Content/
+ChaosVehiclesPlugin/
+.agents/

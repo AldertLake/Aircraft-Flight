@@ -30,9 +30,10 @@ namespace AircraftAnimationDebug
 	}
 }
 
-void UFixedWingAnimationInstance::NativeInitializeAnimation()
+
+
+void UAircraftAnimationInstance::NativeInitializeAnimation()
 {
-    
     APawn* OwningPawn = TryGetPawnOwner();
 
     if (!OwningPawn)
@@ -40,52 +41,50 @@ void UFixedWingAnimationInstance::NativeInitializeAnimation()
         return;
     }
 
-    AAircraftPawn* JetPawn = Cast<AAircraftPawn>(OwningPawn);
+    UAircraftComponent* Component = OwningPawn->FindComponentByClass<UAircraftComponent>();
 
-    if (JetPawn)
+    if (Component)
     {
-        JetPawnReff = JetPawn;
+        AircraftComponentRef = Component;
     }
     else
     {
-        AircraftAnimationDebug::PrintError(TEXT("ERROR: UFixedWingAnimationInstance cast failed! Are you using the wrong Pawn?"));
+        AircraftAnimationDebug::PrintError(TEXT("ERROR: UAircraftAnimationInstance could not find UAircraftComponent on the Pawn!"));
     }
-    
 }
 
-void UFixedWingAnimationInstance::NativeUpdateAnimation(float DeltaTime)
+void UAircraftAnimationInstance::NativeUpdateAnimation(float DeltaTime)
 {
-    // Validate pawn reference is still valid - handles dynamic possession changes
-    if (!JetPawnReff.IsValid())
+    // Validate component reference is still valid - handles dynamic possession changes
+    if (!AircraftComponentRef.IsValid())
     {
-        // Pawn was destroyed or reassigned - return with cached data
         return;
     }
 
     // Safe to access jet pawn data now
-    AnimationRates = JetPawnReff->GetJetLocalAnimationRates();
-	bIsJetFlying = JetPawnReff->IsJetFlying();
+    AnimationRates = AircraftComponentRef->GetJetCurrentAnimationRates();
+	bIsJetFlying = AircraftComponentRef->AreWheelsOnGround() == false; // flying if wheels are NOT on ground
 }
 
-FJetAnimRates UFixedWingAnimationInstance::GetAnimationRates() const {
+FJetAnimRates UAircraftAnimationInstance::GetAnimationRates() const {
 	return AnimationRates;
 }
 
-bool UFixedWingAnimationInstance::IsJetFlying() const {
+bool UAircraftAnimationInstance::IsJetFlying() const {
 	return bIsJetFlying;
 }
 
-AAircraftPawn* UFixedWingAnimationInstance::GetJetReference() const {
-	return JetPawnReff.Get();
+UAircraftComponent* UAircraftAnimationInstance::GetAircraftComponent() const {
+	return AircraftComponentRef.Get();
 }
 
-void FAnimNode_JetController::EvaluateSkeletalControl_AnyThread(FComponentSpacePoseContext& Output, TArray<FBoneTransform>& OutBoneTransforms)
+void FAnimNode_AircraftAnimation::EvaluateSkeletalControl_AnyThread(FComponentSpacePoseContext& Output, TArray<FBoneTransform>& OutBoneTransforms)
 {
 	// 1. SAFE ACCESS
-	UFixedWingAnimationInstance* AnimInst = Cast<UFixedWingAnimationInstance>(Output.AnimInstanceProxy->GetAnimInstanceObject());
+	UAircraftAnimationInstance* AnimInst = Cast<UAircraftAnimationInstance>(Output.AnimInstanceProxy->GetAnimInstanceObject());
 	if (!AnimInst) return;
 
-	AAircraftPawn* JetCore = AnimInst->GetJetReference();
+	UAircraftComponent* JetCore = AnimInst->GetAircraftComponent();
 	if (!JetCore) return;
 
 	const UJetAnimConfig* Config = JetCore->GetJetAnimationConfiguration();

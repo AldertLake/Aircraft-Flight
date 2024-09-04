@@ -1,1 +1,1 @@
-#include "AnimationConfiguration.h"
+﻿#include "AnimationConfiguration.h"

@@ -1,4 +1,4 @@
-// ---------------------------------------------------
+﻿// ---------------------------------------------------
 // Copyright (c) 2025 AldertLake. All Rights Reserved.
 // GitHub:   https://github.com/AldertLake/
 // Support:  https://ko-fi.com/aldertlake
@@ -11,82 +11,90 @@
 #include "ChaosWheeledVehicleMovementComponent.h"
 
 
-void AAircraftPawn::SetThrottleInput(float Throttle)
+void UAircraftComponent::SetThrottleInput(float Throttle)
 {
-    if (!HasAuthority()) { Server_SetThrottleInput(Throttle); return; }
+    if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetThrottleInput(Throttle); return; }
     PlayerInput.ThrottleInput = FMath::Clamp(Throttle, 0.0f, 1.0f);
 }
-void AAircraftPawn::Server_SetThrottleInput_Implementation(float Throttle) { SetThrottleInput(Throttle); }
+void UAircraftComponent::Server_SetThrottleInput_Implementation(float Throttle) { SetThrottleInput(Throttle); }
 
 
-void AAircraftPawn::SetPitchInput(float Pitch)
+void UAircraftComponent::SetPitchInput(float Pitch)
 {
-    if (!HasAuthority()) { Server_SetPitchInput(Pitch); return; }
+    if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetPitchInput(Pitch); return; }
     PlayerInput.PitchInput = FMath::Clamp(Pitch, -1.0f, 1.0f);
 }
-void AAircraftPawn::Server_SetPitchInput_Implementation(float Pitch) { SetPitchInput(Pitch); }
+void UAircraftComponent::Server_SetPitchInput_Implementation(float Pitch) { SetPitchInput(Pitch); }
 
 
-void AAircraftPawn::SetRollInput(float Roll)
+void UAircraftComponent::SetRollInput(float Roll)
 {
-    if (!HasAuthority()) { Server_SetRollInput(Roll); return; }
+    if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetRollInput(Roll); return; }
     PlayerInput.RollInput = FMath::Clamp(Roll, -1.0f, 1.0f);
 }
-void AAircraftPawn::Server_SetRollInput_Implementation(float Roll) { SetRollInput(Roll); }
+void UAircraftComponent::Server_SetRollInput_Implementation(float Roll) { SetRollInput(Roll); }
 
 
-void AAircraftPawn::SetYawInput(float Yaw)
+void UAircraftComponent::SetYawInput(float Yaw)
 {
-    if (!HasAuthority()) { Server_SetYawInput(Yaw); return; }
+    if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetYawInput(Yaw); return; }
     PlayerInput.YawInput = FMath::Clamp(Yaw, -1.0f, 1.0f);
 }
-void AAircraftPawn::Server_SetYawInput_Implementation(float Yaw) { SetYawInput(Yaw); }
+void UAircraftComponent::Server_SetYawInput_Implementation(float Yaw) { SetYawInput(Yaw); }
 
 
-void AAircraftPawn::SetBrakeInput(float Brake)
+void UAircraftComponent::SetBrakeInput(float Brake)
 {
-    if (!HasAuthority()) { Server_SetBrakeInput(Brake); return; }
+    if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetBrakeInput(Brake); return; }
     PlayerInput.BrakeInput = FMath::Clamp(Brake, 0.0f, 1.0f);
 }
-void AAircraftPawn::Server_SetBrakeInput_Implementation(float Brake) { SetBrakeInput(Brake); }
+void UAircraftComponent::Server_SetBrakeInput_Implementation(float Brake) { SetBrakeInput(Brake); }
 
 
-void AAircraftPawn::SetFlapInput(float Flap)
+void UAircraftComponent::SetFlapInput(float Flap)
 {
-    if (!HasAuthority()) { Server_SetFlapInput(Flap); return; }
+    if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetFlapInput(Flap); return; }
     PlayerInput.FlapInput = FMath::Clamp(Flap, 0.0f, 1.0f);
 }
-void AAircraftPawn::Server_SetFlapInput_Implementation(float Flap) { SetFlapInput(Flap); }
+void UAircraftComponent::Server_SetFlapInput_Implementation(float Flap) { SetFlapInput(Flap); }
 
 
-void AAircraftPawn::SetAirBrakeInput(float AirBrake)
+void UAircraftComponent::SetAirBrakeInput(float AirBrake)
 {
-    if (!HasAuthority()) { Server_SetAirBrakeInput(AirBrake); return; }
+    if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetAirBrakeInput(AirBrake); return; }
     PlayerInput.AirBrakeInput = FMath::Clamp(AirBrake, 0.0f, 1.0f);
 }
-void AAircraftPawn::Server_SetAirBrakeInput_Implementation(float AirBrake) { SetAirBrakeInput(AirBrake); }
+void UAircraftComponent::Server_SetAirBrakeInput_Implementation(float AirBrake) { SetAirBrakeInput(AirBrake); }
 
 
 
-void AAircraftPawn::SetEngineToggleInput(bool bEnabled)
+void UAircraftComponent::SetEngineToggleInput(bool bEnabled)
 {
-    if (!HasAuthority()) { Server_SetEngineToggleInput(bEnabled); return; }
+    if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetEngineToggleInput(bEnabled); return; }
     PlayerInput.bEngineToggleInput = bEnabled;
 }
-void AAircraftPawn::Server_SetEngineToggleInput_Implementation(bool bEnabled) { SetEngineToggleInput(bEnabled); }
+void UAircraftComponent::Server_SetEngineToggleInput_Implementation(bool bEnabled) { SetEngineToggleInput(bEnabled); }
 
 
-void AAircraftPawn::SetGearRetractionInput(bool bRetracted)
+void UAircraftComponent::SetGearRetractionInput(bool bRetracted)
 {
-    if (!HasAuthority()) { Server_SetGearRetractionInput(bRetracted); return; }
+    if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetGearRetractionInput(bRetracted); return; }
     PlayerInput.bGearRetractionInput = bRetracted;
 }
-void AAircraftPawn::Server_SetGearRetractionInput_Implementation(bool bRetracted) { SetGearRetractionInput(bRetracted); }
+void UAircraftComponent::Server_SetGearRetractionInput_Implementation(bool bRetracted) { SetGearRetractionInput(bRetracted); }
 
 
-void AAircraftPawn::SetAfterburnerInput(bool bActivate)
+void UAircraftComponent::SetAfterburnerInput(bool bActivate)
 {
-    if (!HasAuthority()) { Server_SetAfterburnerInput(bActivate); return; }
+    if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetAfterburnerInput(bActivate); return; }
     PlayerInput.bAfterburnerInput = bActivate;
 }
-void AAircraftPawn::Server_SetAfterburnerInput_Implementation(bool bActivate) { SetAfterburnerInput(bActivate); }
+void UAircraftComponent::Server_SetAfterburnerInput_Implementation(bool bActivate) { SetAfterburnerInput(bActivate); }
+
+
+void UAircraftComponent::SetTillerInput(float Tiller)
+{
+    if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetTillerInput(Tiller); return; }
+    PlayerInput.TillerInput = FMath::Clamp(Tiller, -1.0f, 1.0f);
+}
+void UAircraftComponent::Server_SetTillerInput_Implementation(float Tiller) { SetTillerInput(Tiller); }

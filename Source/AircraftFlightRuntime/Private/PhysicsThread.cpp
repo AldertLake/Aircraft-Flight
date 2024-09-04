@@ -66,23 +66,20 @@ namespace
 
 
 
-void AAircraftPawn::AsyncPhysicsTickActor(float DeltaTime, float SimTime)
+void UAircraftComponent::AsyncPhysicsTickComponent(float DeltaTime, float SimTime)
 {
-    Super::AsyncPhysicsTickActor(DeltaTime, SimTime);
+    Super::AsyncPhysicsTickComponent(DeltaTime, SimTime);
 
-    if (HasAuthority()) {
-
+    if (GetOwner() && GetOwner()->HasAuthority())
+    {
         SendDataToPhysicsThread();
         ReceiveDataFromPhysicsThread();
-
     }
-
 }
 
 
-void AAircraftPawn::SendDataToPhysicsThread()
+void UAircraftComponent::SendDataToPhysicsThread()
 {
-    
     if (!PhysicsJetAsync) return;   
 
     auto* AsyncInput = PhysicsJetAsync->GetProducerInputData_External();
@@ -90,10 +87,11 @@ void AAircraftPawn::SendDataToPhysicsThread()
 
     AsyncInput->PlayerInput = PlayerInput;
     AsyncInput->DynamicData = DynamicData;
-    //write
+
+
 }
 
-void AAircraftPawn::ReceiveDataFromPhysicsThread()
+void UAircraftComponent::ReceiveDataFromPhysicsThread()
 {
     if (!PhysicsJetAsync) return;
 
@@ -101,6 +99,7 @@ void AAircraftPawn::ReceiveDataFromPhysicsThread()
     if (OutputHandle.Get())
     {
         FlightDataOutput = OutputHandle->FlightDataOutput;
+
     }
 }
 
@@ -445,9 +444,9 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
 
     // ── 11. WHEEL BRAKING ─────────────────────────────────────────────────────
 
-    FVector BrakeForce_UE = FVector::ZeroVector;
-    if (bOnGround && bGearDown && InBrake > 0.f && bMoving)
-        BrakeForce_UE = (-Vel_ms / Airspeed) * (C.WheelBrakeForce * InBrake * JetPhysics::kMToCm);
+    const FVector BrakeForce_UE = (bOnGround && bGearDown && InBrake > 0.f && bMoving)
+        ? (-Vel_ms / Airspeed) * (C.WheelBrakeForce * InBrake * JetPhysics::kMToCm)
+        : FVector::ZeroVector;
 
     // ── 12. G-FORCE (gravity excluded — matches accelerometer) ──────────────
     //  DotProduct returns double in UE5.6; explicit float cast required.
@@ -714,7 +713,7 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
 
     // ── 19. TOTAL TORQUE → WORLD SPACE ───────────────────────────────────────
 
-    const FVector TotalTorque_World = Q.RotateVector(
+    FVector TotalTorque_World = Q.RotateVector(
         CtrlTorque_Local + AeroDampTorque_Local + StabTorque_Local
         + AssistTorque_Local + AirbrakeFlapTorque_Local + StallTorque_Local);
 
@@ -736,7 +735,7 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
             AeroOnly_UE += Up * (ClampF - AxialF);
     }
 
-    const FVector TotalForce_UE = AeroOnly_UE + GravForce_UE;
+    FVector TotalForce_UE = AeroOnly_UE + GravForce_UE;
 
     // ── 21. APPLY TO RIGID PARTICLE ───────────────────────────────────────────
     //  AddForce / AddTorque — UE5.6 Chaos additive API.
@@ -763,4 +762,6 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
     Out.bExceedingVNE = (Airspeed > C.VNE_Speed);
     Out.bExceedingPositiveGLimit = (Out.GForce_Axial > C.MaxStructuralG_Positive);
     Out.bExceedingNegativeGLimit = (Out.GForce_Axial < -C.MaxStructuralG_Negative);
+
+
 }

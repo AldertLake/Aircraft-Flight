@@ -1,4 +1,4 @@
-// Some copyright should be here... will add it later..
+﻿// Some copyright should be here... will add it later..
 
 using UnrealBuildTool;
 

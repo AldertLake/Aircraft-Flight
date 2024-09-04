@@ -1,4 +1,4 @@
-// ---------------------------------------------------
+﻿// ---------------------------------------------------
 // Copyright (c) 2025 AldertLake. All Rights Reserved.
 // GitHub:   https://github.com/AldertLake/
 // Support:  https://ko-fi.com/aldertlake
@@ -9,16 +9,13 @@
 #include "DisplayDebugHelpers.h"
 
 
-//AAircraftPawn
 
-
-void AAircraftPawn::DisplayDebug(
+void UAircraftComponent::DisplayDebug(
     UCanvas* Canvas,
     const FDebugDisplayInfo& DebugDisplay,
     float& YL,
     float& YPos)
 {
-    Super::DisplayDebug(Canvas, DebugDisplay, YL, YPos);
 
 #if !(UE_BUILD_SHIPPING)
     if (!Canvas || !DebugDisplay.IsDisplayOn(TEXT("AircraftFlight")))
@@ -106,18 +103,19 @@ void AAircraftPawn::DisplayDebug(
         (FlightDataOutput.bExceedingPositiveGLimit || FlightDataOutput.bExceedingNegativeGLimit) ? WarningColor : FLinearColor::White);
 
     // --- CONTROLS ---
+    const FJetPlayerInput CurrentPlayerInput = GetPlayerInput();
     DrawSection(TEXT("[ PILOT INPUTS ]"));
-    DrawRow(TEXT("Throttle"), FString::Printf(TEXT("%.1f%%"), PlayerInput.ThrottleInput * 100.0f));
-    DrawRow(TEXT("Stick Pitch"), FString::Printf(TEXT("%.2f"), PlayerInput.PitchInput));
-    DrawRow(TEXT("Stick Roll"), FString::Printf(TEXT("%.2f"), PlayerInput.RollInput));
-    DrawRow(TEXT("Rudder Yaw"), FString::Printf(TEXT("%.2f"), PlayerInput.YawInput));
-    DrawRow(TEXT("Brakes"), FString::Printf(TEXT("%.1f%%"), PlayerInput.BrakeInput * 100.0f), PlayerInput.BrakeInput > 0.1f ? SuccessColor : FLinearColor::White);
+    DrawRow(TEXT("Throttle"), FString::Printf(TEXT("%.1f%%"), CurrentPlayerInput.ThrottleInput * 100.0f));
+    DrawRow(TEXT("Stick Pitch"), FString::Printf(TEXT("%.2f"), CurrentPlayerInput.PitchInput));
+    DrawRow(TEXT("Stick Roll"), FString::Printf(TEXT("%.2f"), CurrentPlayerInput.RollInput));
+    DrawRow(TEXT("Rudder Yaw"), FString::Printf(TEXT("%.2f"), CurrentPlayerInput.YawInput));
+    DrawRow(TEXT("Brakes"), FString::Printf(TEXT("%.1f%%"), CurrentPlayerInput.BrakeInput * 100.0f), CurrentPlayerInput.BrakeInput > 0.1f ? SuccessColor : FLinearColor::White);
 
     // --- SYSTEMS ---
     DrawSection(TEXT("[ AIRCRAFT SYSTEMS ]"));
     DrawRow(TEXT("Engine Status"), FlightDataOutput.bEngineOn ? TEXT("RUNNING") : TEXT("OFF"), FlightDataOutput.bEngineOn ? SuccessColor : WarningColor);
     DrawRow(TEXT("Afterburner"), FlightDataOutput.bAfterburnerOn ? TEXT("ENGAGED") : TEXT("IDLE"), FlightDataOutput.bAfterburnerOn ? SuccessColor : LabelColor);
-    DrawRow(TEXT("Landing Gear"), PlayerInput.bGearRetractionInput ? TEXT("RETRACTED") : TEXT("DEPLOYED"), PlayerInput.bGearRetractionInput ? LabelColor : SuccessColor);
+    DrawRow(TEXT("Landing Gear"), CurrentPlayerInput.bGearRetractionInput ? TEXT("RETRACTED") : TEXT("DEPLOYED"), CurrentPlayerInput.bGearRetractionInput ? LabelColor : SuccessColor);
     DrawRow(TEXT("Flaps"), FString::Printf(TEXT("%.0f%%"), FlightDataOutput.CurrentFlap * 100.0f));
     
     // --- STATUS / WARNINGS ---

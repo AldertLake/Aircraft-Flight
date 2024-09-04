@@ -1,5 +1,25 @@
 # AGENTS.md
 
+# Orchestration Rules
+
+- **Trigger Condition:**
+  - Activate this multi-agent delegation workflow for **heavy, multi-file, or architectural features**.
+  - For quick, trivial, or single-file tweaks (e.g., adding a simple property, fixing a typo, or minor parameter adjustments), handle them directly without the overhead of spawning subagents.
+- **Role Separation & Authority:**
+  - **Lead Engineer & Decision Maker (Parent Agent):** Act as the lead engineer, architect, and primary decision maker. Orchestrate the workflow, plan solutions, review all code changes, and verify results. Do NOT touch code while the coder is actively working. The Lead Engineer may only touch code directly once the coder is completely done and not busy (e.g., for final minor polish, verification fixes, or small syntax corrections).
+  - **Researcher Subagent (`research`, Model: `flash` / Gemini 3.8 Flash):** Assign exactly one dedicated researcher for codebase searches, dependency lookups, symbol exploration, and documentation. Strictly read-only; the researcher must NEVER write code, create files, or apply edits.
+  - **Coder Subagent (`coder`, Model: `pro` / Gemini 3.1 Pro):** Assign exactly one dedicated coder to write code, implement features, apply diffs, and perform refactoring.
+- **Strict Anti-Conflict Guidelines:**
+  - Never spawn multiple conflicting or overlapping subagents (e.g., never launch multiple coders concurrently or let agents modify the same files).
+  - Enforce strict single-responsibility boundaries: only the coder writes code while delegated, only the researcher gathers information, and the engineer makes decisions.
+- **Review & Iteration Loop:**
+  - The Lead Engineer must review the coder's code, diffs, and test outputs.
+  - For substantial fixes or rework, ask the coder subagent for modifications rather than spawning another agent.
+  - Minor polish or single-line fixes during build verification may be handled directly by the Lead Engineer once the coder is done and idle.
+- **Task Completion & Progress Tracking:**
+  - Review diffs, verify outputs, and run tests before finishing any task.
+  - If tasked with a large feature and work is not 100% complete, explicitly inform the user and write a progress markdown file detailing remaining tasks. Never mark an incomplete task as complete.
+
 ## Purpose
 
 This plugin is an Unreal Engine 5.4+ flight/aircraft plugin built around a custom Chaos async-flight simulation, animation integration, authorable data assets, and editor tooling.
@@ -15,257 +35,152 @@ Primary goals for future agents:
 ## Plugin At A Glance
 
 - Plugin descriptor: `JetFlight.uplugin`
-- Runtime module: `JetFlight`
-- Editor module: `JetFlightEditor`
-- Uncooked/editor AnimGraph module: `JetFlightUncooked`
+- Runtime module: `AircraftFlightRuntime`
+- Editor module: `AircraftFlightEditor`
+- Uncooked/editor AnimGraph module: `AircraftFlightUncooked`
 - Can contain content: yes
 - Main dependency: `ChaosVehiclesPlugin`
 - Preferred engine for build validation: Unreal Engine 5.5
 
 ## What The Plugin Provides
 
-- A base aircraft pawn class: `AJetAircraftPawn`
-- A custom Chaos wheeled movement-derived config component: `UJetAircraftConfigComponent`
-- A custom async physics callback that applies aerodynamic forces and torques on the physics thread
-- A primary data asset for flight tuning: `UJetFlightConfig`
-- A primary data asset for skeletal animation bindings: `UJetAnimConfig`
-- A runtime animation instance: `UJetAnimationInstance`
-- A custom skeletal control anim node: `FAnimNode_JetController`
+- A custom Chaos aircraft movement component: `UAircraftComponent`
+- A custom async physics callback that applies aerodynamic forces and torques on the physics thread: `FPhysicsJetAsync`
+- A primary data asset for flight tuning: `UFixedWingFlightConfig`
+- A primary data asset for skeletal animation bindings: `UJetAnimConfig` (via `AnimationConfiguration.h`)
+- A runtime animation instance: `UAircraftAnimationInstance`
+- A custom skeletal control anim node for aircraft: `FAnimNode_JetController`
 - Editor asset registration and factory support for animation config assets
 - Demo aircraft/content packs under `Content/`
 
 ## High-Level Architecture
 
-The plugin is centered on `AJetAircraftPawn`.
+The plugin is strictly component-based, centered around `UAircraftComponent`. 
+*(Note: The old `AJetAircraftPawn` is deprecated; do not use it.)*
 
-- The pawn owns the main skeletal mesh and the aircraft config/movement component.
-- The pawn registers `FPhysicsJetAsync` against the Chaos solver in `PostInitializeComponents()`.
-- The game thread sends `FJetPlayerInput` and `FJetDynamics` into the async callback.
-- The physics thread computes `FFlightOutput` and sends it back to the pawn.
-- The animation instance reads rates/state from the pawn.
-- The custom anim node applies bone transforms from `UJetAnimConfig`.
-
-This means most behavioral work starts in the pawn, then fans out into:
-
-- `PhysicsThread.cpp` for flight physics
-- `JetInput.cpp` for control input and RPCs
-- `JetLibrary.cpp` for config swaps, helpers, debug UI, and wheel toggling
-- `JetReplication.cpp` for replication helpers
-- `JetAnimationInstance.cpp` for runtime animation reads and bone application
+- The component (`UAircraftComponent`) manages the active Skeletal Mesh, handles player input, and oversees network replication.
+- The component registers `FPhysicsJetAsync` against the Chaos solver during initialization (`OnCreatePhysicsState`).
+- The game thread sends `FJetPlayerInput` (throttle, pitch, roll, yaw, flaps) and `FJetDynamics` into the async callback via `FJetAsyncInput`.
+- The physics thread computes aerodynamics, thrust, and limits, sending `FFlightOutput` back to the game thread via `FJetAsyncOutput`.
+- The animation instance (`UAircraftAnimationInstance`) reads flight dynamics and outputs from the component.
+- The custom anim node applies bone transforms from the animation configuration (`UJetAnimConfig` or `FJetSurfaceConfig`/`FJetTurbofanConfig`).
 
 ## Module Map
 
-### `Source/JetFlight`
+### `Source/AircraftFlightRuntime`
 
 Runtime code. This is the main module and where nearly all feature work belongs.
 
 Important public types:
 
-- `Public/JetAircraftPawn.h`
-  - Defines `AJetAircraftPawn`
-  - Defines `UJetAircraftConfigComponent`
-  - Declares `FPhysicsJetAsync`, `FJetAsyncInput`, `FJetAsyncOutput`
-- `Public/JetFlightConfig.h`
-  - Defines `FJetFlightConfiguration`
-  - Defines `UJetFlightConfig`
-  - Flight model presets and all aircraft tuning live here
-- `Public/JetDataTypes.h`
-  - Shared structs/enums for player input, dynamics, output, animation bindings, replication state
-- `Public/JetAnimConfig.h`
-  - Defines `UJetAnimConfig`
-  - Animation surface/turbofan binding asset
-- `Public/JetAnimationInstance.h`
-  - Defines `UJetAnimationInstance`
-  - Defines runtime anim node struct `FAnimNode_JetController`
-- `Public/FlightWheel.h`
-  - Custom wheel class used when flight wheels are enabled
+- `Public/AircraftComponent.h`
+  - Defines `UAircraftComponent` (the core orchestrator).
+  - Defines `FPhysicsJetAsync`, `FJetAsyncInput`, `FJetAsyncOutput` for the Chaos Physics Thread callback.
+- `Public/FlightConfiguration.h`
+  - Defines `UFixedWingFlightConfig`.
+  - Defines flight models, curve setup, thrust, and authority.
+- `Public/AircraftDataTypes.h`
+  - Defines `FJetPlayerInput`, `FJetDynamics`, `FFlightOutput`, and `FAircraftPhysicsProperties`.
+  - Defines animation settings such as `FJetAnimRates`, `FJetTurbofanConfig`, and `FJetSurfaceConfig`.
+- `Public/AnimationConfiguration.h`
+  - Defines `UJetAnimConfig` (animation surface/turbofan binding asset).
+- `Public/AircraftAnimationInstance.h`
+  - Defines `UAircraftAnimationInstance`.
+- `Public/RetractedWheel.h`
+  - Custom wheel class used when flight wheels are enabled.
 
 Important private files:
 
-- `Private/JetAircraftPawn.cpp`
-  - Pawn constructor, component setup, solver registration, lifecycle, wheel swapping
+- `Private/AircraftComponent.cpp`
+  - Component constructor, solver registration, lifecycle, state syncing, and player input RPCs.
 - `Private/PhysicsThread.cpp`
-  - Main custom flight simulation on the Chaos physics thread
-- `Private/JetInput.cpp`
-  - Input setters and server RPC forwarding
-- `Private/JetLibrary.cpp`
-  - Getters, debug drawing, flight config application, physics recreation, helpers
-- `Private/JetReplication.cpp`
-  - Replicated properties and state application helpers
-- `Private/JetFlightConfig.cpp`
-  - Default F-16-like curve setup and flight model preset application hook
-- `Private/JetAnimationInstance.cpp`
-  - Anim instance updates and custom anim node bone transform logic
+  - Main custom flight simulation on the Chaos physics thread (`FPhysicsJetAsync::OnPreSimulate_Internal`).
+- `Private/AircraftInput.cpp`
+  - Input helpers and logic.
+- `Private/FlightConfiguration.cpp`
+  - Flight model preset definitions and curve setups.
+- `Private/AircraftAnimationInstance.cpp`
+  - Anim instance proxy updates and variables pushing.
 
-Notes:
-
-- `Private/JetAnimation.cpp` currently exists but is empty.
-- `Private/JetFlight.cpp` is only the module bootstrap.
-
-### `Source/JetFlightEditor`
+### `Source/AircraftFlightEditor`
 
 Editor-only support for custom asset registration.
 
-- `Public/JetFlightAssetTool.h`
-  - Asset type actions
-  - `UJetAnimConfigFactory`
-- `Private/JetFlightAssetTool.cpp`
-  - Factory creation for `UJetAnimConfig`
-- `Private/JetFlightEditorModule.cpp`
-  - Registers the asset type and custom icons
+- Used for factory creation and UI integration for the custom data assets like `UJetAnimConfig` and `UFixedWingFlightConfig`.
 
-### `Source/JetFlightUncooked`
+### `Source/AircraftFlightUncooked`
 
 Editor/uncooked AnimGraph integration.
 
-- `Public/AnimGraphNode_JetController.h`
-  - Graph node wrapper for `FAnimNode_JetController`
-- `Private/AnimGraphNode_JetController.cpp`
-  - Node title, tooltip, color
-
-The runtime anim node struct lives in `JetFlight`. The editor graph node wrapper lives here.
+- `AnimGraphNode_JetController`
+  - Graph node wrapper for the runtime skeletal control node.
 
 ## Runtime Flow
 
 Typical lifecycle:
 
-1. `AJetAircraftPawn` constructor creates the mesh and movement/config component.
-2. `PostInitializeComponents()` registers the Chaos sim callback and pushes the initial flight configuration.
-3. `BeginPlay()` caches the animation instance and applies brake defaults.
-4. `AsyncPhysicsTickActor()` sends current input/dynamic data and receives flight output.
-5. `UJetAnimationInstance::NativeUpdateAnimation()` pulls animation rates from the pawn.
-6. `FAnimNode_JetController::EvaluateSkeletalControl_AnyThread()` applies bone transforms from `UJetAnimConfig`.
+1. `UAircraftComponent` is attached to a pawn containing a physics-simulating Skeletal Mesh (Gravity disabled, Linear/Angular damping zeroed).
+2. `OnCreatePhysicsState()` registers the Chaos sim callback (`FPhysicsJetAsync`) and pushes the initial `UFixedWingFlightConfig` data.
+3. The player provides input which calls the `SetThrottleInput`, `SetPitchInput`, etc. functions on `UAircraftComponent`.
+4. `AsyncPhysicsTickComponent()` packages the inputs (`FJetPlayerInput` & `FJetDynamics`) and sends them to the physics thread.
+5. `FPhysicsJetAsync::OnPreSimulate_Internal()` calculates G-forces, slip, lift, drag, and thrust, applying impulses directly to the Chaos Particle.
+6. The physics thread outputs `FFlightOutput` back to the game thread.
+7. `UAircraftAnimationInstance` interpolates the flight output to generate visual bone rotations/translations (like flaps, elevators, engine fans).
 
 ## Authoring Model
 
 The intended extension path is:
 
-- Subclass `AJetAircraftPawn` in C++ or Blueprint
-- Assign a skeletal mesh + physics asset
-- Configure wheel setups on `UJetAircraftConfigComponent`
-- Assign a `UJetFlightConfig` asset
-- Optionally assign a `UJetAnimConfig` asset
-- Use an AnimBP based on `UJetAnimationInstance`
-- Use the custom Jet Controller anim node to drive bones
+- Attach a `UAircraftComponent` to any Actor or Pawn.
+- Configure `FAircraftPhysicsProperties` directly on the component (Mass, COM override, Inertia).
+- Assign a `UFixedWingFlightConfig` asset for aerodynamic performance.
+- Optionally assign a `UJetAnimConfig` asset and check `bSendAnimationRatesToInstance`.
+- Use an AnimBP based on `UAircraftAnimationInstance`.
+- Use the custom Jet Controller anim node to drive bones.
 
 Important detail:
 
-- The plugin does not define `SetupPlayerInputComponent()`.
-- Input binding is expected to happen in the consuming pawn/Blueprint/project layer.
-- The protected `SetThrottleInput`, `SetPitchInput`, `SetRollInput`, `SetYawInput`, `SetBrakeInput`, `SetFlapInput`, `SetAirBrakeInput`, `SetEngineToggleInput`, `SetGearRetractionInput`, and `SetAfterburnerInput` functions are the control entry points.
-
-## Key Data Assets
-
-### `UJetFlightConfig`
-
-This is the main aircraft tuning asset.
-
-- Stores one `FJetFlightConfiguration`
-- Contains default F-16-style lift/thrust/authority curves in the constructor
-- Applies presets through `FJetFlightConfiguration::ApplyFlightModelPreset()`
-
-Use `AJetAircraftPawn::SetFlightConfiguration()` when changing configs at runtime. Do not just swap pointers manually.
-
-### `UJetAnimConfig`
-
-This drives animation bindings.
-
-- Organizes control surfaces by behavior group
-- Supports bone rotation, translation, and scale bindings
-- Supports turbofan/propeller continuous spin bindings
-
-This is a data-driven bone mapping system, not a sequence-driven animation system.
+- The component exposes inputs via `SetThrottleInput`, `SetPitchInput`, `SetRollInput`, `SetYawInput`, `SetBrakeInput`, etc.
+- Input binding happens outside the plugin, typically in the project's custom Pawn or PlayerController.
 
 ## Current Invariants You Should Not Break
 
-- The plugin owns aircraft gravity, drag, and angular damping.
-- The mesh is expected to simulate physics, with gravity disabled and damping set to zero.
-- The movement component has Chaos aero/mechanical behavior intentionally disabled because custom flight physics replaces it.
-- `FPhysicsJetAsync` is the authoritative flight simulation path for the server/authority path.
-- Runtime config changes must flow through `SetFlightConfiguration()` so inertia and speed caps are pushed to the physics thread too.
-- Wheel-class swaps use `EnableFlightWheels()` plus `RecreateJetPhysics()` to preserve momentum and refresh Chaos handles.
-- The physics callback stores only plain structs across the thread boundary. Keep UObject access on the game/editor side.
-
-## Important Threading Notes
-
-- The game thread writes `FJetPlayerInput`, `FJetDynamics`, and config into the callback buffers.
-- The physics thread computes forces and outputs `FFlightOutput`.
-- Do not add direct UObject access inside `FPhysicsJetAsync::OnPreSimulate_Internal()`.
-- Do not mutate config curve data live during simulation. The current implementation reads `FRuntimeFloatCurve` data from the copied config used by the physics callback, so runtime edits should go through a full config refresh path.
+- The plugin completely owns aircraft gravity, drag, and angular damping.
+- The Skeletal Mesh must simulate physics.
+- `FPhysicsJetAsync` is the authoritative flight simulation path.
+- Physics thread logic (in `PhysicsThread.cpp`) must ONLY access plain structs (`FJetAsyncInput`, `FJetAsyncOutput`). Never pass `UObject` pointers to the physics thread.
 
 ## Networking State
 
-There is networking scaffolding, but it is not fully active end-to-end.
-
-- Replicated properties exist in `JetReplication.cpp`
-- Helper methods exist to snapshot/apply simulated state
-- The replication branch in `AJetAircraftPawn::Tick()` is currently commented out
-
-If a task is about multiplayer correctness, treat replication as partial/in-progress rather than finished.
+There is networking scaffolding via RPCs (e.g., `Server_SetThrottleInput`) inside `AircraftComponent.cpp`. Input is fully replicated.
+Treat state prediction/correction as in-progress unless specified otherwise.
 
 ## Content Layout
 
 Main content folders:
-
-- `Content/Blueprints`
-  - Example pawn/wheel/support Blueprints
-- `Content/Aircraft_Demo`
-  - Demo assets, input assets, cockpit/gauge meshes/materials
+- `Content/Blueprints` (Example pawn/support Blueprints)
+- `Content/Aircraft_Demo` (Demo assets, cockpits)
 - `Content/F15E_Demo`
-  - F-15E showcase content and FX
 - `Content/Sukhoi_30`
-  - SU-30 content and animations
-- `Content/NewFolder`
-  - Appears to contain duplicate or staging content; inspect before deleting or reorganizing
-
-Resources/icons:
-
-- `Resources/JetAnimConfig16.svg`
-- `Resources/JetAnimConfig64.svg`
 
 ## Safe Change Strategy
 
 When modifying this plugin, prefer this order:
 
 1. Identify which module owns the behavior.
-2. Check whether the behavior already exists in the pawn/config/physics pipeline.
-3. Extend the existing structs/assets first.
+2. Check whether the behavior already exists in the Component pipeline or the Physics Thread callback.
+3. Extend the existing structs (`AircraftDataTypes.h`) first.
 4. Only add new modules or systems if the current architecture clearly cannot support the feature.
 
 For feature work:
-
-- Flight tuning changes usually belong in `JetFlightConfig.h/.cpp`
+- Flight tuning changes usually belong in `FlightConfiguration.h/.cpp`
 - Physics behavior changes usually belong in `PhysicsThread.cpp`
-- Runtime integration changes usually belong in `JetAircraftPawn.h/.cpp` or `JetLibrary.cpp`
-- Input/control changes usually belong in `JetInput.cpp`
-- Animation binding behavior usually belongs in `JetAnimationInstance.cpp` or `JetAnimConfig.h`
-- Asset/editor integration belongs in `JetFlightEditor` or `JetFlightUncooked`
+- Runtime integration and inputs belong in `AircraftComponent.h/.cpp`
+- Animation binding behavior belongs in `AircraftAnimationInstance.cpp` or `AircraftDataTypes.h`
+- Asset/editor integration belongs in `AircraftFlightEditor` or `AircraftFlightUncooked`
 
 ## Validation Notes
 
 - Prefer build validation against UE 5.5 when available.
-- Validate compile risk separately for `JetFlight`, `JetFlightEditor`, and `JetFlightUncooked` when touching shared headers.
-- When changing physics-thread code, review for thread safety, unit conversions, and authority-only behavior.
-- When changing animation code, review both runtime anim instance behavior and editor graph node exposure.
-- When changing anything in `JetAircraftPawn.h`, assume broad rebuild impact because many systems include it.
-
-## Known Project-Specific Nuances
-
-- `AJetAircraftPawn` sets `UJetAnimationInstance` directly on the mesh in the constructor.
-- `UJetAircraftConfigComponent` inherits from `UChaosWheeledVehicleMovementComponent`, but the plugin intentionally overrides most actual flight behavior with custom simulation.
-- `IsJetFlying()` currently infers airborne state from Chaos wheel air-contact state.
-- `DynamicData` is currently minimal; ground-contact state is especially important to the physics model.
-- Debug UI is still present and useful for runtime inspection when `bEnableDebugMode` is enabled.
-
-## If You Need A Fast Starting Point
-
-Start with these files in this order:
-
-1. `Source/JetFlight/Public/JetAircraftPawn.h`
-2. `Source/JetFlight/Private/JetAircraftPawn.cpp`
-3. `Source/JetFlight/Private/PhysicsThread.cpp`
-4. `Source/JetFlight/Public/JetFlightConfig.h`
-5. `Source/JetFlight/Private/JetAnimationInstance.cpp`
-6. `Source/JetFlight/Private/JetLibrary.cpp`
-
-That sequence gives the fastest accurate understanding of how the plugin actually works.
+- When changing physics-thread code, review for thread safety and authority-only behavior.
+- When changing anything in `AircraftDataTypes.h`, assume broad rebuild impact because many systems include it.

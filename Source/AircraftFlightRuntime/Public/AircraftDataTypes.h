@@ -4,30 +4,208 @@
 #include "Curves/CurveFloat.h"
 #include "AircraftDataTypes.generated.h"
 
-// -----------------------------------------------------------------------------
-// Aircraft physics settings
-// A compact struct to hold common aircraft physics tuning values so they can
-// be reused across components and data assets.
-// -----------------------------------------------------------------------------
+
+// =============================================================================
+//  PID CONTROLLER
+// =============================================================================
+
 USTRUCT(BlueprintType)
-struct FAircraftPhysicsSettings
+struct FFlightPIDController
+{
+    GENERATED_BODY()
+
+    /** Proportional gain */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PID")
+    float Kp = 1.0f;
+
+    /** Integral gain */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PID")
+    float Ki = 0.0f;
+
+    /** Derivative gain */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PID")
+    float Kd = 0.0f;
+
+    /** Minimum allowed control output */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PID")
+    float MinOutput = -1.0f;
+
+    /** Maximum allowed control output */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PID")
+    float MaxOutput = 1.0f;
+
+    /** Anti-windup limit for accumulated integral error */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PID")
+    float IntegralClamp = 1.0f;
+
+    /** Accumulated error for integral calculation */
+    UPROPERTY(Transient)
+    float IntegralAccumulator = 0.0f;
+
+    /** Previous error for derivative calculation */
+    UPROPERTY(Transient)
+    float PreviousError = 0.0f;
+
+    /** Tracks if previous error has been initialized */
+    UPROPERTY(Transient)
+    bool bHasPreviousError = false;
+
+    FFlightPIDController() = default;
+
+    FFlightPIDController(float InKp, float InKi, float InKd, float InMinOut = -1.0f, float InMaxOut = 1.0f, float InIntClamp = 1.0f)
+        : Kp(InKp), Ki(InKi), Kd(InKd), MinOutput(InMinOut), MaxOutput(InMaxOut), IntegralClamp(InIntClamp)
+    {
+    }
+
+    void Reset()
+    {
+        IntegralAccumulator = 0.0f;
+        PreviousError = 0.0f;
+        bHasPreviousError = false;
+    }
+
+    float Update(float Error, float DeltaTime)
+    {
+        if (DeltaTime <= 0.0f)
+        {
+            return FMath::Clamp(Error * Kp, MinOutput, MaxOutput);
+        }
+
+        // 1. Proportional term
+        const float P = Kp * Error;
+
+        // 2. Derivative term (rate of change of error)
+        float D = 0.0f;
+        if (bHasPreviousError)
+        {
+            const float ErrorRate = (Error - PreviousError) / DeltaTime;
+            D = Kd * ErrorRate;
+        }
+        else
+        {
+            bHasPreviousError = true;
+        }
+        PreviousError = Error;
+
+        // 3. Integral term with conditional anti-windup clamping
+        const float TentativeOutput = P + (Ki * IntegralAccumulator) + D;
+        const bool bSaturatedHigh = (TentativeOutput >= MaxOutput && Error > 0.0f);
+        const bool bSaturatedLow = (TentativeOutput <= MinOutput && Error < 0.0f);
+
+        if (!bSaturatedHigh && !bSaturatedLow)
+        {
+            IntegralAccumulator += Error * DeltaTime;
+            if (IntegralClamp > 0.0f)
+            {
+                IntegralAccumulator = FMath::Clamp(IntegralAccumulator, -IntegralClamp, IntegralClamp);
+            }
+        }
+        const float I = Ki * IntegralAccumulator;
+
+        // 4. Clamped output
+        return FMath::Clamp(P + I + D, MinOutput, MaxOutput);
+    }
+
+    /**
+     * Specialized PID update for angular errors (radians).
+     * Uses shortest angular delta between frames to eliminate derivative kick across the +/- PI boundary.
+     */
+    float UpdateAngle(float AngleError, float DeltaTime)
+    {
+        const float NormalizedAngleError = FMath::FindDeltaAngleRadians(0.0f, AngleError);
+
+        if (DeltaTime <= 0.0f)
+        {
+            return FMath::Clamp(NormalizedAngleError * Kp, MinOutput, MaxOutput);
+        }
+
+        // 1. Proportional term
+        const float P = Kp * NormalizedAngleError;
+
+        // 2. Derivative term using shortest angular difference across +/- PI wrap
+        float D = 0.0f;
+        if (bHasPreviousError)
+        {
+            const float AngularDelta = FMath::FindDeltaAngleRadians(PreviousError, NormalizedAngleError);
+            const float AngleRate = AngularDelta / DeltaTime;
+            D = Kd * AngleRate;
+        }
+        else
+        {
+            bHasPreviousError = true;
+        }
+        PreviousError = NormalizedAngleError;
+
+        // 3. Integral term with conditional anti-windup clamping
+        const float TentativeOutput = P + (Ki * IntegralAccumulator) + D;
+        const bool bSaturatedHigh = (TentativeOutput >= MaxOutput && NormalizedAngleError > 0.0f);
+        const bool bSaturatedLow = (TentativeOutput <= MinOutput && NormalizedAngleError < 0.0f);
+
+        if (!bSaturatedHigh && !bSaturatedLow)
+        {
+            IntegralAccumulator += NormalizedAngleError * DeltaTime;
+            if (IntegralClamp > 0.0f)
+            {
+                IntegralAccumulator = FMath::Clamp(IntegralAccumulator, -IntegralClamp, IntegralClamp);
+            }
+        }
+        const float I = Ki * IntegralAccumulator;
+
+        // 4. Clamped output
+        return FMath::Clamp(P + I + D, MinOutput, MaxOutput);
+    }
+
+    float UpdateWithDerivative(float Error, float Derivative, float DeltaTime)
+    {
+        if (DeltaTime <= 0.0f)
+        {
+            return FMath::Clamp(Error * Kp, MinOutput, MaxOutput);
+        }
+
+        const float P = Kp * Error;
+        const float D = Kd * Derivative;
+
+        const float TentativeOutput = P + (Ki * IntegralAccumulator) + D;
+        const bool bSaturatedHigh = (TentativeOutput >= MaxOutput && Error > 0.0f);
+        const bool bSaturatedLow = (TentativeOutput <= MinOutput && Error < 0.0f);
+
+        if (!bSaturatedHigh && !bSaturatedLow)
+        {
+            IntegralAccumulator += Error * DeltaTime;
+            if (IntegralClamp > 0.0f)
+            {
+                IntegralAccumulator = FMath::Clamp(IntegralAccumulator, -IntegralClamp, IntegralClamp);
+            }
+        }
+        const float I = Ki * IntegralAccumulator;
+
+        PreviousError = Error;
+        bHasPreviousError = true;
+
+        return FMath::Clamp(P + I + D, MinOutput, MaxOutput);
+    }
+};
+
+
+USTRUCT(BlueprintType)
+struct FAircraftPhysicsProperties
 {
     GENERATED_BODY()
 
     /** Overall mass of the aircraft in kg. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aircraft Physics Settings", meta = (DisplayName = "Aircraft Mass (kg)", DisplayPriority = "2"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aircraft Physics Settings", meta = (DisplayName = "Aircraft Mass (kg)"))
     float AircraftMass = 1500.0f;
 
     /** If true, overrides the automatically calculated center of mass with the CenterOfMass vector. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aircraft Physics Settings", meta = (DisplayName = "Override Center of Mass", InlineEditConditionToggle, DisplayPriority = "3"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aircraft Physics Settings", meta = (DisplayName = "Override Center of Mass", InlineEditConditionToggle))
     bool bOverrideCOM = false;
 
     /** Custom center of mass location relative to the root component. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aircraft Physics Settings", meta = (DisplayName = "Center of Mass Offset", EditCondition = "bOverrideCOM", DisplayPriority = "4"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aircraft Physics Settings", meta = (DisplayName = "Center of Mass Offset", EditCondition = "bOverrideCOM"))
     FVector CenterOfMass = FVector::ZeroVector;
 
     /** Scales the calculated inertia tensor of the aircraft. Values > 1 make rotation more sluggish. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aircraft Physics Settings", meta = (DisplayName = "Inertia Tensor Scale", DisplayPriority = "5"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aircraft Physics Settings", meta = (DisplayName = "Inertia Tensor Scale"))
     FVector InertiaScale = FVector(1.0f, 1.0f, 1.0f);
 };
 
@@ -126,6 +304,10 @@ struct FJetPlayerInput
     /** Wheel brake [0, 1]. Applied when on ground with gear down. */
     UPROPERTY(BlueprintReadWrite, Category = "Flight Control")
     float BrakeInput = 0.f;
+
+    /** Independent nosewheel tiller [-1, 1]. +1 = steer right. Separate from rudder/yaw. */
+    UPROPERTY(BlueprintReadWrite, Category = "Flight Control")
+    float TillerInput = 0.f;
 
     // ── Surface controls ──────────────────────────────────────────────────────
 
@@ -413,4 +595,5 @@ struct FJetAnimResponseConfig
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animation", meta = (DisplayName = "Response Speed", EditCondition = "ResponseMode != EJetAnimResponseMode::Instant", ClampMin = "0.0001", ClampMax = "20.0", UIMin = "0.0001", UIMax = "20.0"))
     float ResponseSpeed = 1.0f;
 };
+
 

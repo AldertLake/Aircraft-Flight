@@ -10,60 +10,35 @@
 #include "AircraftDataTypes.h"
 #include "FlightConfiguration.h"
 #include "UObject/ObjectMacros.h"
-#include "GameFramework/Pawn.h"
 #include "AnimationConfiguration.h"
 
-#if WITH_CHAOS_VEHICLE
-//#include "WheeledVehiclePawn.h"
-#include "ChaosWheeledVehicleMovementComponent.h"
-#endif
+
 #include "Chaos/SimCallbackObject.h"
-
-
 #include "Chaos/PBDRigidParticles.h"
 #include "Chaos/PhysicsObject.h"
 #include "PhysicsProxy/SingleParticlePhysicsProxy.h"
 
 
-
 #include "AircraftComponent.generated.h"
 
+class UAircraftAnimationInstance;
+class UCanvas;
+class FDebugDisplayInfo;
+struct FPropertyChangedEvent;
 
-
-
-// PHYSICS THREAD BS (HERE THE CALCULATION & FORCES APPLICATION HAPPENS).
 
 /* Data sent to the physics thread from game thread */
 struct FJetAsyncInput : public Chaos::FSimCallbackInput {
 
-
-    /**
-     * Reset is called by Chaos before returning the producer buffer to the game thread.
-     * We intentionally do NOT reset Configuration here — see class comment above.
-     */
     void Reset()
     {
         PlayerInput = FJetPlayerInput{};
         DynamicData = FJetDynamics{};
-        // Configuration is preserved — sent once, valid until UpdateFlightConfiguration().
     }
 
-    /** Pilot axes and switches. Written every AsyncPhysicsTick. */
     FJetPlayerInput PlayerInput;
-
-    /** World-sensed runtime state. Written every AsyncPhysicsTick. */
     FJetDynamics DynamicData;
-
-    /**
-     * Aircraft configuration.
-     * Written once in PostInitializeComponents().
-     * Updated manually via AJetMovementCore::UpdateFlightConfiguration().
-     * NOT reset in Reset() — persists across Chaos buffer swaps.
-     */
-    FJetFlightConfiguration Configuration;
-
-
-
+    FJetFlightConfiguration Configuration; // NEVER ADD IN RESET
 };
 
 /* Data sent from the physics thread to the game thread */
@@ -75,63 +50,15 @@ struct FJetAsyncOutput : public Chaos::FSimCallbackOutput {
     }
 
     FFlightOutput FlightDataOutput;
-
-
 };
-
-// =============================================================================
-//  FPhysicsJetAsync
-//
-//  Chaos async physics callback — runs entirely on the physics thread.
-//
-//  ┌─────────────────────────────────────────────────────────────────────────┐
-//  │  REQUIRED COMPONENT SETUP  (call in BeginPlay)                          │
-//  │                                                                         │
-//  │  JetMesh->SetEnableGravity(false);   // plugin owns gravity             │
-//  │  JetMesh->SetLinearDamping(0.f);     // plugin owns drag                │
-//  │  JetMesh->SetAngularDamping(0.f);    // plugin owns angular damping     │
-//  └─────────────────────────────────────────────────────────────────────────┘
-//
-//  LIFECYCLE:
-//    PostInitializeComponents →
-//        CreateAndRegisterSimCallbackObject_External  (creates callback)
-//        PhysicsJetAsync->PhysicsObject = JetMesh->GetPhysicsObjectByName(NAME_None)
-//        GetProducerInputData_External() → write Configuration once
-//    BeginPlay →
-//        Component setup above (gravity/drag/damping)
-//    OnPostInitialize_Internal (first physics substep, physics thread) →
-//        Acquire RigidParticle from PhysicsObject
-//        SetSleepType(NeverSleep), disable Chaos gravity/drag, sync inertia
-//    AsyncPhysicsTickActor (game thread, each substep) →
-//        SendDataToPhysicsThread()   — PlayerInput + DynamicData only
-//        ReceiveDataFromPhysicsThread()
-// =============================================================================
-
 
 /* Physics thread class that apply & calculate flight forces using game thread data. */
 class FPhysicsJetAsync : public Chaos::TSimCallbackObject<FJetAsyncInput, FJetAsyncOutput,
 (Chaos::ESimCallbackOptions::Presimulate | Chaos::ESimCallbackOptions::PhysicsObjectUnregister)> {
 public:
 
-
     Chaos::FConstPhysicsObjectHandle PhysicsObject = nullptr; // filled in game thread in PostInitializeComponents Btw
 
-
-    // =========================================================================
-    //  Chaos callback overrides
-    // =========================================================================
-
-    /**
-     * Called on the physics thread once after registration (before first substep).
-     * Acquires the rigid particle handle and configures Chaos to not interfere
-     * with our custom physics:
-     *   - SetSleepType(NeverSleep) — forces are never silently discarded.
-     *   - SetGravityEnabled(false) — we own gravity via GravForce_UE.
-     *   - SetLinearEtherDrag(0)    — we own drag via DragForce_UE.
-     *   - SetAngularEtherDrag(0)   — we own angular damping via DampTorque_Local.
-     *   - SetI / SetInvI           — syncs Chaos inertia to our config values.
-     *   - SetMaxLinearSpeedSq      — allows supersonic flight (4× VNE).
-     */
     virtual void OnPostInitialize_Internal() override;
 
     virtual void OnPhysicsObjectUnregistered_Internal(Chaos::FConstPhysicsObjectHandle InPhysicsObject) override;
@@ -164,9 +91,6 @@ private:
     float BuffetRollPhase = 0.f;
     float BuffetPitchPhase = 0.f;
 
-
-
- 
     float ComputeAirDensity(float AltM, float RhoSeaLevel) const;
     float ShapeInput(float Input, float Exponent) const;
     float ComputeStallFactor(float AoADeg, float OnsetDeg,
@@ -174,46 +98,42 @@ private:
     float ComputeAxisAuthority(const FRuntimeFloatCurve& Curve, float Airspeed,
                                float DynPressure, float RefDynPressure,
                                float SpeedFactor) const;
-
 };
 
 
-UCLASS(HideCategories = ("Setup", "MechanicalSetup", "Vehicle", "Velocity", "AerofoilSetup", "ThrusterSetup", "ArcadeControl", "VehicleInput", "NavMovement", "MovementComponent", "VehicleSetup"))
-class AIRCRAFTFLIGHTRUNTIME_API UAircraftFlightComponent : public UChaosWheeledVehicleMovementComponent
+UCLASS()
+class AIRCRAFTFLIGHTRUNTIME_API UAircraftComponent : public UActorComponent
 {
     GENERATED_BODY()
 
 public:
 
-    UAircraftFlightComponent();
+    UAircraftComponent();
 
     /** Run and calculate physics directly inside the physics thread for highest accuracy and performance. */
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aircraft Physics Settings", meta = (DisplayName = "Enable Async Physics Thread", EditCondition = "false", DisplayPriority = "0"))
-    bool bEnablePhysicsThread = true;
+	bool bEnablePhysicsThread = true; //It's always true & irelevant & unused, but I keep it here for future use.
 
     /** Main aircraft flight configuration asset. */
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Flight Configuration Asset", meta = (DisplayName = "Flight Configuration Asset", DisplayPriority = "1"))
     TObjectPtr<UFixedWingFlightConfig> FlightConfiguration;
 
-    /** Overall mass of the aircraft in kg. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aircraft Physics Settings", meta = (DisplayName = "Aircraft Mass (kg)", DisplayPriority = "2"))
-    float AircraftMass = 1500.0f;
+    /**/
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "NIGGA", meta = (DisplayName = "PhysicsProperties"))
+    FAircraftPhysicsProperties PhysicsProperties;
 
-    /** If true, overrides the automatically calculated center of mass with the CenterOfMass vector. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aircraft Physics Settings", meta = (DisplayName = "Override Center of Mass", InlineEditConditionToggle, DisplayPriority = "3"))
-    bool bOverrideCOM = false;
 
-    /** Custom center of mass location relative to the root component. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aircraft Physics Settings", meta = (DisplayName = "Center of Mass Offset", EditCondition = "bOverrideCOM", DisplayPriority = "4"))
-    FVector CenterOfMass = FVector::ZeroVector;
 
-    /** Scales the calculated inertia tensor of the aircraft. Values > 1 make rotation more sluggish. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aircraft Physics Settings", meta = (DisplayName = "Inertia Tensor Scale", DisplayPriority = "5"))
-    FVector InertiaScale = FVector(1.0f, 1.0f, 1.0f);
 
+
+    
     /** If true, automatically applies brakes when the engine is off. */
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Vehicle Ground Mechanics", meta = (DisplayName = "Brake When Engine Off", DisplayPriority = "6"))
     bool bBrakeOnEngineOff = true;
+    
+
+
+
 
     /** Send animation rates to the animation instance (eg. engine rotation, Roll, Yaw, Pitch Rates, etc) */
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation Integration", meta = (DisplayName = "Send Animation Rates To Instance", DisplayPriority = "7"))
@@ -235,14 +155,15 @@ public:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation Integration", meta = (DisplayName = "Turbofan Idle Rate", EditCondition = "bSendAnimationRatesToInstance && bEnableJetAnimationConfiguration && bHasTurbofanEngine", ClampMin = "0.0", ClampMax = "1.0", UIMin = "0.0", UIMax = "1.0", DisplayPriority = "11"))
     float TurbofanIdleRate = 0.2f;
 
-#if WITH_EDITOR
-    virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
-#endif
 
-    //virtual void OnCreatePhysicsState() override;
+
+
+
 
 protected:
 
+    virtual void OnRegister() override;
+    virtual bool ShouldCreatePhysicsState() const override;
     virtual void TickComponent(float DeltaTime, enum ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
     virtual void AsyncPhysicsTickComponent(float DeltaTime, float SimTime) override;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -250,169 +171,36 @@ protected:
 
 private:
 
-    /** Copies the AircraftFlight-facing vehicle setup properties into the inherited Chaos vehicle fields. */
-    void SyncChaosVehicleSetup();
-
-
-
     virtual void OnCreatePhysicsState() override;
     virtual void OnDestroyPhysicsState() override;
 
+    void SendDataToPhysicsThread();
+    void ReceiveDataFromPhysicsThread();
 
+    // Cached mesh pointer to avoid repeated casting every frame.
+    mutable TWeakObjectPtr<USkeletalMeshComponent> CachedMesh = nullptr;
 
-
-
-    /* Refference to the active physics thread required for simulation. */
+    // Refference to the active physics thread required for simulation.
     FPhysicsJetAsync* PhysicsJetAsync = nullptr;
 
-    /** Refference to aircraft animation instance */
-    UPROPERTY() TObjectPtr<UFixedWingAnimationInstance> JetAnimationInstance = nullptr;
-
-    /** Main Aircraft Skeletal Mesh Component */
-    UPROPERTY() TObjectPtr<USkeletalMeshComponent> Mesh = nullptr;
+    // Refference to aircraft animation instance
+    UPROPERTY() TObjectPtr<UAircraftAnimationInstance> JetAnimationInstance = nullptr;
 
 
 
 
-
-
-
-
-
-
-
-
-    /** Handles jet rates interpolation logic. */
-    void HandleJetAnimation(float DeltaSeconds);
-
-    /** Prints an error message to the console. */
-    void PrintError(FString ErrorText); 
-
-
-};
-
- 
-class UFixedWingAnimationInstance;
-struct FPropertyChangedEvent;
-//class UJetAnimConfig;
-//class UAircraftFlightComponent;
-//class UChaosVehicleWheel;
-
-class UCanvas;
-class FDebugDisplayInfo;
-
-/* Aicraft pawn class, override this class to creat your new beatiful aircraft. */
-UCLASS(abstract, config = Game, BlueprintType)
-class AIRCRAFTFLIGHTRUNTIME_API AAircraftPawn : public APawn
-{
-    GENERATED_BODY()
-
-
-private:
-
-    AAircraftPawn();
-
-    UPROPERTY(Category = "Components", VisibleDefaultsOnly, BlueprintReadOnly, meta = (AllowPrivateAccess = "true"))
-    TObjectPtr<USkeletalMeshComponent> Mesh;
-
-    UPROPERTY(Category = "Components", VisibleDefaultsOnly, meta = (AllowPrivateAccess = "true"))
-    TObjectPtr<UAircraftFlightComponent> JetAircraftConfigComponent;
-
-
-
-    
-
-    // JET AIRCRAFT DATA VARIABLES //
-
-    /* Player main inputs structure fully replicated & filled by input functions. */
-    UPROPERTY(Replicated) FJetPlayerInput PlayerInput;
-
-    /* Dynaic non static data sent to physics thread in a tick for crutial physics calcualtion. */
-    UPROPERTY() FJetDynamics DynamicData;
-
-    /* Telemetry data used for debugging & avionics sent after every simulation step. */
-    UPROPERTY() FFlightOutput FlightDataOutput;
-
-    /** Current animation rates used by the animation instance. */
-    UPROPERTY(Replicated, Transient) FJetAnimRates AnimationRates;
-
-    /** Original wheel classes cached from the movement component for gear retraction swapping. */
-    TArray<TSubclassOf<UChaosVehicleWheel>> BaseWheelClasses;
 
 
 
 
 public:
+    UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Jet Flight Plugin|Mesh")
+    USkeletalMeshComponent* GetMesh() const;
+    virtual USkeletalMeshComponent* GetMesh_Implementation() const;
 
-    // JET LIBRARY - AIRCRAFT COMPONENTS
-
-    /** Returns the active vehicle movement component. */
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Chaos Wheeled Vehicle")
-    UAircraftFlightComponent* GetVehicleMovementComponent() const;
-
-    /** Returns the main aircraft skeletal mesh. */
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Mesh")
-    USkeletalMeshComponent* GetJetMesh() const;
-
-
-    // JET LIBRARY - AIRCRAFT ANIMATION
-
-    /** Returns the aircraft animation instance. */
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Animation")
-    UFixedWingAnimationInstance* GetJetAnimationInstance() const;
-
-    /* Return the current animation rates used in the anime instance.*/
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Animation")
-    FJetAnimRates GetJetCurrentAnimationRates() const;
-
-    /* Return the target rates requested by pawn, used primarly by the anim instance */
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Animation")
-    FJetAnimRates GetJetLocalAnimationRates() const;
-
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
-    UJetAnimConfig* GetJetAnimationConfiguration() const;
-
-
-    // JET LIBRARY - AIRCRAFT PHYSICS (FLIGHT & TAXI)
-
-    /** Returns the aircraft flight configuration asset. */
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
-    UFixedWingFlightConfig* GetFlightConfiguration() const;
-
-    /** Sets the active flight configuration asset and syncs the resolved config to physics. */
-    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|State")
-    void SetFlightConfiguration(UFixedWingFlightConfig* Configuration, bool bPhysicsThread = true);
-
-    /** Recreate the physics state while preserving current momentum. Heavy Logic: Do NOT call in Tick ! */
-    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|State")
-    void RecreateJetPhysics();
-
-
-
-
-
-
-
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
-    bool IsJetFlying() const;
-
-    virtual void Tick(float DeltaTime) override;
-    virtual void BeginPlay() override;
-    virtual void PostInitializeComponents() override;
-    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
-    virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
-    virtual void AsyncPhysicsTickActor(float DeltaTime, float SimTime) override;
-
-    virtual void DisplayDebug(UCanvas* Canvas, const FDebugDisplayInfo& DebugDisplay, float& YL, float& YPos) override;
-
-    void SendDataToPhysicsThread();
-    void ReceiveDataFromPhysicsThread();
-    void EnableFlightWheels(bool bEnable);
-
-
-
-
-
+    /** Sets the target mesh component directly. */
+    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Mesh")
+    void SetMesh(USkeletalMeshComponent* InMesh) { CachedMesh = InMesh; }
 
 
 
@@ -420,6 +208,40 @@ public:
 
 
 protected:
+
+
+    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Physics")
+    void SetPhysicsProperties(const FAircraftPhysicsProperties& NewProperties);
+
+    /** Sets the active flight configuration asset and syncs the resolved config to the physics thread. */
+    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|State")
+    void SetFlightConfiguration(UFixedWingFlightConfig* NewConfiguration, bool bPhysicsThread = true);
+
+
+    /** Returns the aircraft flight configuration asset. */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    UFixedWingFlightConfig* GetFlightConfiguration() const { return FlightConfiguration; }
+
+    /* Player main inputs structure fully replicated & filled by input functions. */
+    UPROPERTY(Replicated, BlueprintReadOnly, Category = "Flight Control")
+    FJetPlayerInput PlayerInput;
+
+    /** Dynamic sensed data sent to physics thread each tick. */
+    UPROPERTY() FJetDynamics DynamicData;
+
+    /** Telemetry data received from physics thread simulation output. */
+    UPROPERTY() FFlightOutput FlightDataOutput;
+
+public:
+    /** Returns the current player input. */
+    UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|Flight Input")
+    FJetPlayerInput GetPlayerInput() const { return PlayerInput; }
+
+    /** Returns the full flight telemetry output structure. */
+    UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|Flight Output")
+    const FFlightOutput& GetFlightOutput() const { return FlightDataOutput; }
+
+public:
 
     /** Sets engine throttle [0.0 to 1.0]. No effect if the engine is OFF. */
     UFUNCTION(BlueprintCallable, Category = "Flight Control", meta = (DisplayName = "Set Throttle Input"))
@@ -461,10 +283,13 @@ protected:
     UFUNCTION(BlueprintCallable, Category = "Systems Control", meta = (DisplayName = "Set Afterburner Input"))
     void SetAfterburnerInput(bool bActivate);
 
+    /** Sets independent nosewheel tiller [-1.0 to 1.0]. +1 steers right. Separate from rudder. */
+    UFUNCTION(BlueprintCallable, Category = "Systems Control", meta = (DisplayName = "Set Tiller Input"))
+    void SetTillerInput(float Tiller);
+
 protected:
 
-    // INPUT SERVER RPCs (INPUT IS FULLY REPLICATED BTW)
-
+    // INPUT SERVER RPCs (INPUT IS FULLY REPLICATED)
     UFUNCTION(Server, Unreliable) void Server_SetThrottleInput(float Throttle);
     UFUNCTION(Server, Unreliable) void Server_SetPitchInput(float Pitch);
     UFUNCTION(Server, Unreliable) void Server_SetRollInput(float Roll);
@@ -475,103 +300,53 @@ protected:
     UFUNCTION(Server, Reliable) void Server_SetEngineToggleInput(bool bEnabled);
     UFUNCTION(Server, Reliable) void Server_SetGearRetractionInput(bool bRetracted);
     UFUNCTION(Server, Reliable) void Server_SetAfterburnerInput(bool bActivate);
-
-
-
-
-
-
-
-
-
-    
-
-
-
-
+    UFUNCTION(Server, Unreliable) void Server_SetTillerInput(float Tiller);
 
 
 public:
+    // JET LIBRARY - AIRCRAFT ANIMATION
 
-    /** Returns the current spooled throttle [0.0 to 1.0]. */
-    UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|Flight Output|Speed")
-    float GetCurrentThrottle() const { return FlightDataOutput.CurrentThrottle; }
+    /** Returns the aircraft animation instance. */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Animation")
+    UAircraftAnimationInstance* GetJetAnimationInstance() const { return JetAnimationInstance; }
 
-    /** Returns the true airspeed in meters per second (m/s). */
-    UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|Flight Output|Speed")
-    float GetAirspeed() const { return FlightDataOutput.Airspeed_ms; }
+    /* Return the current animation rates used in the anime instance.*/
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Animation")
+    FJetAnimRates GetJetCurrentAnimationRates() const { return FJetAnimRates{}; }
 
-    /** Returns the current speed as a Mach number. */
-    UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|Flight Output|Speed")
-    float GetCurrentMach() const { return FlightDataOutput.CurrentMach; }
+    /* Return the target rates requested by pawn, used primarly by the anim instance */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Animation")
+    FJetAnimRates GetJetLocalAnimationRates() const { return FJetAnimRates{}; }
 
-    /** Returns the dynamic pressure experienced by the aircraft. */
-    UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|Flight Output|Speed")
-    float GetDynamicPressure() const { return FlightDataOutput.DynPressure; }
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    UJetAnimConfig* GetJetAnimationConfiguration() const { return AnimationConfiguration; }
 
-    /** Returns the local air density based on altitude. */
-    UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|Flight Output|Speed")
-    float GetAirDensity() const { return FlightDataOutput.AirDensity; }
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    bool IsJetFlying() const { return !DynamicData.bOnGround; }
 
-    /** Returns the angle of attack in degrees. */
-    UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|Flight Output|Speed")
-    float GetAngleOfAttack() const { return FlightDataOutput.AoA_Degrees; }
+    /** Returns true if any landing gear wheel is currently in contact with the ground. */
+    UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|State")
+    bool AreWheelsOnGround() const { return DynamicData.bOnGround; }
 
-    /** Returns the sideslip angle in degrees. */
-    UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|Flight Output|Speed")
-    float GetSideslipAngle() const { return FlightDataOutput.SideslipAngle_Degrees; }
 
-    /** Returns the true altitude above sea level in meters (m). */
-    UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|Flight Output|Speed")
-    float GetAltitude() const { return FlightDataOutput.Altitude_m; }
+    /** Handles jet rates interpolation logic. */
+    void HandleJetAnimation(float DeltaSeconds);
 
-    /** Returns the axial G-force (spine orientation). */
-    UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|Flight Output|G-Force")
-    float GetAxialGForce() const { return FlightDataOutput.GForce_Axial; }
+    /** Prints an error message to the console. */
+    void PrintError(FString ErrorText); 
 
-    /** Returns the lateral G-force (right wing orientation). */
-    UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|Flight Output|G-Force")
-    float GetLateralGForce() const { return FlightDataOutput.GForce_Lateral; }
+    public:
 
-    /** Returns the longitudinal G-force (nose orientation). */
-    UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|Flight Output|G-Force")
-    float GetLongitudinalGForce() const { return FlightDataOutput.GForce_Longitudinal; }
+#if !UE_BUILD_SHIPPING
+    virtual void DisplayDebug(UCanvas* Canvas, const FDebugDisplayInfo& DebugDisplay, float& YL, float& YPos);
+#endif
 
-    /** Returns the total magnitude of all G-forces. */
-    UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|Flight Output|G-Force")
-    float GetTotalGForce() const { return FlightDataOutput.GForce_Total; }
+    // dont forget to launch debug cvar if true !
+    bool bEnableDebugMode = true;
 
-    /** Returns the current flap deployment value [0, 1]. */
-    UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|Flight Output|Surfaces")
-    float GetCurrentFlap() const { return FlightDataOutput.CurrentFlap; }
+};
 
-    /** Returns true if the aircraft is currently stalled. */
-    UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|Flight Output|Stall")
-    bool IsStalled() const { return FlightDataOutput.bIsStalled; }
-
-    /** Returns the current stall intensity [0, 1]. */
-    UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|Flight Output|Stall")
-    float GetStallIntensity() const { return FlightDataOutput.StallIntensity; }
-
-    /** Returns true if the engine is currently running. */
-    UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|Flight Output|Engine")
-    bool IsEngineOn() const { return FlightDataOutput.bEngineOn; }
-
-    /** Returns true if the afterburner is currently engaged. */
-    UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|Flight Output|Engine")
-    bool IsAfterburnerOn() const { return FlightDataOutput.bAfterburnerOn; }
-
-    /** Returns true if the velocity never exceed speed (VNE) is being surpassed. */
-    UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|Flight Output|Limits")
-    bool IsExceedingVNE() const { return FlightDataOutput.bExceedingVNE; }
-
-    /** Returns true if the maximum positive G-force limit is being surpassed. */
-    UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|Flight Output|Limits")
-    bool IsExceedingPositiveGLimit() const { return FlightDataOutput.bExceedingPositiveGLimit; }
-
-    /** Returns true if the maximum negative G-force limit is being surpassed. */
-    UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|Flight Output|Limits")
-    bool IsExceedingNegativeGLimit() const { return FlightDataOutput.bExceedingNegativeGLimit; }
+ 
 
 
 
@@ -581,8 +356,41 @@ public:
 
 
 
-    /** Returns the current player input. */
-    UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|Flight Input")
-    FJetPlayerInput GetPlayerInput() const { return PlayerInput; }
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+UCLASS(abstract, config = Game, BlueprintType)
+class AIRCRAFTFLIGHTRUNTIME_API AAircraftPawn : public APawn
+{
+    GENERATED_BODY()
+
+private:
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Aircraft", meta = (AllowPrivateAccess = "true")) TObjectPtr<USkeletalMeshComponent> AircraftMesh;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Aircraft", meta = (AllowPrivateAccess = "true")) TObjectPtr<UAircraftComponent> FlightMovementComponent;
+protected:
+
+    UPROPERTY(Replicated, Transient)
+    FJetAnimRates AnimationRates;
+
+    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+public:
+
+    AAircraftPawn();
+
+    UFUNCTION(BlueprintPure, Category = "Aircraft") USkeletalMeshComponent* GetMesh() const { return AircraftMesh; }
+    UFUNCTION(BlueprintPure, Category = "Aircraft") UAircraftComponent* GetFlightComponent() const { return FlightMovementComponent; }
+    virtual void DisplayDebug(UCanvas* Canvas, const FDebugDisplayInfo& DebugDisplay, float& YL, float& YPos) override;
 };

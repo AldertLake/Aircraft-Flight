@@ -1,4 +1,4 @@
-// Fill out your copyright notice in the Description page of Project Settings.
+﻿// Fill out your copyright notice in the Description page of Project Settings.
 
 #pragma once
 
@@ -13,20 +13,23 @@ class AAircraftPawn;
 
 /* Fixed-wing animation instance */
 UCLASS(transient)
-class AIRCRAFTFLIGHTRUNTIME_API UFixedWingAnimationInstance : public UVehicleAnimationInstance {
+class AIRCRAFTFLIGHTRUNTIME_API UAircraftAnimationInstance : public UVehicleAnimationInstance {
 	GENERATED_BODY()
 
 public:
     
-    /* Override functions */
+   
+
+    // Override functions
     virtual void NativeInitializeAnimation() override;
     virtual void NativeUpdateAnimation(float DeltaTime) override;
+
 
 	UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State", meta = (BlueprintThreadSafe))
 	FJetAnimRates GetAnimationRates() const;
 
 	UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State", meta = (BlueprintThreadSafe))
-	AAircraftPawn* GetJetReference() const;
+	UAircraftComponent* GetAircraftComponent() const;
 
 	UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State", meta = (BlueprintThreadSafe))
 	bool IsJetFlying() const;
@@ -37,7 +40,7 @@ private:
 	FJetAnimRates AnimationRates;
 
     UPROPERTY(Transient)
-    TWeakObjectPtr<AAircraftPawn> JetPawnReff;
+    TWeakObjectPtr<UAircraftComponent> AircraftComponentRef;
 
 	bool bIsJetFlying = true;
 
@@ -45,7 +48,7 @@ private:
 
 
 USTRUCT(BlueprintInternalUseOnly)
-struct AIRCRAFTFLIGHTRUNTIME_API FAnimNode_JetController : public FAnimNode_SkeletalControlBase
+struct AIRCRAFTFLIGHTRUNTIME_API FAnimNode_AircraftAnimation : public FAnimNode_SkeletalControlBase
 {
     GENERATED_USTRUCT_BODY()
 

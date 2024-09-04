@@ -1,4 +1,4 @@
-// ---------------------------------------------------
+﻿// ---------------------------------------------------
 // Copyright (c) 2025 AldertLake. All Rights Reserved.
 // GitHub:   https://github.com/AldertLake/
 // Support:  https://ko-fi.com/aldertlake
@@ -12,12 +12,12 @@
 #include "AircraftAnimationController.generated.h"
 
 UCLASS()
-class AIRCRAFTFLIGHTUNCOOKED_API UAnimGraphNode_AircraftController : public UAnimGraphNode_SkeletalControlBase
+class AIRCRAFTFLIGHTUNCOOKED_API UAnimGraphNode_AircraftAnimation : public UAnimGraphNode_SkeletalControlBase
 {
     GENERATED_BODY()
 
     UPROPERTY(EditAnywhere, Category = Settings)
-    FAnimNode_JetController Node;
+    FAnimNode_AircraftAnimation Node;
 
 public:
     // Node Visuals

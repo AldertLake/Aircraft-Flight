@@ -1,11 +1,17 @@
-#include "AircraftComponent.h"
+﻿#include "AircraftComponent.h"
 #include "Net/UnrealNetwork.h"
+
+void UAircraftComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+    DOREPLIFETIME(UAircraftComponent, PlayerInput);
+}
 
 void AAircraftPawn::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
-    DOREPLIFETIME(AAircraftPawn, PlayerInput);
     DOREPLIFETIME(AAircraftPawn, AnimationRates);
-
 }
+

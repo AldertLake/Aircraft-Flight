@@ -1,13 +1,11 @@
 #include "AircraftComponent.h"
 #include "AircraftAnimationInstance.h"
 #include "PBDRigidsSolver.h"
+#include "Engine/CollisionProfile.h"
 
-#if WITH_CHAOS_VEHICLE
-#include "RetractedWheel.h"
-#include "ChaosWheeledVehicleMovementComponent.h"
-#include "ChaosVehicleWheel.h"
-#endif
+#include "Physics/Experimental/PhysScene_Chaos.h"
 
+// for animaton
 namespace {
 
     float ConvertJetInputToAnimationRate(float Input)
@@ -32,170 +30,255 @@ namespace {
     }
 }
 
-UAircraftFlightComponent::UAircraftFlightComponent()
+UAircraftComponent::UAircraftComponent()
 {
-    SyncChaosVehicleSetup();
+    PrimaryComponentTick.bCanEverTick = true;
+    bAutoActivate = true;
+    SetIsReplicatedByDefault(true);
+
+    // CRASH EXPLANATIONS:
+    // 1. Do NOT call GetOwner() or GetMesh() inside constructor (CDO is created with null owner -> 0x42 crash).
+    // 2. Do NOT call SetAsyncPhysicsTickEnabled(true) here: PhysScene_Chaos asserts check(Component && Component->IsActive()).
+    //    We safely activate and enable async physics tick inside OnRegister().
 }
 
-void UAircraftFlightComponent::SyncChaosVehicleSetup()
+void UAircraftComponent::OnRegister()
 {
-    Mass = AircraftMass;
-    bEnableCenterOfMassOverride = bOverrideCOM;
-    CenterOfMassOverride = CenterOfMass;
-    InertiaTensorScale = InertiaScale;
+    Super::OnRegister();
+
+    // Ensure component is marked active before enabling async physics tick to satisfy Chaos assertion
+    SetActive(true);
+    SetAsyncPhysicsTickEnabled(true);
 }
 
-void UAircraftFlightComponent::OnCreatePhysicsState()
+// COMPLETED
+void UAircraftComponent::SetPhysicsProperties(const FAircraftPhysicsProperties& NewProperties)
 {
-    SyncChaosVehicleSetup();
-    Super::OnCreatePhysicsState();
-}
-
-void UAircraftFlightComponent::OnDestroyPhysicsState()
-{
-    Super::OnDestroyPhysicsState();
-}
-
-void UAircraftFlightComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
-{
-}
-
-void UAircraftFlightComponent::AsyncPhysicsTickComponent(float DeltaTime, float SimTime)
-{
-}
-
-void UAircraftFlightComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
-{
-}
-
-void UAircraftFlightComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
-{
-}
-
-#if WITH_EDITOR
-void UAircraftFlightComponent::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
-{
-    Super::PostEditChangeProperty(PropertyChangedEvent);
-    SyncChaosVehicleSetup();
-}
-#endif
-
-
-AAircraftPawn::AAircraftPawn() {
-
-    /* SETUP SKELETAL MESH OF AIRCRAFT JET */
-    Mesh = CreateDefaultSubobject<USkeletalMeshComponent>("Aircraft Mesh");
-    Mesh->SetCollisionProfileName(UCollisionProfile::Vehicle_ProfileName);
-    Mesh->BodyInstance.bSimulatePhysics = false;
-    Mesh->BodyInstance.bNotifyRigidBodyCollision = true;
-    Mesh->BodyInstance.bUseCCD = true;
-    Mesh->SetGenerateOverlapEvents(true);
-    Mesh->SetCanEverAffectNavigation(false);
-    RootComponent = Mesh;
-    Mesh->SetAnimInstanceClass(UFixedWingAnimationInstance::StaticClass());
-    
-#if WITH_CHAOS_VEHICLE
-    /* SETUP JET AIRCRAFT CONFIG COMPONENT (CHAOS WHEELED VEHICLE INCLUDED)*/
-    JetAircraftConfigComponent = CreateDefaultSubobject<UAircraftFlightComponent>(TEXT("Aircraft Configuration"));
-    JetAircraftConfigComponent->SetIsReplicated(true);
-    JetAircraftConfigComponent->UpdatedComponent = Mesh;
-
-    /* SET DEFAULT CHAOS CONFIGURATION VALUES */
-    JetAircraftConfigComponent->bReverseAsBrake = false;
-    JetAircraftConfigComponent->bThrottleAsBrake = false;
-
-    /* DISABLE CHAOS AERODYNAMICS (HANDLED BY JET FLIGHT PLUGIN) */
-    JetAircraftConfigComponent->DragCoefficient = 0.0f;
-    JetAircraftConfigComponent->DownforceCoefficient = 0.0f;
-
-    /* DISABLE SLEEP (KEEP PHYSICS ACTIVE AT ALL TIMES) */
-    JetAircraftConfigComponent->SleepThreshold = 0.0f;
-    JetAircraftConfigComponent->SleepSlopeLimit = 0.0f;
-
-    /* DISABLE MECHANICAL SIMULATION (NOT NEEDED FOR JET AIRCRAFT) */
-    JetAircraftConfigComponent->bMechanicalSimEnabled = false;
-    JetAircraftConfigComponent->TorqueControl.Enabled = false;
-#endif
-
-    
-
-    /* PHYSICS PROPERTIES SETUP */
-    bAsyncPhysicsTickEnabled = true;
-    PrimaryActorTick.bCanEverTick = true;
-    Mesh->SetSimulatePhysics(true);
-    Mesh->SetEnableGravity(false);
-    Mesh->SetIsReplicated(false);
-    Mesh->SetAngularDamping(0.0f);
-    Mesh->SetLinearDamping(0.0f);
-    
-
-
-    /* REPLICATION PROPERTIES */
-    bReplicates = true;
-    SetReplicateMovement(false);
-    bAlwaysRelevant = true;
-    SetNetUpdateFrequency(150);
-    SetMinNetUpdateFrequency(100);
-    NetPriority = 300.f;
-    SetPhysicsReplicationMode(EPhysicsReplicationMode::Default);
-
-}
-
-void AAircraftPawn::PostInitializeComponents()
-{
-    Super::PostInitializeComponents();
-
-    /* Get Required constante variables */
-    const UWorld* World = GetWorld();
-    if (!World) { PrintError("Invalid World context."); return; }
-    if (!Mesh) { PrintError("Aircraft Mesh component is null."); return; }
-    const FPhysScene* PhysScene = World->GetPhysicsScene();
-    if (!PhysScene) { PrintError("Failed to get Physics Scene."); return; }
-    Chaos::FPhysicsSolver* Solver = PhysScene->GetSolver();
-    if (!Solver) { PrintError("Chaos Physics Solver is null."); return; }
-
-#if WITH_CHAOS_VEHICLE
-    /* Cache base wheel classes for wheels swap after gear up*/
-    if (JetAircraftConfigComponent) {
-        BaseWheelClasses.Empty();
-        for (const FChaosWheelSetup& Setup : JetAircraftConfigComponent->WheelSetups)
+    PhysicsProperties = NewProperties;
+    USkeletalMeshComponent* TargetMesh = GetMesh();
+    if (!TargetMesh) return;
+    if (FBodyInstance* BI = TargetMesh->GetBodyInstance())
+    {
+        const float SafeMass = FMath::Max(PhysicsProperties.AircraftMass, 1.0f);
+        BI->SetMassOverride(SafeMass, true);
+        if (PhysicsProperties.bOverrideCOM)
         {
-            BaseWheelClasses.Add(Setup.WheelClass);
+            BI->COMNudge = PhysicsProperties.CenterOfMass;
         }
-    } else { PrintError("JetAircraftConfigComponent Is Not Valid !"); return; }
-#endif
+        BI->InertiaTensorScale = PhysicsProperties.InertiaScale;
+        BI->UpdateMassProperties();
+    }
+}
 
-    /* Register the physics callback */
+// COMPLETED
+USkeletalMeshComponent* UAircraftComponent::GetMesh_Implementation() const
+{
+    // RETURN CACHE IF AVAILABLE
+    if (CachedMesh.IsValid())
+    {
+        return CachedMesh.Get();
+    }
+
+	// RESOLVE IF NO CACHE IS AVAILABLE
+    if (AActor* Owner = GetOwner())
+    {
+        if (USkeletalMeshComponent* RootMesh = Cast<USkeletalMeshComponent>(Owner->GetRootComponent()))
+        {
+            CachedMesh = RootMesh;
+            return RootMesh;
+        }
+
+        if (USkeletalMeshComponent* FoundMesh = Owner->FindComponentByClass<USkeletalMeshComponent>())
+        {
+            CachedMesh = FoundMesh;
+            return FoundMesh;
+        }
+    }
+
+    return nullptr;
+}
+
+// COMPLETED
+void UAircraftComponent::SetFlightConfiguration(UFixedWingFlightConfig* NewConfiguration, bool bPhysicsThread)
+{
+    FlightConfiguration = NewConfiguration;
+    if (!FlightConfiguration) return;
+
+    FJetFlightConfiguration ResolvedConfiguration = FlightConfiguration->FlightConfiguration;
+    ResolvedConfiguration.ApplyFlightModelPreset();
+
+    if (!bPhysicsThread || !PhysicsJetAsync) return;
+
+    // 1. Push configuration to the async input buffer
+    if (auto* AsyncInput = PhysicsJetAsync->GetProducerInputData_External())
+    {
+        AsyncInput->Configuration = ResolvedConfiguration;
+    }
+
+    // 2. Sync Chaos rigid particle inertia and speed limits on the physics thread
+    if (UWorld* World = GetWorld())
+    {
+        if (FPhysScene* PhysScene = World->GetPhysicsScene())
+        {
+            if (Chaos::FPhysicsSolver* Solver = PhysScene->GetSolver())
+            {
+                Chaos::FPBDRigidParticleHandle* Particle = PhysicsJetAsync->GetRigidParticle_External();
+                Solver->EnqueueCommandImmediate([Particle, ResolvedConfiguration]()
+                    {
+                        FPhysicsJetAsync::SyncRigidParticleFlightConfiguration(Particle, ResolvedConfiguration);
+                    });
+            }
+        }
+    }
+}
+
+
+bool UAircraftComponent::ShouldCreatePhysicsState() const
+{
+    return true;
+}
+
+void UAircraftComponent::OnCreatePhysicsState()
+{
+    Super::OnCreatePhysicsState();
+
+    // GET MESH IF VALID
+    USkeletalMeshComponent* TargetMesh = GetMesh();
+    if (!TargetMesh) return;
+
+    // Apply simulation physics flags to the mesh (gravity disabled, zero damping for custom flight physics)
+    TargetMesh->SetSimulatePhysics(true);
+    TargetMesh->SetEnableGravity(false);
+    TargetMesh->SetAngularDamping(0.0f);
+    TargetMesh->SetLinearDamping(0.0f);
+
+    // APPLY PHYSICS PROPERTIES
+    SetPhysicsProperties(PhysicsProperties);
+
+    // GET CHAOS SOLVER
+    UWorld* World = GetWorld();
+    if (!World) return;
+    FPhysScene* PhysScene = World->GetPhysicsScene();
+    if (!PhysScene) return;
+    Chaos::FPhysicsSolver* Solver = PhysScene->GetSolver();
+    if (!Solver) return;
+
+	// REGISTER FLIGHT PHYSICS CALLBACK
     PhysicsJetAsync = Solver->CreateAndRegisterSimCallbackObject_External<FPhysicsJetAsync>();
     if (!PhysicsJetAsync)
     {
-        PrintError(TEXT("Failed to register flight physics callback. Physics simulation will NOT run !"));
-        return;
+        PrintError(TEXT("Failed to register flight physics callback!")); return; 
     }
 
-    /* Bind PhysicsObject so OnPostInitialize_Internal can acquire the particle */
-    PhysicsJetAsync->PhysicsObject = Mesh->GetPhysicsObjectByName(NAME_None);
+    PhysicsJetAsync->PhysicsObject = TargetMesh->GetPhysicsObjectByName(NAME_None);
     if (!PhysicsJetAsync->PhysicsObject)
     {
-        PrintError(TEXT("No PhysicsObject found on JetMesh. Ensure 'Simulate Physics' is enabled in its Body Instance."));
+        PrintError(TEXT("No PhysicsObject found on Mesh. Ensure 'Simulate Physics' is checked on the mesh!")); return; 
     }
 
-    /* Load & send initial flight configuration to physics thread */
-    SetFlightConfiguration(JetAircraftConfigComponent->FlightConfiguration, true);
+	// APPLY DEFAULT FLIGHT CONFIGURATION
+    SetFlightConfiguration(FlightConfiguration);
 
+	PrintError(TEXT("Physics Initialized Successfully")); // to remove later
 }
 
 
+void UAircraftComponent::OnDestroyPhysicsState()
+{
+    SetAsyncPhysicsTickEnabled(false);
+
+	// UNREGISTER CALLBACK FROM CHAOS SOLVER
+    if (PhysicsJetAsync)
+    {
+        if (UWorld* World = GetWorld())
+        {
+            if (FPhysScene* PhysScene = World->GetPhysicsScene())
+            {
+                if (Chaos::FPhysicsSolver* Solver = PhysScene->GetSolver())
+                {
+                    Solver->UnregisterAndFreeSimCallbackObject_External(PhysicsJetAsync);
+                }
+            }
+        }
+        PhysicsJetAsync = nullptr;
+    }
+
+    Super::OnDestroyPhysicsState();
+}
+
+void UAircraftComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+    Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+}
+
+void UAircraftComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+    Super::EndPlay(EndPlayReason);
+}
+
+
+AAircraftPawn::AAircraftPawn()
+{
+    PrimaryActorTick.bCanEverTick = true;
+    AircraftMesh = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("AircraftMesh"));
+    SetRootComponent(AircraftMesh);
+    AircraftMesh->SetCollisionProfileName(UCollisionProfile::Vehicle_ProfileName);
+    AircraftMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+    AircraftMesh->SetSimulatePhysics(true);
+
+    FlightMovementComponent = CreateDefaultSubobject<UAircraftComponent>(TEXT("FlightMovementComponent"));
+
+    if (FlightMovementComponent && AircraftMesh)
+    {
+        FlightMovementComponent->SetMesh(AircraftMesh);
+
+        AircraftMesh->SetSimulatePhysics(true);
+        AircraftMesh->SetEnableGravity(false);
+        AircraftMesh->SetAngularDamping(0.0f);
+        AircraftMesh->SetLinearDamping(0.0f);
+    }
+
+    // ACTOR REPLICATION SETTINGS
+    SetReplicateMovement(false);
+    bAlwaysRelevant = true;
+    SetNetUpdateFrequency(150.0f);
+    SetMinNetUpdateFrequency(100.0f);
+    NetPriority = 300.0f;
+}
+
+void AAircraftPawn::DisplayDebug(UCanvas* Canvas, const FDebugDisplayInfo& DebugDisplay, float& YL, float& YPos)
+{
+    Super::DisplayDebug(Canvas, DebugDisplay, YL, YPos);
+
+#if !UE_BUILD_SHIPPING
+    if (FlightMovementComponent)
+    {
+        FlightMovementComponent->DisplayDebug(Canvas, DebugDisplay, YL, YPos);
+    }
+#endif
+}
+
+
+
+
+
+
+
+
+
+
+
+/*
 void AAircraftPawn::BeginPlay()
 {
     Super::BeginPlay();
 
-    /* Get and cache Jet Animation Instance reference */
-    JetAnimationInstance = Mesh ? Cast<UFixedWingAnimationInstance>(Mesh->GetAnimInstance()) : nullptr;
+    // Get and cache Jet Animation Instance reference 
+    JetAnimationInstance = Mesh ? Cast<UAircraftAnimationInstance>(Mesh->GetAnimInstance()) : nullptr;
     if (!JetAnimationInstance) { PrintError("Failed to get Jet Animation Instance. Check your mesh and AnimBP setup.");}
 
 #if WITH_CHAOS_VEHICLE
-    /* Apply Brake When Engine Is Off & User Want brake On When Engine Off */
+    // Apply Brake When Engine Is Off & User Want brake On When Engine Off
     const float BrakeValue = (JetAircraftConfigComponent->bBrakeOnEngineOff && !PlayerInput.bEngineToggleInput) ? 1.0f : 0.0f;
     GetVehicleMovementComponent()->SetBrakeInput(BrakeValue);
 #endif
@@ -212,37 +295,12 @@ void AAircraftPawn::Tick(float DeltaTime)
     HandleJetAnimation(DeltaTime);
 
     DrawJetDebugUI();
-
-/*  
-    if (FlightJetRepMode == EJetNetSimMode::ServerAuthoritative) {
-
-        if (HasAuthority()) {
-
-            ReplicationState = GetSimulatedJetState();
-        }
-        else ApplySimulatedJetState(DeltaTime, ReplicationState);
-
-    }
-
-    else if (FlightJetRepMode == EJetNetSimMode::ClientAuthoritative) {
-
-        if (HasAuthority()) {
-
-            ApplySimulatedJetState(DeltaTime, ReplicationState);
-
-        }
-
-        else ReplicationState = GetSimulatedJetState();
-
-    }
-
-    else return;
-*/      
+    
 }
 
 void AAircraftPawn::HandleJetAnimation(float DeltaSeconds)
 {
-    UAircraftFlightComponent* VehicleConfig = JetAircraftConfigComponent.Get();
+    UAircraftComponent* VehicleConfig = JetAircraftConfigComponent.Get();
     if (!VehicleConfig) return;
     if (!VehicleConfig->bSendAnimationRatesToInstance) return;
     if (!VehicleConfig->bEnableJetAnimationConfiguration) return;
@@ -275,40 +333,5 @@ void AAircraftPawn::HandleJetAnimation(float DeltaSeconds)
     AnimationRates = UpdatedRates;
 }
 
+*/
 
-void AAircraftPawn::EnableFlightWheels(bool bEnable) {
-#if WITH_CHAOS_VEHICLE
-    auto* VMC = GetVehicleMovementComponent();
-    if (!VMC || BaseWheelClasses.Num() != VMC->WheelSetups.Num()) return;
-
-    /* Swap wheel classes using cached original classes */
-    for (int32 i = 0; i < VMC->WheelSetups.Num(); i++)
-    {
-        VMC->WheelSetups[i].WheelClass = bEnable ? (TSubclassOf<UChaosVehicleWheel>)URetractedWheel::StaticClass() : BaseWheelClasses[i];
-    }
-
-    RecreateJetPhysics();
-#endif
-}
-
-
-
-void AAircraftPawn::EndPlay(const EEndPlayReason::Type EndPlayReason)
-{
-    if (PhysicsJetAsync)
-    {
-        if (UWorld* World = GetWorld())
-        {
-            if (FPhysScene* PhysScene = World->GetPhysicsScene())
-            {
-                if (auto* Solver = PhysScene->GetSolver())
-                {
-                    Solver->UnregisterAndFreeSimCallbackObject_External(PhysicsJetAsync);
-                }
-            }
-        }
-        PhysicsJetAsync = nullptr;
-    }
-
-    Super::EndPlay(EndPlayReason);
-}
