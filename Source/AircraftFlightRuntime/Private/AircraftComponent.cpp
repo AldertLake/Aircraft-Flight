@@ -36,6 +36,11 @@ UAircraftComponent::UAircraftComponent()
     bAutoActivate = true;
     SetIsReplicatedByDefault(true);
 
+    GearTraceCollisionResponses = FCollisionResponseContainer::GetDefaultResponseContainer();
+    GearTraceCollisionResponses.SetResponse(ECollisionChannel::ECC_Vehicle, ECR_Ignore);
+    GearTraceCollisionResponses.SetResponse(ECollisionChannel::ECC_WorldDynamic, ECR_Block);
+    GearTraceCollisionResponses.SetResponse(ECollisionChannel::ECC_WorldStatic, ECR_Block);
+
     // CRASH EXPLANATIONS:
     // 1. Do NOT call GetOwner() or GetMesh() inside constructor (CDO is created with null owner -> 0x42 crash).
     // 2. Do NOT call SetAsyncPhysicsTickEnabled(true) here: PhysScene_Chaos asserts check(Component && Component->IsActive()).
@@ -147,6 +152,7 @@ void UAircraftComponent::OnCreatePhysicsState()
     if (!TargetMesh) return;
 
     // Apply simulation physics flags to the mesh (gravity disabled, zero damping for custom flight physics)
+    TargetMesh->bLocalSpaceKinematics = true;
     TargetMesh->SetSimulatePhysics(true);
     TargetMesh->SetEnableGravity(false);
     TargetMesh->SetAngularDamping(0.0f);
@@ -170,14 +176,31 @@ void UAircraftComponent::OnCreatePhysicsState()
         PrintError(TEXT("Failed to register flight physics callback!")); return; 
     }
 
+    PhysicsJetAsync->World = World;
+
     PhysicsJetAsync->PhysicsObject = TargetMesh->GetPhysicsObjectByName(NAME_None);
     if (!PhysicsJetAsync->PhysicsObject)
     {
         PrintError(TEXT("No PhysicsObject found on Mesh. Ensure 'Simulate Physics' is checked on the mesh!")); return; 
     }
 
+    // INITIALIZE GEAR SYSTEM IF ENABLED
+    if (bEnableGearSystem && GearWheelSetups.Num() > 0)
+    {
+        PhysicsJetAsync->GearSimulation = MakeUnique<FAircraftGearSimulation>();
+        PhysicsJetAsync->GearSimulation->Initialize(GearWheelSetups, TargetMesh, &GearTraceCollisionResponses);
+        PhysicsJetAsync->GearSimulation->FixupSkeletalMesh(TargetMesh);
+    }
+
 	// APPLY DEFAULT FLIGHT CONFIGURATION
     SetFlightConfiguration(FlightConfiguration);
+
+    // Bind to skeletal mesh physics created delegate so FixupSkeletalMesh is reapplied if physics state is recreated (matches Epic ChaosWheeledVehicleMovementComponent line 1337)
+    if (!MeshOnPhysicsStateChangeHandle.IsValid())
+    {
+        MeshOnPhysicsStateChangeHandle = TargetMesh->RegisterOnPhysicsCreatedDelegate(
+            FOnSkelMeshPhysicsCreated::CreateUObject(this, &UAircraftComponent::OnMeshPhysicsCreated));
+    }
 
 	PrintError(TEXT("Physics Initialized Successfully")); // to remove later
 }
@@ -187,9 +210,20 @@ void UAircraftComponent::OnDestroyPhysicsState()
 {
     SetAsyncPhysicsTickEnabled(false);
 
+    if (MeshOnPhysicsStateChangeHandle.IsValid())
+    {
+        if (USkeletalMeshComponent* TargetMesh = GetMesh())
+        {
+            TargetMesh->UnregisterOnPhysicsCreatedDelegate(MeshOnPhysicsStateChangeHandle);
+        }
+        MeshOnPhysicsStateChangeHandle.Reset();
+    }
+
 	// UNREGISTER CALLBACK FROM CHAOS SOLVER
     if (PhysicsJetAsync)
     {
+        PhysicsJetAsync->GearSimulation.Reset();
+
         if (UWorld* World = GetWorld())
         {
             if (FPhysScene* PhysScene = World->GetPhysicsScene())
@@ -204,6 +238,22 @@ void UAircraftComponent::OnDestroyPhysicsState()
     }
 
     Super::OnDestroyPhysicsState();
+}
+
+void UAircraftComponent::OnMeshPhysicsCreated()
+{
+    USkeletalMeshComponent* TargetMesh = GetMesh();
+    if (!TargetMesh) return;
+
+    if (PhysicsJetAsync)
+    {
+        PhysicsJetAsync->PhysicsObject = TargetMesh->GetPhysicsObjectByName(NAME_None);
+
+        if (bEnableGearSystem && PhysicsJetAsync->GearSimulation)
+        {
+            PhysicsJetAsync->GearSimulation->FixupSkeletalMesh(TargetMesh);
+        }
+    }
 }
 
 void UAircraftComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
@@ -224,6 +274,7 @@ AAircraftPawn::AAircraftPawn()
     SetRootComponent(AircraftMesh);
     AircraftMesh->SetCollisionProfileName(UCollisionProfile::Vehicle_ProfileName);
     AircraftMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+    AircraftMesh->bLocalSpaceKinematics = true;
     AircraftMesh->SetSimulatePhysics(true);
 
     FlightMovementComponent = CreateDefaultSubobject<UAircraftComponent>(TEXT("FlightMovementComponent"));
@@ -232,6 +283,7 @@ AAircraftPawn::AAircraftPawn()
     {
         FlightMovementComponent->SetMesh(AircraftMesh);
 
+        AircraftMesh->bLocalSpaceKinematics = true;
         AircraftMesh->SetSimulatePhysics(true);
         AircraftMesh->SetEnableGravity(false);
         AircraftMesh->SetAngularDamping(0.0f);

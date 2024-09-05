@@ -88,7 +88,14 @@ void UAircraftComponent::SendDataToPhysicsThread()
     AsyncInput->PlayerInput = PlayerInput;
     AsyncInput->DynamicData = DynamicData;
 
-
+    // Pass gear simulation parameters
+    AsyncInput->bGearSystemEnabled = bEnableGearSystem && GearWheelSetups.Num() > 0;
+    if (AsyncInput->bGearSystemEnabled)
+    {
+        AsyncInput->GearInput.BrakeInput = PlayerInput.BrakeInput;
+        AsyncInput->GearInput.TillerInput = PlayerInput.TillerInput;
+        AsyncInput->GearInput.bGearDown = !PlayerInput.bGearRetractionInput;
+    }
 }
 
 void UAircraftComponent::ReceiveDataFromPhysicsThread()
@@ -99,7 +106,13 @@ void UAircraftComponent::ReceiveDataFromPhysicsThread()
     if (OutputHandle.Get())
     {
         FlightDataOutput = OutputHandle->FlightDataOutput;
+        GearOutput = OutputHandle->GearOutput;
 
+        // Automatically update bOnGround from landing gear contact if gear system is active
+        if (bEnableGearSystem && GearWheelSetups.Num() > 0)
+        {
+            DynamicData.bOnGround = GearOutput.bAnyWheelOnGround;
+        }
     }
 }
 
@@ -256,7 +269,19 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
 
     const bool bEngineOn = P.bEngineToggleInput;
     const bool bGearDown = !P.bGearRetractionInput;   // lever false = gear DOWN
-    const bool bOnGround = D.bOnGround;
+    
+    // ── LANDING GEAR WHEEL SIMULATION ─────────────────────────────────────
+    const bool bGearSystemActive = AsyncInput->bGearSystemEnabled && GearSimulation.IsValid();
+    if (bGearSystemActive)
+    {
+        if (UWorld* CurrentWorld = World.Get())
+        {
+            GearSimulation->Simulate(Dt, AsyncInput->GearInput, RigidParticle, CurrentWorld);
+            GearSimulation->FillOutput(AsyncOutput.GearOutput);
+        }
+    }
+
+    const bool bOnGround = bGearSystemActive ? AsyncOutput.GearOutput.bAnyWheelOnGround : D.bOnGround;
     const bool bAB = P.bAfterburnerInput && C.bHasAfterburner && bEngineOn;
 
     const float sPitch = ShapeInput(InPitch, C.PitchInputExponent);
@@ -443,8 +468,10 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         : FVector::ZeroVector;
 
     // ── 11. WHEEL BRAKING ─────────────────────────────────────────────────────
-
-    const FVector BrakeForce_UE = (bOnGround && bGearDown && InBrake > 0.f && bMoving)
+    // When the gear system is active, per-wheel friction and braking forces have already
+    // been computed and applied directly at contact points by FAircraftGearSimulation.
+    // Fall back to simple flight brake force only when the gear system is disabled.
+    const FVector BrakeForce_UE = (!bGearSystemActive && bOnGround && bGearDown && InBrake > 0.f && bMoving)
         ? (-Vel_ms / Airspeed) * (C.WheelBrakeForce * InBrake * JetPhysics::kMToCm)
         : FVector::ZeroVector;
 

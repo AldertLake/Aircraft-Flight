@@ -11,6 +11,7 @@
 #include "FlightConfiguration.h"
 #include "UObject/ObjectMacros.h"
 #include "AnimationConfiguration.h"
+#include "AircraftGearSystem.h"
 
 
 #include "Chaos/SimCallbackObject.h"
@@ -39,6 +40,10 @@ struct FJetAsyncInput : public Chaos::FSimCallbackInput {
     FJetPlayerInput PlayerInput;
     FJetDynamics DynamicData;
     FJetFlightConfiguration Configuration; // NEVER ADD IN RESET
+
+    // Gear system input — only used when bGearSystemEnabled = true
+    FGearAsyncInput GearInput;
+    bool bGearSystemEnabled = false;
 };
 
 /* Data sent from the physics thread to the game thread */
@@ -50,6 +55,9 @@ struct FJetAsyncOutput : public Chaos::FSimCallbackOutput {
     }
 
     FFlightOutput FlightDataOutput;
+
+    // Gear system output — only populated when bGearSystemEnabled
+    FGearSystemOutput GearOutput;
 };
 
 /* Physics thread class that apply & calculate flight forces using game thread data. */
@@ -71,6 +79,12 @@ public:
 
     /** Accessor for the particle handle — safe to call from external threads (External suffix). */
     Chaos::FPBDRigidParticleHandle* GetRigidParticle_External() const { return RigidParticle; }
+
+    /** Gear system simulation — owned by this callback, created on game thread. */
+    TUniquePtr<FAircraftGearSimulation> GearSimulation;
+
+    /** World pointer for physics traces — set on game thread in OnCreatePhysicsState. */
+    TWeakObjectPtr<UWorld> World;
 
 private:
 
@@ -130,6 +144,23 @@ public:
     /** If true, automatically applies brakes when the engine is off. */
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Vehicle Ground Mechanics", meta = (DisplayName = "Brake When Engine Off", DisplayPriority = "6"))
     bool bBrakeOnEngineOff = true;
+
+
+    // ── LANDING GEAR SYSTEM ──────────────────────────────────────────────
+
+    /** Master enable for the landing gear wheel simulation system.
+     *  When false, no wheel traces, suspension, friction, or steering is computed.
+     *  The existing simple brake force in PhysicsThread.cpp is used instead. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Landing Gear System", meta = (DisplayName = "Enable Gear System", DisplayPriority = "5"))
+    bool bEnableGearSystem = false;
+
+    /** Wheel setup array — maps wheel config to skeleton bones. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Landing Gear System", meta = (EditCondition = "bEnableGearSystem", DisplayName = "Wheel Setups"))
+    TArray<FAircraftWheelSetup> GearWheelSetups;
+
+    /** Collision response for wheel suspension traces. */
+    UPROPERTY(EditDefaultsOnly, Category = "Landing Gear System", meta = (EditCondition = "bEnableGearSystem", DisplayName = "Wheel Trace Responses"))
+    FCollisionResponseContainer GearTraceCollisionResponses;
     
 
 
@@ -186,6 +217,19 @@ private:
     // Refference to aircraft animation instance
     UPROPERTY() TObjectPtr<UAircraftAnimationInstance> JetAnimationInstance = nullptr;
 
+    // Gear system output — received from physics thread
+    FGearSystemOutput GearOutput;
+
+public:
+    /** Returns true if the gear system is enabled and has wheel setups. */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Gear System")
+    bool IsGearSystemEnabled() const { return bEnableGearSystem && GearWheelSetups.Num() > 0; }
+
+    /** Returns the current gear system output (from physics thread). */
+    const FGearSystemOutput& GetGearOutput() const { return GearOutput; }
+
+    /** Returns the configured wheel setups. */
+    const TArray<FAircraftWheelSetup>& GetGearWheelSetups() const { return GearWheelSetups; }
 
 
 
@@ -200,7 +244,14 @@ public:
 
     /** Sets the target mesh component directly. */
     UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Mesh")
-    void SetMesh(USkeletalMeshComponent* InMesh) { CachedMesh = InMesh; }
+    void SetMesh(USkeletalMeshComponent* InMesh)
+    {
+        CachedMesh = InMesh;
+        if (InMesh)
+        {
+            InMesh->bLocalSpaceKinematics = true;
+        }
+    }
 
 
 
@@ -334,6 +385,12 @@ public:
 
     /** Prints an error message to the console. */
     void PrintError(FString ErrorText); 
+
+    /** Delegate handle for tracking skeletal mesh physics state recreations (e.g. in editor Simulate mode). */
+    FDelegateHandle MeshOnPhysicsStateChangeHandle;
+
+    /** Callback invoked when the target mesh recreates its physics state. */
+    void OnMeshPhysicsCreated();
 
     public:
 

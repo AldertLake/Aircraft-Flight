@@ -1,10 +1,12 @@
 #include "AircraftAnimationInstance.h"
 #include "AircraftComponent.h"
+#include "AircraftGearSystem.h"
 #include "Engine/Engine.h" //maybe
 #include "Animation/AnimInstanceProxy.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/AnimCurveTypes.h"   
 #include "Animation/AnimAttributes.h"
+#include "AnimationRuntime.h"
 
 /* Helper im using to print errors */
 namespace AircraftAnimationDebug
@@ -64,7 +66,46 @@ void UAircraftAnimationInstance::NativeUpdateAnimation(float DeltaTime)
     // Safe to access jet pawn data now
     AnimationRates = AircraftComponentRef->GetJetCurrentAnimationRates();
 	bIsJetFlying = AircraftComponentRef->AreWheelsOnGround() == false; // flying if wheels are NOT on ground
+
+    // Populate gear wheel animation data from gear system output
+    if (AircraftComponentRef.IsValid() && AircraftComponentRef->IsGearSystemEnabled())
+    {
+        const FGearSystemOutput& GearOutput = AircraftComponentRef->GetGearOutput();
+        const TArray<FAircraftWheelSetup>& GearSetups = AircraftComponentRef->GetGearWheelSetups();
+        
+        if (GearWheelAnimData.Num() != GearSetups.Num())
+        {
+            GearWheelAnimData.SetNum(GearSetups.Num());
+            for (int32 i = 0; i < GearSetups.Num(); ++i)
+            {
+                GearWheelAnimData[i].BoneName = GearSetups[i].BoneName;
+                GearWheelAnimData[i].LocOffset = FVector::ZeroVector;
+                GearWheelAnimData[i].RotOffset = FRotator::ZeroRotator;
+            }
+        }
+
+        for (int32 i = 0; i < GearWheelAnimData.Num() && i < GearOutput.Wheels.Num(); ++i)
+        {
+            const FGearWheelOutput& WheelOut = GearOutput.Wheels[i];
+            FWheelAnimationData& AnimData = GearWheelAnimData[i];
+            
+            // Steering angle -> Yaw rotation
+            AnimData.RotOffset.Yaw = WheelOut.SteeringAngle;
+            // Wheel spin -> Pitch rotation  
+            AnimData.RotOffset.Pitch = WheelOut.RotationAngle;
+            AnimData.RotOffset.Roll = 0.0f;
+            
+            // Suspension offset -> Translation along suspension axis
+            const FVector SuspensionAxis = GearSetups[i].WheelConfig.SuspensionAxis;
+            AnimData.LocOffset = -SuspensionAxis * WheelOut.SuspensionOffset;
+        }
+    }
+    else
+    {
+        GearWheelAnimData.Empty();
+    }
 }
+
 
 FJetAnimRates UAircraftAnimationInstance::GetAnimationRates() const {
 	return AnimationRates;
@@ -234,4 +275,96 @@ void FAnimNode_AircraftAnimation::EvaluateSkeletalControl_AnyThread(FComponentSp
 		{
 			return A.BoneIndex < B.BoneIndex;
 		});
+}
+
+
+// =============================================================================
+//  FAnimNode_GearController — Gear Wheel Bone Animation
+//  Adapted from FAnimNode_WheelController in ChaosVehicles plugin
+// =============================================================================
+
+void FAnimNode_GearController::Initialize_AnyThread(const FAnimationInitializeContext& Context)
+{
+    FAnimNode_SkeletalControlBase::Initialize_AnyThread(Context);
+    AnimInstanceProxy = Cast<UAircraftAnimationInstance>(Context.AnimInstanceProxy->GetAnimInstanceObject());
+}
+
+void FAnimNode_GearController::InitializeBoneReferences(const FBoneContainer& RequiredBones)
+{
+    if (!AnimInstanceProxy) return;
+    
+    const TArray<FWheelAnimationData>& WheelAnimData = AnimInstanceProxy->GetGearWheelAnimData();
+    const int32 NumWheels = WheelAnimData.Num();
+    WheelBones.Empty(NumWheels);
+
+    for (int32 WheelIndex = 0; WheelIndex < NumWheels; ++WheelIndex)
+    {
+        FGearBoneLookup& Entry = WheelBones.AddDefaulted_GetRef();
+        Entry.WheelIndex = WheelIndex;
+        Entry.BoneReference.BoneName = WheelAnimData[WheelIndex].BoneName;
+        Entry.BoneReference.Initialize(RequiredBones);
+    }
+
+    // Sort by bone index for correct evaluation order
+    WheelBones.Sort([](const FGearBoneLookup& A, const FGearBoneLookup& B)
+    {
+        return A.BoneReference.BoneIndex < B.BoneReference.BoneIndex;
+    });
+}
+
+bool FAnimNode_GearController::IsValidToEvaluate(const USkeleton* Skeleton, const FBoneContainer& RequiredBones)
+{
+    for (const FGearBoneLookup& Wheel : WheelBones)
+    {
+        if (Wheel.BoneReference.IsValidToEvaluate(RequiredBones))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+void FAnimNode_GearController::EvaluateSkeletalControl_AnyThread(
+    FComponentSpacePoseContext& Output,
+    TArray<FBoneTransform>& OutBoneTransforms)
+{
+    check(OutBoneTransforms.Num() == 0);
+
+    if (!AnimInstanceProxy) return;
+    
+    const TArray<FWheelAnimationData>& WheelAnimData = AnimInstanceProxy->GetGearWheelAnimData();
+    if (WheelAnimData.Num() == 0) return;
+
+    const FBoneContainer& BoneContainer = Output.Pose.GetPose().GetBoneContainer();
+
+    for (const FGearBoneLookup& Wheel : WheelBones)
+    {
+        if (!Wheel.BoneReference.IsValidToEvaluate(BoneContainer)) continue;
+        if (Wheel.WheelIndex >= WheelAnimData.Num()) continue;
+
+        const FWheelAnimationData& AnimData = WheelAnimData[Wheel.WheelIndex];
+        FCompactPoseBoneIndex BoneIndex = Wheel.BoneReference.GetCompactPoseIndex(BoneContainer);
+
+        // Get current transform in component space
+        FTransform NewBoneTM = Output.Pose.GetComponentSpaceTransform(BoneIndex);
+
+        // Convert to bone space for modification
+        FAnimationRuntime::ConvertCSTransformToBoneSpace(
+            Output.AnimInstanceProxy->GetComponentTransform(),
+            Output.Pose, NewBoneTM, BoneIndex, BCS_ComponentSpace);
+
+        // Apply rotation offset (Pitch = wheel spin, Yaw = steering)
+        const FQuat BoneQuat(AnimData.RotOffset);
+        NewBoneTM.SetRotation(BoneQuat * NewBoneTM.GetRotation());
+
+        // Apply translation offset (suspension travel)
+        NewBoneTM.AddToTranslation(AnimData.LocOffset);
+
+        // Convert back to component space
+        FAnimationRuntime::ConvertBoneSpaceTransformToCS(
+            Output.AnimInstanceProxy->GetComponentTransform(),
+            Output.Pose, NewBoneTM, BoneIndex, BCS_ComponentSpace);
+
+        OutBoneTransforms.Add(FBoneTransform(BoneIndex, NewBoneTM));
+    }
 }
