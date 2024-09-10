@@ -1,4 +1,4 @@
-﻿// ---------------------------------------------------
+// ---------------------------------------------------
 // Copyright (c) 2025 AldertLake. All Rights Reserved.
 // GitHub:   https://github.com/AldertLake/
 // Support:  https://ko-fi.com/aldertlake
@@ -13,12 +13,12 @@ FGenericDataAssetActions::FGenericDataAssetActions(FText InName, FColor InColor,
 
 UJetAnimConfigFactory::UJetAnimConfigFactory()
 {
-    SupportedClass = UJetAnimConfig::StaticClass();
+    SupportedClass = UAircraftAnimConfig::StaticClass();
     bCreateNew = true;
     bEditAfterNew = true;
 }
 
 UObject* UJetAnimConfigFactory::FactoryCreateNew(UClass* Class, UObject* InParent, FName Name, EObjectFlags Flags, UObject* Context, FFeedbackContext* Warn)
 {
-    return NewObject<UJetAnimConfig>(InParent, Class, Name, Flags);
+    return NewObject<UAircraftAnimConfig>(InParent, Class, Name, Flags);
 }

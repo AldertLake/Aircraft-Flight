@@ -2,28 +2,26 @@
 #include "AircraftAnimationInstance.h"
 #include "PBDRigidsSolver.h"
 #include "Engine/CollisionProfile.h"
-
 #include "Physics/Experimental/PhysScene_Chaos.h"
 
-// for animaton
-namespace {
-
-    float ConvertJetInputToAnimationRate(float Input)
+namespace
+{
+    float ConvertAxisInputToRate(float Input)
     {
         return FMath::GetMappedRangeValueClamped(FVector2D(-1.0f, 1.0f), FVector2D(0.0f, 1.0f), Input);
     }
 
-    float ResolveJetAnimationRate(float CurrentRate, float TargetRate, const FJetAnimResponseConfig& ResponseConfig, float DeltaSeconds)
+    float ResolveAnimationRate(float CurrentRate, float TargetRate, const FAircraftAnimResponseConfig& ResponseConfig, float DeltaSeconds)
     {
         switch (ResponseConfig.ResponseMode)
         {
-        case EJetAnimResponseMode::Instant:
+        case EAircraftAnimResponseMode::Instant:
             return TargetRate;
 
-        case EJetAnimResponseMode::FastResponse:
+        case EAircraftAnimResponseMode::FastResponse:
             return FMath::FInterpConstantTo(CurrentRate, TargetRate, DeltaSeconds, ResponseConfig.ResponseSpeed);
 
-        case EJetAnimResponseMode::Smooth:
+        case EAircraftAnimResponseMode::Smooth:
         default:
             return FMath::FInterpTo(CurrentRate, TargetRate, DeltaSeconds, ResponseConfig.ResponseSpeed);
         }
@@ -41,10 +39,6 @@ UAircraftComponent::UAircraftComponent()
     GearTraceCollisionResponses.SetResponse(ECollisionChannel::ECC_WorldDynamic, ECR_Block);
     GearTraceCollisionResponses.SetResponse(ECollisionChannel::ECC_WorldStatic, ECR_Block);
 
-    // CRASH EXPLANATIONS:
-    // 1. Do NOT call GetOwner() or GetMesh() inside constructor (CDO is created with null owner -> 0x42 crash).
-    // 2. Do NOT call SetAsyncPhysicsTickEnabled(true) here: PhysScene_Chaos asserts check(Component && Component->IsActive()).
-    //    We safely activate and enable async physics tick inside OnRegister().
 }
 
 void UAircraftComponent::OnRegister()
@@ -259,6 +253,7 @@ void UAircraftComponent::OnMeshPhysicsCreated()
 void UAircraftComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
     Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	HandleJetAnimation(DeltaTime);
 }
 
 void UAircraftComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -349,41 +344,84 @@ void AAircraftPawn::Tick(float DeltaTime)
     DrawJetDebugUI();
     
 }
+*/
 
-void AAircraftPawn::HandleJetAnimation(float DeltaSeconds)
+
+void UAircraftComponent::HandleJetAnimation(float DeltaSeconds)
 {
-    UAircraftComponent* VehicleConfig = JetAircraftConfigComponent.Get();
-    if (!VehicleConfig) return;
-    if (!VehicleConfig->bSendAnimationRatesToInstance) return;
-    if (!VehicleConfig->bEnableJetAnimationConfiguration) return;
+    // ── 1. FLIGHT SURFACES & PROPULSION ANIMATION RATES ─────────────────────
+    if (bEnableAircraftAnimation && AnimationConfiguration)
+    {
+        const UAircraftAnimConfig* AnimConfig = AnimationConfiguration.Get();
+        if (AnimConfig)
+        {
+            // 1. Calculate Target Rates
+            const float TargetPitchRate = ConvertAxisInputToRate(PlayerInput.PitchInput);
+            const float TargetRollRate = ConvertAxisInputToRate(PlayerInput.RollInput);
+            const float TargetYawRate = ConvertAxisInputToRate(PlayerInput.YawInput);
 
-    UJetAnimConfig* AnimConfig = VehicleConfig->AnimationConfiguration.Get();
-    if (!AnimConfig) return;
-    if (!JetAnimationInstance) return;
+            const float TargetFlapsRate = FMath::Clamp(PlayerInput.FlapInput, 0.0f, 1.0f);
+            const float TargetAirbrakeRate = FMath::Clamp(PlayerInput.AirBrakeInput, 0.0f, 1.0f);
+            const float TargetBrakeRate = FMath::Clamp(PlayerInput.BrakeInput, 0.0f, 1.0f);
 
-    const FJetAnimRates CurrentRates = GetJetCurrentAnimationRates();
-    FJetAnimRates UpdatedRates = AnimationRates;
+            const float TargetThrottleRate = FMath::Clamp(PlayerInput.ThrottleInput, 0.0f, 1.0f);
+            const float TargetEngineRate = PlayerInput.bEngineToggleInput ? 1.0f : 0.0f;
+            const float TargetWheelsRetractRate = PlayerInput.bGearRetractionInput ? 1.0f : 0.0f;
 
-    UpdatedRates.PitchRate = ResolveJetAnimationRate(
-        CurrentRates.PitchRate,
-        ConvertJetInputToAnimationRate(PlayerInput.PitchInput),
-        AnimConfig->PitchResponse,
-        DeltaSeconds);
+            // Rotary Fan: -1.0 = Engine Off (0 RPM), 0.0 = Idle (MinRPM), 1.0 = Full Throttle (MaxRPM)
+            const float TargetRotaryFanRate = PlayerInput.bEngineToggleInput ? FMath::Clamp(PlayerInput.ThrottleInput, 0.0f, 1.0f) : -1.0f;
 
-    UpdatedRates.RollRate = ResolveJetAnimationRate(
-        CurrentRates.RollRate,
-        ConvertJetInputToAnimationRate(PlayerInput.RollInput),
-        AnimConfig->RollResponse,
-        DeltaSeconds);
+            // 2. Interpolate Rates towards Target
+            AnimationRates.PitchRate = ResolveAnimationRate(AnimationRates.PitchRate, TargetPitchRate, AnimConfig->PitchResponse, DeltaSeconds);
+            AnimationRates.RollRate = ResolveAnimationRate(AnimationRates.RollRate, TargetRollRate, AnimConfig->RollResponse, DeltaSeconds);
+            AnimationRates.YawRate = ResolveAnimationRate(AnimationRates.YawRate, TargetYawRate, AnimConfig->YawResponse, DeltaSeconds);
 
-    UpdatedRates.YawRate = ResolveJetAnimationRate(
-        CurrentRates.YawRate,
-        ConvertJetInputToAnimationRate(PlayerInput.YawInput),
-        AnimConfig->YawResponse,
-        DeltaSeconds);
+            AnimationRates.FlapsRate = ResolveAnimationRate(AnimationRates.FlapsRate, TargetFlapsRate, AnimConfig->FlapsResponse, DeltaSeconds);
+            AnimationRates.AirbrakeRate = ResolveAnimationRate(AnimationRates.AirbrakeRate, TargetAirbrakeRate, AnimConfig->AirbrakeResponse, DeltaSeconds);
+            AnimationRates.BrakeRate = ResolveAnimationRate(AnimationRates.BrakeRate, TargetBrakeRate, AnimConfig->BrakeResponse, DeltaSeconds);
 
-    AnimationRates = UpdatedRates;
+            AnimationRates.ThrottleRate = ResolveAnimationRate(AnimationRates.ThrottleRate, TargetThrottleRate, AnimConfig->ThrottleResponse, DeltaSeconds);
+            AnimationRates.EngineRate = ResolveAnimationRate(AnimationRates.EngineRate, TargetEngineRate, AnimConfig->EngineResponse, DeltaSeconds);
+            AnimationRates.WheelsRetractRate = ResolveAnimationRate(AnimationRates.WheelsRetractRate, TargetWheelsRetractRate, AnimConfig->WheelsRetractResponse, DeltaSeconds);
+            AnimationRates.RotaryFanRate = ResolveAnimationRate(AnimationRates.RotaryFanRate, TargetRotaryFanRate, AnimConfig->RotaryFanResponse, DeltaSeconds);
+        }
+    }
+
+    // ── 2. LANDING GEAR WHEEL SUSPENSION RATES ──────────────────────────────
+    if (bEnableGearSystem)
+    {
+        if (GearOutput.Wheels.Num() > 0)
+        {
+            const int32 NumWheels = GearWheelSetups.Num();
+            if (AnimationRates.WheelsSuspensionRates.Num() != NumWheels)
+            {
+                AnimationRates.WheelsSuspensionRates.SetNumZeroed(NumWheels);
+            }
+
+            for (int32 i = 0; i < NumWheels && i < GearOutput.Wheels.Num(); ++i)
+            {
+                const FAircraftWheelConfig& Cfg = GearWheelSetups[i].WheelConfig;
+                const float TotalTravel = Cfg.SuspensionMaxRaise + Cfg.SuspensionMaxDrop;
+
+                if (TotalTravel > 0.001f)
+                {
+                    // SuspensionOffset: [-MaxDrop, +MaxRaise] (0 = resting sag on ground)
+                    // Normalized ratio: 0.0 = full droop / hanging in air, 1.0 = full bump / compressed
+                    const float NormalizedRatio = (GearOutput.Wheels[i].SuspensionOffset + Cfg.SuspensionMaxDrop) / TotalTravel;
+                    AnimationRates.WheelsSuspensionRates[i] = FMath::Clamp(NormalizedRatio, 0.0f, 1.0f);
+                }
+                else
+                {
+                    AnimationRates.WheelsSuspensionRates[i] = 0.0f;
+                }
+            }
+        }
+    }
+    else if (AnimationRates.WheelsSuspensionRates.Num() > 0)
+    {
+        AnimationRates.WheelsSuspensionRates.Empty();
+    }
 }
 
-*/
+
 

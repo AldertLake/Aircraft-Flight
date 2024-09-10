@@ -260,7 +260,7 @@ struct FJetDynamics
 
 
 // =============================================================================
-//  FJetPlayerInput
+//  FAircraftInput
 //
 //  Everything the pilot actively controls each frame.
 //  Drive these from your InputAction bindings in the pawn subclass.
@@ -279,7 +279,7 @@ struct FJetDynamics
 // =============================================================================
 
 USTRUCT(BlueprintType)
-struct FJetPlayerInput
+struct FAircraftInput
 {
     GENERATED_BODY()
 
@@ -455,7 +455,7 @@ struct FFlightOutput
 
 
 USTRUCT(BlueprintType)
-struct FJetAnimRates
+struct FAircraftAnimRate
 {
     GENERATED_BODY()
 
@@ -484,7 +484,7 @@ struct FJetAnimRates
     float ThrottleRate = 0.0f;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Propulsion")
-    float TurbofanRate = 0.0f; 
+    float RotaryFanRate = -1.0f; 
 
     // --- Landing Gear Rates ---
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Landing Gear")
@@ -492,11 +492,16 @@ struct FJetAnimRates
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Landing Gear")
     float BrakeRate = 0.0f;  
+
+    /** Normalized suspension compression rate per wheel (0.0 = hanging in air / droop, 1.0 = fully compressed / bump).
+     *  Indexed 1:1 with GearWheelSetups. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Landing Gear")
+    TArray<float> WheelsSuspensionRates;
 };
 
 
 UENUM(BlueprintType)
-enum class EJetBindingType : uint8
+enum class EAircraftBindingType : uint8
 {   
     BoneRotation    UMETA(DisplayName = "Bone Rotation"),
     BoneScale       UMETA(DisplayName = "Bone Scale"),
@@ -512,7 +517,7 @@ enum class ETurbofanAxis : uint8
 };
 
 USTRUCT(BlueprintType)
-struct FJetTurbofanConfig
+struct FAircraftFanConfig
 {
     GENERATED_BODY()
 
@@ -521,6 +526,9 @@ struct FJetTurbofanConfig
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite)
     ETurbofanAxis SpinAxis = ETurbofanAxis::RollAxis;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Fan Setup", meta = (DisplayName = "Min RPM (Idle)"))
+    float MinRPM = 300.0f;
 
     /* Max speed in Rotations Per Minute (RPM) at full throttle */
     UPROPERTY(EditAnywhere, BlueprintReadWrite)
@@ -534,7 +542,7 @@ struct FJetTurbofanConfig
 // --- MAIN STRUCT (CLEANED) ---
 
 USTRUCT(BlueprintType)
-struct FJetSurfaceConfig
+struct FAircraftSurfaceConfig
 {
     GENERATED_BODY()
 
@@ -543,26 +551,26 @@ struct FJetSurfaceConfig
 
     // --- SELECTOR ---
     UPROPERTY(EditAnywhere, BlueprintReadWrite)
-    EJetBindingType TargetType = EJetBindingType::BoneRotation;
+    EAircraftBindingType TargetType = EAircraftBindingType::BoneRotation;
 
     // --- ROTATION SETTINGS (Interpolates Rotators) ---
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (EditCondition = "TargetType == EJetBindingType::BoneRotation", EditConditionHides))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (EditCondition = "TargetType == EAircraftBindingType::BoneRotation", EditConditionHides))
     FRotator MinRotation = FRotator::ZeroRotator;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (EditCondition = "TargetType == EJetBindingType::BoneRotation", EditConditionHides))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (EditCondition = "TargetType == EAircraftBindingType::BoneRotation", EditConditionHides))
     FRotator MaxRotation = FRotator::ZeroRotator;
 
     // --- SCALE SETTINGS (Interpolates Vectors) ---
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (EditCondition = "TargetType == EJetBindingType::BoneScale", EditConditionHides))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (EditCondition = "TargetType == EAircraftBindingType::BoneScale", EditConditionHides))
     FVector MinScale = FVector(1.0f, 1.0f, 1.0f);
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (EditCondition = "TargetType == EJetBindingType::BoneScale", EditConditionHides))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (EditCondition = "TargetType == EAircraftBindingType::BoneScale", EditConditionHides))
     FVector MaxScale = FVector(1.0f, 1.0f, 1.0f);
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (EditCondition = "TargetType == EJetBindingType::BoneLocation", EditConditionHides))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (EditCondition = "TargetType == EAircraftBindingType::BoneLocation", EditConditionHides))
     FVector MinLocation = FVector::ZeroVector;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (EditCondition = "TargetType == EJetBindingType::BoneLocation", EditConditionHides))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (EditCondition = "TargetType == EAircraftBindingType::BoneLocation", EditConditionHides))
     FVector MaxLocation = FVector::ZeroVector;
 
     // --- LOGIC CONTROL ---
@@ -574,7 +582,7 @@ struct FJetSurfaceConfig
 
 
 UENUM(BlueprintType)
-enum class EJetAnimResponseMode : uint8
+enum class EAircraftAnimResponseMode : uint8
 {
     Smooth        UMETA(DisplayName = "Smooth Response"),
     FastResponse  UMETA(DisplayName = "Fast Response"),
@@ -583,16 +591,16 @@ enum class EJetAnimResponseMode : uint8
 
 
 USTRUCT(BlueprintType)
-struct FJetAnimResponseConfig
+struct FAircraftAnimResponseConfig
 {
     GENERATED_BODY()
 
     // Which interpolation style to use for this surface group.
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animation", meta = (DisplayName = "Response Mode"))
-    EJetAnimResponseMode ResponseMode = EJetAnimResponseMode::Smooth;
+    EAircraftAnimResponseMode ResponseMode = EAircraftAnimResponseMode::Smooth;
 
     // How fast the surface responds. Higher = faster interpolation.
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animation", meta = (DisplayName = "Response Speed", EditCondition = "ResponseMode != EJetAnimResponseMode::Instant", ClampMin = "0.0001", ClampMax = "20.0", UIMin = "0.0001", UIMax = "20.0"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animation", meta = (DisplayName = "Response Speed", EditCondition = "ResponseMode != EAircraftAnimResponseMode::Instant", ClampMin = "0.0001", ClampMax = "20.0", UIMin = "0.0001", UIMax = "20.0"))
     float ResponseSpeed = 1.0f;
 };
 

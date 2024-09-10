@@ -1,4 +1,4 @@
-﻿// ---------------------------------------------------
+// ---------------------------------------------------
 // Copyright (c) 2025 AldertLake. All Rights Reserved.
 // GitHub:   https://github.com/AldertLake/
 // Support:  https://ko-fi.com/aldertlake
@@ -24,7 +24,7 @@ void FAircraftFlightEditor::StartupModule()
     AircraftFlightCategory = AssetTools.RegisterAdvancedAssetCategory(FName(TEXT("AircraftFlight")), FText::FromString("Aircraft Flight"));
 
     // Register Jet Anim Config under built-in Animation category
-    RegisterCustomAsset(FText::FromString("Jet Animation Config"), FColor(0, 162, 232), UJetAnimConfig::StaticClass(), "JetAnimConfig16.svg", "JetAnimConfig64.svg", EAssetTypeCategories::Animation);
+    RegisterCustomAsset(FText::FromString("Jet Animation Config"), FColor(0, 162, 232), UAircraftAnimConfig::StaticClass(), "JetAnimConfig16.svg", "JetAnimConfig64.svg", EAssetTypeCategories::Animation);
 
     FSlateStyleRegistry::RegisterSlateStyle(*StyleSet.Get());
 }

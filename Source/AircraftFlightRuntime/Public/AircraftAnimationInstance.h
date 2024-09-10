@@ -3,6 +3,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimInstanceProxy.h"
 #include "VehicleAnimationInstance.h"
 #include "BoneControllers/AnimNode_SkeletalControlBase.h"
 #include "AircraftComponent.h"
@@ -12,25 +14,49 @@
 
 class AAircraftPawn;
 
-/* Fixed-wing animation instance */
+/** Proxy override for aircraft animation instance */
+USTRUCT()
+struct AIRCRAFTFLIGHTRUNTIME_API FAircraftAnimationInstanceProxy : public FAnimInstanceProxy
+{
+    GENERATED_BODY()
+
+    FAircraftAnimationInstanceProxy()
+        : FAnimInstanceProxy()
+    {
+    }
+
+    FAircraftAnimationInstanceProxy(UAnimInstance* Instance)
+        : FAnimInstanceProxy(Instance)
+    {
+    }
+
+    virtual void PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds) override;
+
+    FAircraftAnimRate AnimationRates;
+    bool bEnableAircraftAnimation = false;
+    const UAircraftAnimConfig* AnimationConfiguration = nullptr;
+};
+
+/* Animation Instance Of Aircrafts */
 UCLASS(transient)
-class AIRCRAFTFLIGHTRUNTIME_API UAircraftAnimationInstance : public UVehicleAnimationInstance {
+class AIRCRAFTFLIGHTRUNTIME_API UAircraftAnimationInstance : public UAnimInstance {
+
 	GENERATED_BODY()
 
 public:
     
-   
-
-    // Override functions
     virtual void NativeInitializeAnimation() override;
     virtual void NativeUpdateAnimation(float DeltaTime) override;
 
+	// Returns the aircraft pawn that owns this animation instance.
+	// Note: Works only if Using AAircraftPawn Otherwise Get Owner Directly & Cast To Your Whatveer Pawn Your Using.
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State", meta = (BlueprintThreadSafe))
+    AAircraftPawn* GetAircraftPawn() const { return AircraftPawn.Get(); }
 
-	UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State", meta = (BlueprintThreadSafe))
-	FJetAnimRates GetAnimationRates() const;
+	// Returns the aircraft component from the owning pawn.
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State", meta = (BlueprintThreadSafe))
+    UAircraftComponent* GetAircraftComponent() const { return AircraftComponent.Get(); }
 
-	UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State", meta = (BlueprintThreadSafe))
-	UAircraftComponent* GetAircraftComponent() const;
 
 	UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State", meta = (BlueprintThreadSafe))
 	bool IsJetFlying() const;
@@ -41,15 +67,31 @@ public:
     /** Returns the number of gear wheels configured */
     int32 GetNumGearWheels() const { return GearWheelAnimData.Num(); }
 
+    /** Returns the normalized suspension rate (0.0 = hanging in air, 1.0 = fully compressed) for a specific wheel index */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State", meta = (BlueprintThreadSafe))
+    float GetWheelSuspensionRate(int32 WheelIndex) const
+    {
+        return AircraftProxy.AnimationRates.WheelsSuspensionRates.IsValidIndex(WheelIndex) ? AircraftProxy.AnimationRates.WheelsSuspensionRates[WheelIndex] : 0.0f;
+    }
+
+    /** Returns the full aircraft animation rates struct */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State", meta = (BlueprintThreadSafe))
+    const FAircraftAnimRate& GetAnimationRates() const { return AircraftProxy.AnimationRates; }
+
+
+protected:
+    virtual FAnimInstanceProxy* CreateAnimInstanceProxy() override;
+    virtual void DestroyAnimInstanceProxy(FAnimInstanceProxy* InProxy) override;
+
 private:
 
-    UPROPERTY(Transient)
-	FJetAnimRates AnimationRates;
+    FAircraftAnimationInstanceProxy AircraftProxy;
 
     UPROPERTY(Transient)
-    TWeakObjectPtr<UAircraftComponent> AircraftComponentRef;
+    TWeakObjectPtr<UAircraftComponent> AircraftComponent;
 
-	bool bIsJetFlying = true;
+    UPROPERTY(Transient)
+    TWeakObjectPtr<AAircraftPawn> AircraftPawn;
 
     // Gear animation data — populated from gear system output each frame
     TArray<FWheelAnimationData> GearWheelAnimData;
@@ -98,6 +140,7 @@ public:
         TArray<FBoneTransform>& OutBoneTransforms) override;
     virtual bool IsValidToEvaluate(const USkeleton* Skeleton,
         const FBoneContainer& RequiredBones) override;
+    virtual void GatherDebugData(FNodeDebugData& DebugData) override;
 
 private:
     virtual void InitializeBoneReferences(const FBoneContainer& RequiredBones) override;
@@ -110,13 +153,4 @@ private:
 
     TArray<FGearBoneLookup> WheelBones;
     const UAircraftAnimationInstance* AnimInstanceProxy; // cached for eval
-};
-
-
-/* Rotary-wing animation instance */
-UCLASS(transient)
-class AIRCRAFTFLIGHTRUNTIME_API URotaryWingAnimationInstance : public UVehicleAnimationInstance {
-    GENERATED_BODY()    
-
-    // i will do ths later, don't touch it & forget about it for now, it's a whole different system for helicopters.
 };

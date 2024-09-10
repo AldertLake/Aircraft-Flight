@@ -253,7 +253,7 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
     if (Dt < SMALL_NUMBER) return;
 
     const FJetFlightConfiguration& C = AsyncInput->Configuration;
-    const FJetPlayerInput& P = AsyncInput->PlayerInput;
+    const FAircraftInput& P = AsyncInput->PlayerInput;
     const FJetDynamics& D = AsyncInput->DynamicData;
     FFlightOutput& Out = AsyncOutput.FlightDataOutput;
 
@@ -552,7 +552,12 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
     CtrlTorque_Local.X = (DesiredRoll - LocalOmega.X) * Ixx_UE * SafeRollGain;
     CtrlTorque_Local.Y = (DesiredPitch - LocalOmega.Y) * Iyy_UE * SafePitchGain
         * (1.f - TVBlend) + TVPitchTq;
-    CtrlTorque_Local.Z = (DesiredYaw - LocalOmega.Z) * Izz_UE * SafeYawGain
+        
+    // Disable the artificial yaw rate damper on the ground so it doesn't fight the
+    // physical nose gear steering. We leave DesiredYaw intact so the user retains
+    // full manual rudder authority on the ground, as requested.
+    const float YawDamperZ = bOnGround ? 0.f : LocalOmega.Z;
+    CtrlTorque_Local.Z = (DesiredYaw - YawDamperZ) * Izz_UE * SafeYawGain
         * (1.f - TVBlend) + TVYawTq;
 
     // ── 15. AERODYNAMIC RATE DAMPING  (Cmq / Clp / Cnr) ─────────────────────

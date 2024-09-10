@@ -5,6 +5,8 @@
 // ---------------------------------------------------
 
 #include "AircraftAnimationController.h"
+#include "Kismet2/BlueprintEditorUtils.h"
+#include "Kismet2/CompilerResultsLog.h"
 
 #define LOCTEXT_NAMESPACE "JetFlightNodes"
 
@@ -36,6 +38,20 @@ FLinearColor UAnimGraphNode_GearController::GetNodeTitleColor() const
 FText UAnimGraphNode_GearController::GetTooltipText() const
 {
     return LOCTEXT("GearControllerTooltip", "Animates landing gear wheel bones (spin, steering, suspension travel) based on Aircraft Gear System output.");
+}
+
+void UAnimGraphNode_GearController::ValidateAnimNodePostCompile(class FCompilerResultsLog& MessageLog, class UAnimBlueprintGeneratedClass* CompiledClass, int32 CompiledNodeIndex)
+{
+    if (CompiledClass && !CompiledClass->IsChildOf(UAircraftAnimationInstance::StaticClass()))
+    {
+        MessageLog.Error(TEXT("@@ is only allowed in AircraftAnimationInstance. If this is for an aircraft, please change the parent class to AircraftAnimationInstance (File -> Reparent Blueprint)."), this);
+    }
+}
+
+bool UAnimGraphNode_GearController::IsCompatibleWithGraph(const UEdGraph* TargetGraph) const
+{
+    UBlueprint* Blueprint = FBlueprintEditorUtils::FindBlueprintForGraph(TargetGraph);
+    return (Blueprint != nullptr) && Blueprint->ParentClass && Blueprint->ParentClass->IsChildOf<UAircraftAnimationInstance>() && Super::IsCompatibleWithGraph(TargetGraph);
 }
 
 #undef LOCTEXT_NAMESPACE

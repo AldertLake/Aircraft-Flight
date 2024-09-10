@@ -33,11 +33,11 @@ struct FJetAsyncInput : public Chaos::FSimCallbackInput {
 
     void Reset()
     {
-        PlayerInput = FJetPlayerInput{};
+        PlayerInput = FAircraftInput{};
         DynamicData = FJetDynamics{};
     }
 
-    FJetPlayerInput PlayerInput;
+    FAircraftInput PlayerInput;
     FJetDynamics DynamicData;
     FJetFlightConfiguration Configuration; // NEVER ADD IN RESET
 
@@ -136,7 +136,8 @@ public:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "NIGGA", meta = (DisplayName = "PhysicsProperties"))
     FAircraftPhysicsProperties PhysicsProperties;
 
-
+    UPROPERTY(Replicated, Transient)
+    FAircraftAnimRate AnimationRates;
 
 
 
@@ -164,28 +165,23 @@ public:
     
 
 
-
-
-    /** Send animation rates to the animation instance (eg. engine rotation, Roll, Yaw, Pitch Rates, etc) */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation Integration", meta = (DisplayName = "Send Animation Rates To Instance", DisplayPriority = "7"))
-    bool bSendAnimationRatesToInstance = true;
-
     /** Enable built-in jet animation logic for this aircraft. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation Integration", meta = (DisplayName = "Enable Jet Animation Logic", EditCondition = "bSendAnimationRatesToInstance", DisplayPriority = "8"))
-    bool bEnableJetAnimationConfiguration = false;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation Integration", meta = (DisplayName = "Enable Aircraft Animation", EditCondition = "bSendAnimationRatesToInstance", DisplayPriority = "8"))
+    bool bEnableAircraftAnimation = false;
 
     /** Animation configuration asset used by the jet animation system. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation Integration", meta = (DisplayName = "Animation Configuration Asset", EditCondition = "bSendAnimationRatesToInstance && bEnableJetAnimationConfiguration", DisplayPriority = "9"))
-    TObjectPtr<UJetAnimConfig> AnimationConfiguration = nullptr;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation Integration", meta = (DisplayName = "Animation Configuration", EditCondition = "bSendAnimationRatesToInstance && bEnableAircraftAnimation", DisplayPriority = "9"))
+    TObjectPtr<UAircraftAnimConfig> AnimationConfiguration = nullptr;
 
-    /** Enable this if the aircraft uses a turbofan or propeller engine. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation Integration", meta = (DisplayName = "Has Turbofan/Propeller Engine", EditCondition = "bSendAnimationRatesToInstance && bEnableJetAnimationConfiguration", DisplayPriority = "10"))
+
+
+    /*
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation Integration", meta = (DisplayName = "Has Turbofan/Propeller Engine", EditCondition = "bSendAnimationRatesToInstance && bEnableAircraftAnimation", DisplayPriority = "10"))
     bool bHasTurbofanEngine = false;
 
-    /** Minimum turbofan rotation rate when throttle is zero but engine is running. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation Integration", meta = (DisplayName = "Turbofan Idle Rate", EditCondition = "bSendAnimationRatesToInstance && bEnableJetAnimationConfiguration && bHasTurbofanEngine", ClampMin = "0.0", ClampMax = "1.0", UIMin = "0.0", UIMax = "1.0", DisplayPriority = "11"))
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation Integration", meta = (DisplayName = "Turbofan Idle Rate", EditCondition = "bSendAnimationRatesToInstance && bEnableAircraftAnimation && bHasTurbofanEngine", ClampMin = "0.0", ClampMax = "1.0", UIMin = "0.0", UIMax = "1.0", DisplayPriority = "11"))
     float TurbofanIdleRate = 0.2f;
-
+    */
 
 
 
@@ -215,7 +211,7 @@ private:
     FPhysicsJetAsync* PhysicsJetAsync = nullptr;
 
     // Refference to aircraft animation instance
-    UPROPERTY() TObjectPtr<UAircraftAnimationInstance> JetAnimationInstance = nullptr;
+    UPROPERTY() TObjectPtr<UAircraftAnimationInstance> AircraftAnimInstance = nullptr;
 
     // Gear system output — received from physics thread
     FGearSystemOutput GearOutput;
@@ -275,7 +271,7 @@ protected:
 
     /* Player main inputs structure fully replicated & filled by input functions. */
     UPROPERTY(Replicated, BlueprintReadOnly, Category = "Flight Control")
-    FJetPlayerInput PlayerInput;
+    FAircraftInput PlayerInput;
 
     /** Dynamic sensed data sent to physics thread each tick. */
     UPROPERTY() FJetDynamics DynamicData;
@@ -286,7 +282,7 @@ protected:
 public:
     /** Returns the current player input. */
     UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|Flight Input")
-    FJetPlayerInput GetPlayerInput() const { return PlayerInput; }
+    FAircraftInput GetPlayerInput() const { return PlayerInput; }
 
     /** Returns the full flight telemetry output structure. */
     UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|Flight Output")
@@ -359,25 +355,33 @@ public:
 
     /** Returns the aircraft animation instance. */
     UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Animation")
-    UAircraftAnimationInstance* GetJetAnimationInstance() const { return JetAnimationInstance; }
+    UAircraftAnimationInstance* GetAircraftAnimationInstance() const { return AircraftAnimInstance; }
 
     /* Return the current animation rates used in the anime instance.*/
     UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Animation")
-    FJetAnimRates GetJetCurrentAnimationRates() const { return FJetAnimRates{}; }
+    FAircraftAnimRate GetAircraftAnimationRates() const { return AnimationRates; }
 
-    /* Return the target rates requested by pawn, used primarly by the anim instance */
+    /** Returns the normalized suspension rate (0.0 = hanging in air, 1.0 = fully compressed) for a specific wheel index */
     UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Animation")
-    FJetAnimRates GetJetLocalAnimationRates() const { return FJetAnimRates{}; }
+    float GetWheelSuspensionRate(int32 WheelIndex) const
+    {
+        return AnimationRates.WheelsSuspensionRates.IsValidIndex(WheelIndex) ? AnimationRates.WheelsSuspensionRates[WheelIndex] : 0.0f;
+    }
+
 
     UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
-    UJetAnimConfig* GetJetAnimationConfiguration() const { return AnimationConfiguration; }
+    UAircraftAnimConfig* GetAircraftAnimationConfiguration() const { return AnimationConfiguration; }
 
     UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
-    bool IsJetFlying() const { return !DynamicData.bOnGround; }
+    bool IsAircraftAnimationEnabled() const { return bEnableAircraftAnimation; }
 
-    /** Returns true if any landing gear wheel is currently in contact with the ground. */
-    UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|State")
-    bool AreWheelsOnGround() const { return DynamicData.bOnGround; }
+
+
+
+
+
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    bool IsAircraftOnGround() const { return DynamicData.bOnGround; }
 
 
     /** Handles jet rates interpolation logic. */
@@ -385,7 +389,7 @@ public:
 
     /** Prints an error message to the console. */
     void PrintError(FString ErrorText); 
-
+    
     /** Delegate handle for tracking skeletal mesh physics state recreations (e.g. in editor Simulate mode). */
     FDelegateHandle MeshOnPhysicsStateChangeHandle;
 
@@ -437,9 +441,6 @@ private:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Aircraft", meta = (AllowPrivateAccess = "true")) TObjectPtr<USkeletalMeshComponent> AircraftMesh;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Aircraft", meta = (AllowPrivateAccess = "true")) TObjectPtr<UAircraftComponent> FlightMovementComponent;
 protected:
-
-    UPROPERTY(Replicated, Transient)
-    FJetAnimRates AnimationRates;
 
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 

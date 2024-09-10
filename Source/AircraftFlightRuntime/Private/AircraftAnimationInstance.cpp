@@ -34,6 +34,30 @@ namespace AircraftAnimationDebug
 
 
 
+FAnimInstanceProxy* UAircraftAnimationInstance::CreateAnimInstanceProxy()
+{
+    return &AircraftProxy;
+}
+
+void UAircraftAnimationInstance::DestroyAnimInstanceProxy(FAnimInstanceProxy* InProxy)
+{
+}
+
+void FAircraftAnimationInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds)
+{
+    FAnimInstanceProxy::PreUpdate(InAnimInstance, DeltaSeconds);
+
+    if (UAircraftAnimationInstance* AircraftAnimInst = Cast<UAircraftAnimationInstance>(InAnimInstance))
+    {
+        if (UAircraftComponent* Component = AircraftAnimInst->GetAircraftComponent())
+        {
+            AnimationRates = Component->GetAircraftAnimationRates();
+            AnimationConfiguration = Component->GetAircraftAnimationConfiguration();
+            bEnableAircraftAnimation = Component->IsAircraftAnimationEnabled();
+        }
+    }
+}
+
 void UAircraftAnimationInstance::NativeInitializeAnimation()
 {
     APawn* OwningPawn = TryGetPawnOwner();
@@ -43,11 +67,26 @@ void UAircraftAnimationInstance::NativeInitializeAnimation()
         return;
     }
 
+    AircraftPawn = Cast<AAircraftPawn>(OwningPawn);
+
     UAircraftComponent* Component = OwningPawn->FindComponentByClass<UAircraftComponent>();
 
     if (Component)
     {
-        AircraftComponentRef = Component;
+        AircraftComponent = Component;
+
+        // Pre-populate gear wheel anim data so bone references can initialize during CacheBones_AnyThread
+        if (Component->IsGearSystemEnabled())
+        {
+            const TArray<FAircraftWheelSetup>& GearSetups = Component->GetGearWheelSetups();
+            GearWheelAnimData.SetNum(GearSetups.Num());
+            for (int32 i = 0; i < GearSetups.Num(); ++i)
+            {
+                GearWheelAnimData[i].BoneName = GearSetups[i].BoneName;
+                GearWheelAnimData[i].LocOffset = FVector::ZeroVector;
+                GearWheelAnimData[i].RotOffset = FRotator::ZeroRotator;
+            }
+        }
     }
     else
     {
@@ -55,23 +94,23 @@ void UAircraftAnimationInstance::NativeInitializeAnimation()
     }
 }
 
-void UAircraftAnimationInstance::NativeUpdateAnimation(float DeltaTime)
-{
-    // Validate component reference is still valid - handles dynamic possession changes
-    if (!AircraftComponentRef.IsValid())
+
+void UAircraftAnimationInstance::NativeUpdateAnimation(float DeltaTime) {
+
+    if (!AircraftComponent.IsValid())
     {
         return;
     }
 
-    // Safe to access jet pawn data now
-    AnimationRates = AircraftComponentRef->GetJetCurrentAnimationRates();
-	bIsJetFlying = AircraftComponentRef->AreWheelsOnGround() == false; // flying if wheels are NOT on ground
+    AircraftProxy.AnimationRates = AircraftComponent->GetAircraftAnimationRates();
+    AircraftProxy.AnimationConfiguration = AircraftComponent->GetAircraftAnimationConfiguration();
+    AircraftProxy.bEnableAircraftAnimation = AircraftComponent->IsAircraftAnimationEnabled();
 
     // Populate gear wheel animation data from gear system output
-    if (AircraftComponentRef.IsValid() && AircraftComponentRef->IsGearSystemEnabled())
+    if (AircraftComponent.IsValid() && AircraftComponent->IsGearSystemEnabled())
     {
-        const FGearSystemOutput& GearOutput = AircraftComponentRef->GetGearOutput();
-        const TArray<FAircraftWheelSetup>& GearSetups = AircraftComponentRef->GetGearWheelSetups();
+        const FGearSystemOutput& GearOutput = AircraftComponent->GetGearOutput();
+        const TArray<FAircraftWheelSetup>& GearSetups = AircraftComponent->GetGearWheelSetups();
         
         if (GearWheelAnimData.Num() != GearSetups.Num())
         {
@@ -106,32 +145,22 @@ void UAircraftAnimationInstance::NativeUpdateAnimation(float DeltaTime)
     }
 }
 
-
-FJetAnimRates UAircraftAnimationInstance::GetAnimationRates() const {
-	return AnimationRates;
+bool UAircraftAnimationInstance::IsJetFlying() const
+{
+    return AircraftComponent.IsValid() ? !AircraftComponent->IsAircraftOnGround() : true;
 }
 
-bool UAircraftAnimationInstance::IsJetFlying() const {
-	return bIsJetFlying;
-}
-
-UAircraftComponent* UAircraftAnimationInstance::GetAircraftComponent() const {
-	return AircraftComponentRef.Get();
-}
 
 void FAnimNode_AircraftAnimation::EvaluateSkeletalControl_AnyThread(FComponentSpacePoseContext& Output, TArray<FBoneTransform>& OutBoneTransforms)
 {
-	// 1. SAFE ACCESS
-	UAircraftAnimationInstance* AnimInst = Cast<UAircraftAnimationInstance>(Output.AnimInstanceProxy->GetAnimInstanceObject());
-	if (!AnimInst) return;
+	FAircraftAnimationInstanceProxy* AircraftProxy = static_cast<FAircraftAnimationInstanceProxy*>(Output.AnimInstanceProxy);
+	if (!AircraftProxy || !AircraftProxy->bEnableAircraftAnimation || !AircraftProxy->AnimationConfiguration)
+	{
+		return;
+	}
 
-	UAircraftComponent* JetCore = AnimInst->GetAircraftComponent();
-	if (!JetCore) return;
-
-	const UJetAnimConfig* Config = JetCore->GetJetAnimationConfiguration();
-	if (!Config) return;
-
-	const FJetAnimRates Rates = AnimInst->GetAnimationRates();
+	const UAircraftAnimConfig* Config = AircraftProxy->AnimationConfiguration;
+	const FAircraftAnimRate& Rates = AircraftProxy->AnimationRates;
 
 	const FBoneContainer& BoneContainer = Output.Pose.GetPose().GetBoneContainer();
 	const FReferenceSkeleton& RefSkeleton = Output.AnimInstanceProxy->GetSkeleton()->GetReferenceSkeleton();
@@ -150,9 +179,9 @@ void FAnimNode_AircraftAnimation::EvaluateSkeletalControl_AnyThread(FComponentSp
 	TMap<FCompactPoseBoneIndex, FTransform> BoneMap;
 
 	// --- CONTROL SURFACES LAMBDA ---
-	auto ProcessGroup = [&](const TArray<FJetSurfaceConfig>& Surfaces, float Rate)
+	auto ProcessGroup = [&](const TArray<FAircraftSurfaceConfig>& Surfaces, float Rate)
 		{
-			for (const FJetSurfaceConfig& Surface : Surfaces)
+			for (const FAircraftSurfaceConfig& Surface : Surfaces)
 			{
 				int32 MeshBoneIndex = INDEX_NONE;
 				if (const int32* CachedIndex = BoneIndexCache.Find(Surface.BoneName)) MeshBoneIndex = *CachedIndex;
@@ -174,19 +203,19 @@ void FAnimNode_AircraftAnimation::EvaluateSkeletalControl_AnyThread(FComponentSp
 				FTransform ParentTM = (ParentIndex != INDEX_NONE) ? Output.Pose.GetComponentSpaceTransform(ParentIndex) : FTransform::Identity;
 				FTransform Local = CSTransform.GetRelativeTransform(ParentTM);
 
-				if (Surface.TargetType == EJetBindingType::BoneRotation)
+				if (Surface.TargetType == EAircraftBindingType::BoneRotation)
 				{
 					const FQuat TargetRot = FMath::Lerp(Surface.MinRotation, Surface.MaxRotation, Rate).Quaternion();
 					if (Surface.bAccumulate) Local.SetRotation(Local.GetRotation() * TargetRot);
 					else Local.SetRotation(TargetRot);
 				}
-				else if (Surface.TargetType == EJetBindingType::BoneLocation)
+				else if (Surface.TargetType == EAircraftBindingType::BoneLocation)
 				{
 					const FVector TargetLoc = FMath::Lerp(Surface.MinLocation, Surface.MaxLocation, Rate);
 					if (Surface.bAccumulate) Local.AddToTranslation(TargetLoc);
 					else Local.SetTranslation(TargetLoc);
 				}
-				else if (Surface.TargetType == EJetBindingType::BoneScale)
+				else if (Surface.TargetType == EAircraftBindingType::BoneScale)
 				{
 					const FVector TargetScale = FMath::Lerp(Surface.MinScale, Surface.MaxScale, Rate);
 					if (Surface.bAccumulate) Local.SetScale3D(Local.GetScale3D() * TargetScale);
@@ -199,9 +228,9 @@ void FAnimNode_AircraftAnimation::EvaluateSkeletalControl_AnyThread(FComponentSp
 		};
 
 	// --- TURBOFANS / PROPELLERS LAMBDA ---
-	auto ProcessTurbofans = [&](const TArray<FJetTurbofanConfig>& Fans, float Rate)
+	auto ProcessTurbofans = [&](const TArray<FAircraftFanConfig>& Fans, float Rate)
 		{
-			for (const FJetTurbofanConfig& Fan : Fans)
+			for (const FAircraftFanConfig& Fan : Fans)
 			{
 				int32 MeshBoneIndex = INDEX_NONE;
 				if (const int32* CachedIndex = BoneIndexCache.Find(Fan.BoneName)) MeshBoneIndex = *CachedIndex;
@@ -219,11 +248,20 @@ void FAnimNode_AircraftAnimation::EvaluateSkeletalControl_AnyThread(FComponentSp
 				// Fetch or initialize persistent angle
 				float& CurrentAngle = PersistentSpinAngles.FindOrAdd(Fan.BoneName);
 
-				// Only calculate step if engine is active (Saves CPU, but still applies last known angle so it doesn't snap back)
-				if (Rate > 0.001f)
+				if (Rate > -1.0f)
 				{
-					const float DegreesPerSecond = (Fan.MaxRPM * 360.0f) / 60.0f;
-					const float Step = DegreesPerSecond * Rate * DeltaTime;
+					float TargetRPM = 0.0f;
+					if (Rate > 0.0f)
+					{
+						TargetRPM = FMath::Lerp(Fan.MinRPM, Fan.MaxRPM, Rate);
+					}
+					else
+					{
+						TargetRPM = FMath::Lerp(0.0f, Fan.MinRPM, Rate + 1.0f);
+					}
+
+					const float DegreesPerSecond = (TargetRPM * 360.0f) / 60.0f;
+					const float Step = DegreesPerSecond * DeltaTime;
 					CurrentAngle = FMath::Fmod(CurrentAngle + Step, 360.0f); // Prevents float precision death
 				}
 
@@ -261,8 +299,8 @@ void FAnimNode_AircraftAnimation::EvaluateSkeletalControl_AnyThread(FComponentSp
 	if (!Config->ThrottleBones.IsEmpty())      ProcessGroup(Config->ThrottleBones, Rates.ThrottleRate);
 	if (!Config->EngineBones.IsEmpty())        ProcessGroup(Config->EngineBones, Rates.EngineRate);
 
-	// Execute Turbofans
-	if (!Config->TurbofanBones.IsEmpty())      ProcessTurbofans(Config->TurbofanBones, Rates.TurbofanRate);
+	// Execute RotaryFans
+	if (!Config->RotaryFanBones.IsEmpty()) ProcessTurbofans(Config->RotaryFanBones, Rates.RotaryFanRate);
 
 	// 5. FINALIZE & SORT (Crash Prevention)
 	OutBoneTransforms.Reserve(BoneMap.Num());
@@ -286,7 +324,10 @@ void FAnimNode_AircraftAnimation::EvaluateSkeletalControl_AnyThread(FComponentSp
 void FAnimNode_GearController::Initialize_AnyThread(const FAnimationInitializeContext& Context)
 {
     FAnimNode_SkeletalControlBase::Initialize_AnyThread(Context);
-    AnimInstanceProxy = Cast<UAircraftAnimationInstance>(Context.AnimInstanceProxy->GetAnimInstanceObject());
+    if (Context.AnimInstanceProxy)
+    {
+        AnimInstanceProxy = Cast<UAircraftAnimationInstance>(Context.AnimInstanceProxy->GetAnimInstanceObject());
+    }
 }
 
 void FAnimNode_GearController::InitializeBoneReferences(const FBoneContainer& RequiredBones)
@@ -314,6 +355,17 @@ void FAnimNode_GearController::InitializeBoneReferences(const FBoneContainer& Re
 
 bool FAnimNode_GearController::IsValidToEvaluate(const USkeleton* Skeleton, const FBoneContainer& RequiredBones)
 {
+    if (!AnimInstanceProxy) return false;
+
+    const TArray<FWheelAnimationData>& WheelAnimData = AnimInstanceProxy->GetGearWheelAnimData();
+    if (WheelAnimData.Num() == 0) return false;
+
+    // Self-healing: If WheelBones was initialized empty or size changed, re-initialize from RequiredBones
+    if (WheelBones.Num() != WheelAnimData.Num())
+    {
+        const_cast<FAnimNode_GearController*>(this)->InitializeBoneReferences(RequiredBones);
+    }
+
     for (const FGearBoneLookup& Wheel : WheelBones)
     {
         if (Wheel.BoneReference.IsValidToEvaluate(RequiredBones))
@@ -324,11 +376,48 @@ bool FAnimNode_GearController::IsValidToEvaluate(const USkeleton* Skeleton, cons
     return false;
 }
 
+void FAnimNode_GearController::GatherDebugData(FNodeDebugData& DebugData)
+{
+    FString DebugLine = DebugData.GetNodeName(this);
+    DebugLine += "(";
+    AddDebugNodeData(DebugLine);
+    DebugLine += ")";
+    DebugData.AddDebugItem(DebugLine);
+
+    if (AnimInstanceProxy)
+    {
+        const TArray<FWheelAnimationData>& WheelAnimData = AnimInstanceProxy->GetGearWheelAnimData();
+        for (const FGearBoneLookup& Wheel : WheelBones)
+        {
+            if (Wheel.BoneReference.BoneIndex != INDEX_NONE && Wheel.WheelIndex < WheelAnimData.Num())
+            {
+                DebugLine = FString::Printf(TEXT(" [Gear Wheel %d] Bone: %s, RotOffset: %s, LocOffset: %s"),
+                    Wheel.WheelIndex, *Wheel.BoneReference.BoneName.ToString(),
+                    *WheelAnimData[Wheel.WheelIndex].RotOffset.ToString(),
+                    *WheelAnimData[Wheel.WheelIndex].LocOffset.ToString());
+            }
+            else
+            {
+                DebugLine = FString::Printf(TEXT(" [Gear Wheel %d] Bone: %s (invalid bone)"),
+                    Wheel.WheelIndex, *Wheel.BoneReference.BoneName.ToString());
+            }
+            DebugData.AddDebugItem(DebugLine);
+        }
+    }
+
+    ComponentPose.GatherDebugData(DebugData);
+}
+
 void FAnimNode_GearController::EvaluateSkeletalControl_AnyThread(
     FComponentSpacePoseContext& Output,
     TArray<FBoneTransform>& OutBoneTransforms)
 {
     check(OutBoneTransforms.Num() == 0);
+
+    if (!AnimInstanceProxy && Output.AnimInstanceProxy)
+    {
+        AnimInstanceProxy = Cast<UAircraftAnimationInstance>(Output.AnimInstanceProxy->GetAnimInstanceObject());
+    }
 
     if (!AnimInstanceProxy) return;
     
@@ -336,6 +425,12 @@ void FAnimNode_GearController::EvaluateSkeletalControl_AnyThread(
     if (WheelAnimData.Num() == 0) return;
 
     const FBoneContainer& BoneContainer = Output.Pose.GetPose().GetBoneContainer();
+
+    // Ensure bone references match current wheel count
+    if (WheelBones.Num() != WheelAnimData.Num())
+    {
+        InitializeBoneReferences(BoneContainer);
+    }
 
     for (const FGearBoneLookup& Wheel : WheelBones)
     {

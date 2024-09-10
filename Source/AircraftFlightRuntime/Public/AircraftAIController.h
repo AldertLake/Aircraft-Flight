@@ -16,6 +16,8 @@ class AActor;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnRequestFlareSignature);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnFireGunSignature);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnStartFireGunSignature);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnStopFireGunSignature);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnLaunchHeatSeekerSignature, AActor*, TargetActor);
 
 /**
@@ -62,6 +64,7 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 public:	
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
@@ -76,6 +79,18 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI Flight|Target")
 	TObjectPtr<AActor> CurrentTargetActor = nullptr;
+
+	/** Assigns a new hostile target to engage. Halts gun fire if target changes. */
+	UFUNCTION(BlueprintCallable, Category = "AI Flight|Target")
+	void SetHostileTarget(AActor* NewTarget);
+
+	/** Clears the hostile target. AI resumes forward cruising flight. */
+	UFUNCTION(BlueprintCallable, Category = "AI Flight|Target")
+	void ClearHostileTarget();
+
+	/** Returns the currently assigned hostile target actor. */
+	UFUNCTION(BlueprintPure, Category = "AI Flight|Target")
+	AActor* GetHostileTarget() const { return CurrentTargetActor; }
 
 	// ── Flight & BFM Parameters ───────────────────────────────────────────────
 
@@ -162,6 +177,22 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI Flight|Weapons")
 	float BulletSpeed = 105000.0f;
 
+	/** Aerodynamic drag deceleration coefficient matching weapon system (dv/dt = -Cd * v^2) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI Flight|Weapons")
+	float BulletDragCoefficient = 0.00002f;
+
+	/** Gravity scale multiplier applied to bullet trajectory drop */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI Flight|Weapons")
+	float BulletGravityScale = 1.0f;
+
+	/** Maximum projectile flight lifetime before expiration in seconds */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI Flight|Weapons")
+	float BulletLifespan = 4.0f;
+
+	/** Gun rate of fire in rounds per minute */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI Flight|Weapons")
+	float RateOfFireRPM = 6000.0f;
+
 	/** Maximum effective gun engagement range in cm (e.g. 150000.0 cm = 1.5 km) */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI Flight|Weapons")
 	float GunEffectiveRange = 150000.0f;
@@ -180,6 +211,14 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI Flight|Weapons")
 	float MissileCooldownTime = 10.0f;
+
+	/** True while the AI is actively holding the gun trigger down */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI Flight|Weapons")
+	bool bIsFiringGun = false;
+
+	/** Stops continuous gun firing stream and broadcasts OnStopFireGun */
+	UFUNCTION(BlueprintCallable, Category = "AI Flight|Weapons")
+	void StopFiringGun();
 
 	// ── Defenses ──────────────────────────────────────────────────────────────
 
@@ -205,6 +244,15 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "AI Flight|Defenses")
 	FOnRequestFlareSignature OnRequestFlare;
 
+	/** Triggered when the AI requests continuous gun firing to start */
+	UPROPERTY(BlueprintAssignable, Category = "AI Flight|Weapons")
+	FOnStartFireGunSignature OnStartFireGun;
+
+	/** Triggered when the AI stops continuous gun firing */
+	UPROPERTY(BlueprintAssignable, Category = "AI Flight|Weapons")
+	FOnStopFireGunSignature OnStopFireGun;
+
+	/** Legacy per-fire delegate retained for backwards compatibility */
 	UPROPERTY(BlueprintAssignable, Category = "AI Flight|Weapons")
 	FOnFireGunSignature OnFireGun;
 
@@ -229,8 +277,9 @@ public:
 	void MaintainLevelFlight(float DeltaTime);
 
 	/**
-	 * Exact 3D Ballistic Intercept Predictor with 3-pass fixed-point iteration,
-	 * projectile muzzle velocity, own velocity inheritance, target acceleration, and gravity drop compensation.
+	 * Exact 3D Ballistic Intercept Predictor with 4-pass fixed-point iteration,
+	 * projectile muzzle velocity, own velocity inheritance, analytical aerodynamic drag deceleration,
+	 * target acceleration, and gravity drop compensation.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "AI Flight|Ballistics")
 	bool CalculateBallisticLeadIntercept(
@@ -243,7 +292,9 @@ public:
 		float GravityZ,
 		FVector& OutInterceptPoint,
 		FVector& OutAimDirection,
-		float& OutTimeOfFlight);
+		float& OutTimeOfFlight,
+		float DragCoeff = 0.00002f,
+		float MaxLifespan = 4.0f);
 
 	/**
 	 * Scans 5 forward/lateral/down rays for predictive Ground Collision Avoidance (GCAS).
@@ -268,7 +319,6 @@ private:
 	float CachedRadarAltitude = 100000.0f;
 	float CurrentFlareCooldown = 0.0f;
 	float CurrentMissileCooldown = 0.0f;
-	float GunBurstTimer = 0.0f;
 
 	// Defensive scissors oscillation state
 	float ScissorsRollTimer = 0.0f;

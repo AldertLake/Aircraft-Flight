@@ -51,9 +51,9 @@ enum class EGearSweepType : uint8
 UENUM(BlueprintType)
 enum class EGearAxleType : uint8
 {
-    Undefined = 0,
-    Front,
-    Rear,
+    Undefined = 0   UMETA(DisplayName = "None / Undefined"),
+    NoseGear        UMETA(DisplayName = "Nose Gear"),
+    MainGear        UMETA(DisplayName = "Main Gear"),
 };
 
 // =============================================================================
@@ -83,7 +83,7 @@ struct AIRCRAFTFLIGHTRUNTIME_API FAircraftWheelConfig
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Wheel")
     FVector Offset = FVector::ZeroVector;
 
-    /** Axle classification */
+    /** Gear position / axle classification (Nose Gear vs Main Gear, pairs wheels for anti-roll stabilization) */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Wheel")
     EGearAxleType AxleType = EGearAxleType::Undefined;
 
@@ -120,6 +120,14 @@ struct AIRCRAFTFLIGHTRUNTIME_API FAircraftWheelConfig
     /** Whether this wheel responds to steering input */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Steering")
     bool bAffectedBySteering = false;
+
+    /** Steering angle scale vs forward speed (cm/s). Matches Epic SpeedVsSteeringCurve. If empty, default speed attenuation is used. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Steering")
+    FRuntimeFloatCurve SteeringSpeedCurve;
+
+    /** Rate at which steering angle transitions (degrees per second). <= 0 for instantaneous. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Steering", meta = (ClampMin = "0.0"))
+    float SteeringRate = 120.0f;
 
     // ── Braking ─────────────────────────────────────────────────────────
     /** Maximum brake torque (Nm) */
@@ -171,6 +179,14 @@ struct AIRCRAFTFLIGHTRUNTIME_API FAircraftWheelConfig
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Suspension", meta = (ClampMin = "0.0", ClampMax = "1.0"))
     float RollbarScaling = 0.0f;
 
+    /** Safety margin (cm) above max raise for suspension trace origin */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Suspension")
+    float RaycastSafetyMargin = 10.0f;
+
+    /** If true, skips Chaos native constraint and applies direct spring forces */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Suspension")
+    bool bDisableConstraintSuspension = false;
+
     /** Trace shape type */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Suspension")
     EGearSweepShape SweepShape = EGearSweepShape::Raycast;
@@ -178,6 +194,10 @@ struct AIRCRAFTFLIGHTRUNTIME_API FAircraftWheelConfig
     /** Trace complexity */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Suspension")
     EGearSweepType SweepType = EGearSweepType::SimpleSweep;
+
+    /** Suspension smoothing [0-10], larger values filter terrain micro-jitter (matches Chaos) */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Suspension", meta = (ClampMin = "0.0", ClampMax = "10.0"))
+    float SuspensionSmoothing = 2.0f;
 };
 
 // =============================================================================
@@ -209,10 +229,11 @@ struct AIRCRAFTFLIGHTRUNTIME_API FAircraftWheelSetup
 struct FGearWheelRuntimeState
 {
     // Simulation state
-    float AngularPosition = 0.0f;       // radians — integrated from angular velocity
+    double AngularPosition = 0.0;       // radians — continuous integrated from angular velocity (double precision prevents modulo jumps)
     float AngularVelocity = 0.0f;       // rad/s
     float SteeringAngle = 0.0f;         // degrees
     float SuspensionOffset = 0.0f;      // cm — how far wheel has moved from rest
+    float SmoothedSuspensionOffset = 0.0f; // cm — low-pass filtered offset for visual animation (matches Chaos)
     float WheelLoadForce = 0.0f;        // N — normal force from suspension
     float SurfaceFriction = 1.0f;       // from PhysMaterial
 
@@ -230,6 +251,7 @@ struct FGearWheelRuntimeState
     float SkidMagnitude = 0.0f;
     float SlipAngle = 0.0f;
     bool bABSActivated = false;
+    bool bIsLocked = false;
 
     // Animation & Telemetry
     float RotationAngle = 0.0f;         // degrees — integrated wheel spin for anim
@@ -266,6 +288,7 @@ struct AIRCRAFTFLIGHTRUNTIME_API FGearWheelOutput
     UPROPERTY() FVector SkidNormal = FVector::ZeroVector;
     UPROPERTY() float BrakeTorque = 0.0f;
     UPROPERTY() bool bABSActivated = false;
+    UPROPERTY() bool bIsLocked = false;
     UPROPERTY() FVector ContactPoint = FVector::ZeroVector;
     UPROPERTY() FVector HitLocation = FVector::ZeroVector;
 };
@@ -308,6 +331,8 @@ struct FGearSuspensionState
     float RestingForce = 0.0f;
     float NaturalFrequency = 0.0f;
     float DampingCoefficient = 0.0f;
+    float EffectiveStiffness_N_cm = 0.0f;
+    float EffectiveStiffness_N_m = 0.0f;
     float MaxLength = 0.0f;         // SuspensionMaxRaise + SuspensionMaxDrop
     float TraceLength = 0.0f;       // MaxLength + WheelRadius
 };
@@ -379,7 +404,7 @@ private:
     void CaptureWheelState(Chaos::FPBDRigidParticleHandle* Handle);
     void PerformSuspensionTraces(UWorld* World, Chaos::FPBDRigidParticleHandle* Handle);
     void ApplySuspensionForces(float DeltaTime, Chaos::FPBDRigidParticleHandle* Handle);
-    void ProcessSteering(const FGearAsyncInput& Input);
+    void ProcessSteering(float DeltaTime, const FGearAsyncInput& Input);
     void ApplyWheelFrictionForces(float DeltaTime, const FGearAsyncInput& Input, Chaos::FPBDRigidParticleHandle* Handle);
 
     // ── Helpers ─────────────────────────────────────────────────────────
@@ -388,10 +413,10 @@ private:
      *  Adapted from UChaosVehicleMovementComponent::LocateBoneOffset. */
     static bool LocateBoneOffset(USkeletalMeshComponent* Mesh, FName BoneName, FVector& OutOffset);
 
-    /** Compute sprung masses across wheels based on their positions.
-     *  Adapted from Chaos::FSuspensionUtility::ComputeSprungMasses. */
-    static void ComputeSprungMasses(const TArray<FVector>& WheelPositions, float TotalMass,
-                                     TArray<float>& OutSprungMasses);
+    /** Compute sprung masses across wheels based on their positions and Center of Mass.
+     *  Uses Chaos::FSuspensionUtility::ComputeSprungMasses. */
+    static void ComputeSprungMasses(const TArray<FVector>& WheelPositions, const FVector& LocalCOM,
+                                     float TotalMass, TArray<float>& OutSprungMasses);
 
     /** Apply force at world position to rigid body (generates torque about COM). */
     void AddForceAtPosition(Chaos::FPBDRigidParticleHandle* Handle,

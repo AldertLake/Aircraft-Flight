@@ -1,4 +1,4 @@
-﻿// ---------------------------------------------------
+// ---------------------------------------------------
 // Copyright (c) 2025 AldertLake. All Rights Reserved.
 // GitHub:   https://github.com/AldertLake/
 // Support:  https://ko-fi.com/aldertlake
@@ -30,14 +30,14 @@ void UAircraftComponent::PrintError(FString ErrorText)
 
 
 /*
-FJetAnimRates AAircraftPawn::GetJetCurrentAnimationRates() const
+FAircraftAnimRate AAircraftPawn::GetJetCurrentAnimationRates() const
 {
     if (JetAnimationInstance)
     {
         return JetAnimationInstance.Get()->GetAnimationRates();
     }
 
-    return FJetAnimRates{};
+    return FAircraftAnimRate{};
 }
 
 UJetAnimConfig* AAircraftPawn::GetJetAnimationConfiguration() const {
@@ -58,7 +58,7 @@ UFixedWingFlightConfig* AAircraftPawn::GetFlightConfiguration() const
     return nullptr;
 }
 
-FJetAnimRates AAircraftPawn::GetJetLocalAnimationRates() const {
+FAircraftAnimRate AAircraftPawn::GetJetLocalAnimationRates() const {
     return AnimationRates;
 }
 

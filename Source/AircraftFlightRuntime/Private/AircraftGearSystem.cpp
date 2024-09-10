@@ -19,6 +19,7 @@
 #include "Engine/SkinnedAssetCommon.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "Chaos/PhysicsObjectInterface.h"
+#include "SuspensionUtility.h"
 
 void FAircraftGearSimulation::Initialize(const TArray<FAircraftWheelSetup>& InSetups, USkeletalMeshComponent* Mesh, const FCollisionResponseContainer* InTraceResponses)
 {
@@ -37,10 +38,20 @@ void FAircraftGearSimulation::Initialize(const TArray<FAircraftWheelSetup>& InSe
 
     TArray<FVector> WheelPositions;
     float TotalMass = 1000.0f;
+    FVector LocalCOM = FVector::ZeroVector;
 
     if (Mesh->GetBodyInstance())
     {
         TotalMass = Mesh->GetBodyInstance()->GetBodyMass();
+
+        // Calculate Center of Mass relative to root body space (matches Epic Chaos Vehicles)
+        if (Mesh->GetBodyInstance()->BodySetup.IsValid() && Mesh->GetSkinnedAsset())
+        {
+            FVector WorldCOM = Mesh->GetBodyInstance()->GetCOMPosition();
+            FVector MeshLocalCOM = Mesh->GetComponentTransform().InverseTransformPosition(WorldCOM);
+            FMatrix RootBodyMTX = Mesh->GetSkinnedAsset()->GetComposedRefPoseMatrix(Mesh->GetBodyInstance()->BodySetup->BoneName);
+            LocalCOM = RootBodyMTX.InverseTransformPosition(MeshLocalCOM);
+        }
     }
     
     TraceParams = FCollisionQueryParams(SCENE_QUERY_STAT(AircraftGearSuspensionTrace), false, Mesh->GetOwner());
@@ -89,7 +100,7 @@ void FAircraftGearSimulation::Initialize(const TArray<FAircraftWheelSetup>& InSe
     }
     
     TArray<float> SprungMasses;
-    ComputeSprungMasses(WheelPositions, TotalMass, SprungMasses);
+    ComputeSprungMasses(WheelPositions, LocalCOM, TotalMass, SprungMasses);
     
     for (int32 i = 0; i < NumWheels; ++i)
     {
@@ -99,13 +110,16 @@ void FAircraftGearSimulation::Initialize(const TArray<FAircraftWheelSetup>& InSe
         // Resting force in Newtons: balances gravity at rest
         SuspensionStates[i].RestingForce = Mass * 9.80665f;
 
-        // Dynamic stiffness scaled to sprung mass so the suspension supports the aircraft at mid-travel
-        float DynamicStiffness_N_cm = (SuspensionStates[i].RestingForce * 1.5f) / FMath::Max(WheelSetups[i].WheelConfig.SuspensionMaxRaise, 5.0f);
+        // Static sag stiffness: at resting equilibrium (SuspensionOffset = 0), spring force equals RestingForce
+        float StaticSag_cm = FMath::Max(WheelSetups[i].WheelConfig.SuspensionMaxDrop, 1.0f);
+        float DynamicStiffness_N_cm = SuspensionStates[i].RestingForce / StaticSag_cm;
         float ConfigStiffness_N_cm = WheelSetups[i].WheelConfig.SpringRate * 0.01f;
         float EffectiveStiffness_N_cm = FMath::Max(DynamicStiffness_N_cm, ConfigStiffness_N_cm);
 
-        // Effective stiffness in N/m for natural frequency: 1 N/cm = 100 N/m
+        // Effective stiffness in N/m for natural frequency and Chaos native constraints: 1 N/cm = 100 N/m
         float EffectiveStiffness_N_m = EffectiveStiffness_N_cm * 100.0f;
+        SuspensionStates[i].EffectiveStiffness_N_cm = EffectiveStiffness_N_cm;
+        SuspensionStates[i].EffectiveStiffness_N_m = EffectiveStiffness_N_m;
         SuspensionStates[i].NaturalFrequency = FMath::Sqrt(EffectiveStiffness_N_m / Mass);
         // Damping coefficient in N/(cm/s)
         SuspensionStates[i].DampingCoefficient = 0.2f * WheelSetups[i].WheelConfig.SuspensionDampingRatio * FMath::Sqrt(EffectiveStiffness_N_cm * Mass);
@@ -185,9 +199,14 @@ void FAircraftGearSimulation::FixupSkeletalMesh(USkeletalMeshComponent* Mesh)
                     if (Chaos::FSuspensionConstraint* Constraint = static_cast<Chaos::FSuspensionConstraint*>(ConstraintHandle.Constraint))
                     {
                         Constraint->SetHardstopStiffness(1.0f);
-                        // Matches Epic ChaosWheeledVehicleMovementComponent line 1267: Chaos::MToCm(SpringRate) * 0.25f
-                        Constraint->SetSpringStiffness(WheelSetup.WheelConfig.SpringRate * 100.0f * 0.25f);
-                        Constraint->SetSpringPreload(WheelSetup.WheelConfig.SpringPreload * 100.0f);
+                        // Scale spring stiffness to true aircraft mass/load capacity (in Chaos constraint units)
+                        float Stiffness = SuspensionStates[WheelIdx].EffectiveStiffness_N_m * 0.25f;
+                        if (Stiffness <= 0.0f)
+                        {
+                            Stiffness = WheelSetup.WheelConfig.SpringRate * 100.0f * 0.25f;
+                        }
+                        Constraint->SetSpringStiffness(Stiffness);
+                        Constraint->SetSpringPreload(SuspensionStates[WheelIdx].RestingForce * 0.01f);
                         Constraint->SetSpringDamping(WheelSetup.WheelConfig.SuspensionDampingRatio * 5.0f);
                         Constraint->SetMinLength(-WheelSetup.WheelConfig.SuspensionMaxRaise);
                         Constraint->SetMaxLength(WheelSetup.WheelConfig.SuspensionMaxDrop);
@@ -220,6 +239,10 @@ void FAircraftGearSimulation::Simulate(float DeltaTime, const FGearAsyncInput& I
         for (int32 WheelIdx = 0; WheelIdx < WheelStates.Num(); ++WheelIdx)
         {
             WheelStates[WheelIdx].bInContact = false;
+            WheelStates[WheelIdx].SuspensionOffset = 0.0f; // Flush rest position inside wheel bays
+            WheelStates[WheelIdx].SmoothedSuspensionOffset = 0.0f;
+            WheelStates[WheelIdx].AngularVelocity = 0.0f;
+            WheelStates[WheelIdx].SteeringAngle = 0.0f;
             if (WheelIdx < ConstraintHandles.Num() && ConstraintHandles[WheelIdx].IsValid())
             {
                 if (Chaos::FSuspensionConstraint* Constraint = static_cast<Chaos::FSuspensionConstraint*>(ConstraintHandles[WheelIdx].Constraint))
@@ -246,7 +269,7 @@ void FAircraftGearSimulation::Simulate(float DeltaTime, const FGearAsyncInput& I
     CaptureWheelState(Handle);
     PerformSuspensionTraces(World, Handle);
     ApplySuspensionForces(DeltaTime, Handle);
-    ProcessSteering(Input);
+    ProcessSteering(DeltaTime, Input);
     ApplyWheelFrictionForces(DeltaTime, Input, Handle);
 }
 
@@ -281,12 +304,13 @@ void FAircraftGearSimulation::PerformSuspensionTraces(UWorld* World, Chaos::FPBD
         const FGearSuspensionState& SuspState = SuspensionStates[i];
         const FAircraftWheelConfig& Config = WheelSetups[i].WheelConfig;
 
-        // Trace starts with 40cm safety margin above max raise to prevent starting inside terrain during fast descent
+        float SafetyMargin = Config.RaycastSafetyMargin;
+        // Trace starts with configurable safety margin above max raise
         FVector TraceStart = VehicleWorldTransform.TransformPosition(
-            SuspState.LocalRestPosition - Config.SuspensionAxis * (Config.SuspensionMaxRaise + 40.0f));
-        // Trace ends below full extension + wheel radius + 20cm safety margin
+            SuspState.LocalRestPosition - Config.SuspensionAxis * (Config.SuspensionMaxRaise + SafetyMargin));
+        // Trace ends below full extension + wheel radius
         FVector TraceEnd = VehicleWorldTransform.TransformPosition(
-            SuspState.LocalRestPosition + Config.SuspensionAxis * (Config.SuspensionMaxDrop + Config.WheelRadius + 20.0f));
+            SuspState.LocalRestPosition + Config.SuspensionAxis * (Config.SuspensionMaxDrop + Config.WheelRadius));
 
         State.bInContact = false;
         State.TraceResult = FHitResult();
@@ -302,7 +326,9 @@ void FAircraftGearSimulation::PerformSuspensionTraces(UWorld* World, Chaos::FPBD
         else
         {
             FCollisionShape SphereShape = FCollisionShape::MakeSphere(Config.WheelRadius);
-            FVector SweepStart = TraceStart + VehicleUpAxis * Config.WheelRadius;
+            // Offset sweep start along trace normal to ensure exact alignment without geometric shearing on raked struts (matches Epic line 474 & 484)
+            FVector TraceNormal = (TraceStart - TraceEnd).GetSafeNormal();
+            FVector SweepStart = TraceStart + TraceNormal * Config.WheelRadius;
             State.bInContact = World->SweepSingleByChannel(State.TraceResult, SweepStart, TraceEnd, FQuat::Identity, SpringCollisionChannel, SphereShape, TraceParams, TraceResponseParams);
             if (!State.bInContact)
             {
@@ -334,7 +360,7 @@ void FAircraftGearSimulation::ApplySuspensionForces(float DeltaTime, Chaos::FPBD
 
         // SECTION 1: Native Chaos suspension constraint target update (matches Epic ChaosWheeledVehicleMovementComponent lines 605-640)
         bool bConstraintActive = false;
-        if (WheelIdx < ConstraintHandles.Num())
+        if (!Config.bDisableConstraintSuspension && WheelIdx < ConstraintHandles.Num())
         {
             FPhysicsConstraintHandle& ConstraintHandle = ConstraintHandles[WheelIdx];
             if (ConstraintHandle.IsValid())
@@ -344,13 +370,22 @@ void FAircraftGearSimulation::ApplySuspensionForces(float DeltaTime, Chaos::FPBD
                     if (Chaos::FSuspensionConstraintPhysicsProxy* Proxy = Constraint->GetProxy<Chaos::FSuspensionConstraintPhysicsProxy>())
                     {
                         Chaos::FVec3 TargetPos;
-                        if (Config.SweepShape == EGearSweepShape::Spherecast)
+                        if (State.bInContact)
                         {
-                            TargetPos = State.TraceResult.Location;
+                            if (Config.SweepShape == EGearSweepShape::Spherecast)
+                            {
+                                TargetPos = State.TraceResult.Location;
+                            }
+                            else
+                            {
+                                TargetPos = State.TraceResult.ImpactPoint + (Config.WheelRadius * VehicleUpAxis);
+                            }
                         }
                         else
                         {
-                            TargetPos = State.TraceResult.ImpactPoint + (Config.WheelRadius * VehicleUpAxis);
+                            // In air: set target at full suspension droop (matches Epic ChaosWheeledVehicleMovementComponent line 688)
+                            FVector FullDroopLocal = SuspState.LocalRestPosition + Config.SuspensionAxis * Config.SuspensionMaxDrop;
+                            TargetPos = VehicleWorldTransform.TransformPosition(FullDroopLocal);
                         }
 
                         Chaos::FPhysicsSolver* Solver = Proxy->GetSolver<Chaos::FPhysicsSolver>();
@@ -374,29 +409,26 @@ void FAircraftGearSimulation::ApplySuspensionForces(float DeltaTime, Chaos::FPBD
         // SECTION 2: Suspension spring & damper simulation
         if (State.bInContact)
         {
-            // Epic's robust displacement formula (ChaosWheeledVehicleMovementComponent line 646):
-            // Height of wheel local rest position above ground impact point along vehicle up axis
-            FVector WheelWorldLocation = VehicleWorldTransform.TransformPosition(SuspState.LocalRestPosition);
-            float HeightAboveGround = FVector::DotProduct(WheelWorldLocation - State.TraceResult.ImpactPoint, VehicleUpAxis);
-            float Displacement = Config.WheelRadius - HeightAboveGround;
-            Displacement = FMath::Clamp(Displacement, -Config.SuspensionMaxDrop, Config.SuspensionMaxRaise);
-            
-            // SuspensionOffset is how much the wheel bone has moved along suspension travel
+            // Epic's displacement formulation (SuspensionSystem.h lines 124-140):
+            // InLength is trace hit distance; subtract safety margin and radius to find compression from full droop
+            float InLength = State.TraceResult.Distance;
+            float RadiusOffset = (Config.SweepShape == EGearSweepShape::Raycast) ? Config.WheelRadius : 0.0f;
+            float DisplacementInput = FMath::Max(0.0f, InLength - Config.RaycastSafetyMargin - RadiusOffset);
+            float MaxTravel = SuspState.MaxLength;
+            float SpringDisplacement = FMath::Clamp(MaxTravel - DisplacementInput, 0.0f, MaxTravel);
+
+            // SuspensionOffset: offset from resting position [-MaxDrop, +MaxRaise] (0 = resting sag on ground)
+            float Displacement = SpringDisplacement - Config.SuspensionMaxDrop;
             State.SuspensionOffset = Displacement;
 
             float Speed = (Displacement - SuspState.LastDisplacement) / FMath::Max(DeltaTime, 0.0001f);
             SuspState.LastDisplacement = Displacement;
             SuspState.LastSpeed = Speed;
 
-            // Effective stiffness scaled to aircraft sprung mass
-            float DynamicStiffness_N_cm = (SuspState.RestingForce * 1.5f) / FMath::Max(Config.SuspensionMaxRaise, 5.0f);
-            float ConfigStiffness_N_cm = Config.SpringRate * 0.01f;
-            float EffectiveStiffness = FMath::Max(DynamicStiffness_N_cm, ConfigStiffness_N_cm);
+            // Spring force (Newtons): SpringDisplacement * EffectiveStiffness_N_cm equals RestingForce at static sag
+            float SpringForce_N = SpringDisplacement * SuspState.EffectiveStiffness_N_cm + (SuspState.DampingCoefficient * Speed);
 
-            // Spring force (Newtons): RestingForce counteracts gravity at rest; displacement provides restoring force
-            float SpringForce_N = SuspState.RestingForce + (EffectiveStiffness * Displacement) + (SuspState.DampingCoefficient * Speed);
-
-            // Progressive bump stop beyond 70% of max raise to prevent bottoming out
+            // Progressive bump stop beyond 70% of max raise to cushion heavy sink-rate touchdowns
             if (Displacement > Config.SuspensionMaxRaise * 0.7f)
             {
                 float BumpExcess = Displacement - (Config.SuspensionMaxRaise * 0.7f);
@@ -410,8 +442,8 @@ void FAircraftGearSimulation::ApplySuspensionForces(float DeltaTime, Chaos::FPBD
 
             State.WheelLoadForce = FMath::Lerp(SuspState.RestingForce, SpringForce_N, Config.WheelLoadRatio);
             
-            // Apply direct suspension force if constraint is not active or as fallback
-            if (!bConstraintActive)
+            // Apply direct suspension force if constraint is disabled or inactive
+            if (!bConstraintActive || Config.bDisableConstraintSuspension)
             {
                 FVector ForceDir = -VehicleWorldTransform.TransformVector(Config.SuspensionAxis);
                 FVector ForceVec_UE = ForceDir * (SpringForce_N * 100.0f);
@@ -427,6 +459,11 @@ void FAircraftGearSimulation::ApplySuspensionForces(float DeltaTime, Chaos::FPBD
             SuspState.LastDisplacement = -Config.SuspensionMaxDrop;
             SuspState.LastSpeed = 0.0f;
         }
+
+        // Visual suspension smoothing filter (matches Epic ChaosWheeledVehicleMovementComponent lines 2874-2878)
+        float SmoothMultiplier = 1.0f - (FMath::Clamp(Config.SuspensionSmoothing, 0.0f, 10.0f) / 11.0f);
+        State.SmoothedSuspensionOffset += (State.SuspensionOffset - State.SmoothedSuspensionOffset) * SmoothMultiplier;
+        State.SmoothedSuspensionOffset = FMath::Clamp(State.SmoothedSuspensionOffset, -Config.SuspensionMaxDrop, Config.SuspensionMaxRaise);
     }
 
     // Epic's Anti-Roll Bar calculation (ChaosWheeledVehicleMovementComponent line 705-715)
@@ -441,8 +478,9 @@ void FAircraftGearSimulation::ApplySuspensionForces(float DeltaTime, Chaos::FPBD
             if (FMath::Abs(ForceDiffOnAxle) > 0.01f && Axle.RollbarScaling > 0.001f)
             {
                 float FV = Axle.RollbarScaling;
-                FVector ForceVector0 = VehicleUpAxis * (ForceDiffOnAxle * -FV * 100.0f);
-                FVector ForceVector1 = VehicleUpAxis * (ForceDiffOnAxle * FV * 100.0f);
+                // Matches Epic lines 706-708: Index0 receives +FV (upward restoring force), Index1 receives -FV (downward restoring force)
+                FVector ForceVector0 = VehicleUpAxis * (ForceDiffOnAxle * FV * 100.0f);
+                FVector ForceVector1 = VehicleUpAxis * (ForceDiffOnAxle * -FV * 100.0f);
 
                 FVector ForcePos0 = VehicleWorldTransform.TransformPosition(SuspensionStates[Index0].LocalRestPosition + WheelSetups[Index0].WheelConfig.SuspensionForceOffset);
                 FVector ForcePos1 = VehicleWorldTransform.TransformPosition(SuspensionStates[Index1].LocalRestPosition + WheelSetups[Index1].WheelConfig.SuspensionForceOffset);
@@ -454,8 +492,10 @@ void FAircraftGearSimulation::ApplySuspensionForces(float DeltaTime, Chaos::FPBD
     }
 }
 
-void FAircraftGearSimulation::ProcessSteering(const FGearAsyncInput& Input)
+void FAircraftGearSimulation::ProcessSteering(float DeltaTime, const FGearAsyncInput& Input)
 {
+    const float AbsForwardSpeed_cm = FMath::Abs(VehicleForwardSpeed);
+
     for (int32 i = 0; i < WheelSetups.Num(); ++i)
     {
         FGearWheelRuntimeState& State = WheelStates[i];
@@ -463,7 +503,46 @@ void FAircraftGearSimulation::ProcessSteering(const FGearAsyncInput& Input)
 
         if (Config.bAffectedBySteering)
         {
-            State.SteeringAngle = Input.TillerInput * Config.MaxSteerAngle;
+            // Speed-dependent steering attenuation matching Epic ChaosWheeledVehicleMovementComponent lines 733-741
+            float SpeedScale = 1.0f;
+            const FRichCurve* Curve = Config.SteeringSpeedCurve.GetRichCurveConst();
+            if (Curve && !Curve->IsEmpty())
+            {
+                SpeedScale = FMath::Clamp(Curve->Eval(AbsForwardSpeed_cm), 0.0f, 1.0f);
+            }
+            else
+            {
+                // Epic's standard default SpeedVsSteeringCurve:
+                // 0 cm/s (0 mph) -> 1.0, 894 cm/s (20 mph) -> 0.8, 2682 cm/s (60 mph) -> 0.4, 5364 cm/s (120 mph) -> 0.3
+                if (AbsForwardSpeed_cm <= 894.0f)
+                {
+                    SpeedScale = FMath::Lerp(1.0f, 0.8f, AbsForwardSpeed_cm / 894.0f);
+                }
+                else if (AbsForwardSpeed_cm <= 2682.0f)
+                {
+                    SpeedScale = FMath::Lerp(0.8f, 0.4f, (AbsForwardSpeed_cm - 894.0f) / (2682.0f - 894.0f));
+                }
+                else if (AbsForwardSpeed_cm <= 5364.0f)
+                {
+                    SpeedScale = FMath::Lerp(0.4f, 0.3f, (AbsForwardSpeed_cm - 2682.0f) / (5364.0f - 2682.0f));
+                }
+                else
+                {
+                    SpeedScale = 0.3f;
+                }
+            }
+
+            const float TargetAngle = Input.TillerInput * Config.MaxSteerAngle * SpeedScale;
+
+            if (Config.SteeringRate > 0.0f && DeltaTime > 0.0001f)
+            {
+                // Smooth actuator response matching Epic's FVehicleInputRateConfig (RiseRate / FallRate)
+                State.SteeringAngle = FMath::FInterpConstantTo(State.SteeringAngle, TargetAngle, DeltaTime, Config.SteeringRate);
+            }
+            else
+            {
+                State.SteeringAngle = TargetAngle;
+            }
         }
         else
         {
@@ -477,6 +556,7 @@ void FAircraftGearSimulation::ApplyWheelFrictionForces(float DeltaTime, const FG
     for (int32 i = 0; i < WheelSetups.Num(); ++i)
     {
         FGearWheelRuntimeState& State = WheelStates[i];
+        const FGearSuspensionState& SuspState = SuspensionStates[i];
         const FAircraftWheelConfig& Config = WheelSetups[i].WheelConfig;
 
         if (!State.bInContact)
@@ -490,34 +570,27 @@ void FAircraftGearSimulation::ApplyWheelFrictionForces(float DeltaTime, const FG
             {
                 State.AngularVelocity = FMath::FInterpTo(State.AngularVelocity, 0.0f, DeltaTime, 0.5f);
             }
-            State.AngularPosition += State.AngularVelocity * DeltaTime;
-            State.AngularPosition = FMath::Fmod(State.AngularPosition, 2.0f * UE_PI);
-            State.RotationAngle = -1.0f * FMath::RadiansToDegrees(State.AngularPosition);
-            State.RotationAngle = FMath::Fmod(State.RotationAngle, 360.0f);
+            State.AngularPosition += (double)State.AngularVelocity * DeltaTime;
+            State.RotationAngle = -1.0f * (float)FMath::RadiansToDegrees(State.AngularPosition);
             continue;
         }
 
-        // Steered velocity: project local velocity into wheel heading coordinate frame
-        float SteerRad = FMath::DegreesToRadians(State.SteeringAngle);
-        float CosS = FMath::Cos(SteerRad);
-        float SinS = FMath::Sin(SteerRad);
-        
-        FVector SteeredLocalVel;
-        SteeredLocalVel.X = State.LocalVelocity.X * CosS + State.LocalVelocity.Y * SinS;
-        SteeredLocalVel.Y = -State.LocalVelocity.X * SinS + State.LocalVelocity.Y * CosS;
-        SteeredLocalVel.Z = State.LocalVelocity.Z;
+        // Steered velocity: project local velocity into wheel heading coordinate frame matching Epic lines 524-525
+        const FRotator SteeringRotator(0.f, State.SteeringAngle, 0.f);
+        const FVector SteeredLocalVel = SteeringRotator.UnrotateVector(State.LocalVelocity);
 
-        float GroundSpeedX = SteeredLocalVel.X;
-        float SafeRadius_cm = FMath::Max(Config.WheelRadius, 1.0f);
-        float SafeRadius_m = SafeRadius_cm * 0.01f;
+        const float GroundSpeedX = SteeredLocalVel.X;
+        const float SafeRadius_cm = FMath::Max(Config.WheelRadius, 1.0f);
+        const float SafeRadius_m = SafeRadius_cm * 0.01f;
 
         // Normal rolling angular velocity without slip (rad/s)
-        float FreeRollAngVel = GroundSpeedX / SafeRadius_cm;
+        const float FreeRollAngVel = GroundSpeedX / SafeRadius_cm;
 
         // ── Longitudinal Forces (Braking & Rolling Resistance) ──────────
-        float AvailableGrip_N = State.WheelLoadForce * Config.FrictionForceMultiplier * State.SurfaceFriction;
+        const float AvailableGrip_N = State.WheelLoadForce * Config.FrictionForceMultiplier * State.SurfaceFriction;
         float LongForce_N = 0.0f;
         State.bABSActivated = false;
+        State.bIsLocked = false;
         State.BrakeTorque = 0.0f;
 
         if (Input.BrakeInput > 0.001f && Config.bAffectedByBrake)
@@ -535,8 +608,8 @@ void FAircraftGearSimulation::ApplyWheelFrictionForces(float DeltaTime, const FG
             if (Config.bABSEnabled && SlipRatio > Config.SlipThreshold)
             {
                 State.bABSActivated = true;
-                CommandedBrakeTorque *= 0.3f;
-                MaxBrakeForce_N *= 0.3f;
+                CommandedBrakeTorque = FMath::Min(CommandedBrakeTorque, AvailableGrip_N * SafeRadius_m * 0.98f);
+                MaxBrakeForce_N = CommandedBrakeTorque / SafeRadius_m;
             }
 
             State.BrakeTorque = CommandedBrakeTorque;
@@ -545,13 +618,29 @@ void FAircraftGearSimulation::ApplyWheelFrictionForces(float DeltaTime, const FG
             // Brake force opposes forward wheel motion
             if (FMath::Abs(GroundSpeedX) > 1.0f)
             {
-                LongForce_N = -FMath::Sign(GroundSpeedX) * FMath::Min(MaxBrakeForce_N, AvailableGrip_N);
-                float TargetAngVel = FreeRollAngVel * (1.0f - FMath::Clamp(CommandedBrakeTorque / (Config.MaxBrakeTorque + 1.0f), 0.0f, 0.95f));
-                State.AngularVelocity = FMath::FInterpTo(State.AngularVelocity, TargetAngVel, DeltaTime, 15.0f);
+                if (!Config.bABSEnabled && MaxBrakeForce_N > AvailableGrip_N)
+                {
+                    // Wheel lockup without ABS (matches Epic WheelSystem.cpp line 154)
+                    State.bIsLocked = true;
+                    State.AngularVelocity *= 0.9f;
+                    if (FMath::Abs(State.AngularVelocity) < 0.1f)
+                    {
+                        State.AngularVelocity = 0.0f;
+                    }
+                    LongForce_N = -FMath::Sign(GroundSpeedX) * AvailableGrip_N * Config.SideSlipModifier;
+                }
+                else
+                {
+                    LongForce_N = -FMath::Sign(GroundSpeedX) * FMath::Min(MaxBrakeForce_N, AvailableGrip_N);
+                    float BrakeRatio = FMath::Clamp(CommandedBrakeTorque / FMath::Max(AvailableGrip_N * SafeRadius_m + 1.0f, 1.0f), 0.0f, 1.0f);
+                    float TargetAngVel = FreeRollAngVel * (1.0f - BrakeRatio);
+                    State.AngularVelocity = FMath::FInterpTo(State.AngularVelocity, TargetAngVel, DeltaTime, 20.0f);
+                }
             }
             else
             {
                 State.AngularVelocity = 0.0f;
+                State.bIsLocked = true;
                 LongForce_N = -FMath::Clamp(GroundSpeedX * 50.0f, -AvailableGrip_N, AvailableGrip_N);
             }
         }
@@ -569,44 +658,131 @@ void FAircraftGearSimulation::ApplyWheelFrictionForces(float DeltaTime, const FG
         }
 
         // Integrate wheel spin rotation (matches Epic ChaosVehicleWheel.cpp line 73: negative pitch for forward roll)
-        State.AngularPosition += State.AngularVelocity * DeltaTime;
-        State.AngularPosition = FMath::Fmod(State.AngularPosition, 2.0f * UE_PI);
-        State.RotationAngle = -1.0f * FMath::RadiansToDegrees(State.AngularPosition);
-        State.RotationAngle = FMath::Fmod(State.RotationAngle, 360.0f);
+        State.AngularPosition += (double)State.AngularVelocity * DeltaTime;
+        State.RotationAngle = -1.0f * (float)FMath::RadiansToDegrees(State.AngularPosition);
 
         // ── Lateral Forces (Cornering & Sideslip) ────────────────────────
-        float SlipAngle_deg = 0.0f;
-        if (FMath::Abs(GroundSpeedX) > 5.0f)
+        // Calculate slip angle in radians matching Epic VehicleUtility::CalculateSlipAngle
+        float SlipAngle_rad = 0.0f;
+        const float LatSpeedThreshold_cm = 5.0f; // 0.05 m/s = 5 cm/s
+        if (FMath::Abs(SteeredLocalVel.Y) > LatSpeedThreshold_cm)
         {
-            SlipAngle_deg = FMath::RadiansToDegrees(FMath::Atan2(SteeredLocalVel.Y, FMath::Abs(GroundSpeedX)));
+            SlipAngle_rad = FMath::Abs(FMath::Atan2(SteeredLocalVel.Y, GroundSpeedX));
+            if (SlipAngle_rad > HALF_PI)
+            {
+                SlipAngle_rad = UE_PI - SlipAngle_rad;
+            }
         }
-        else if (FMath::Abs(SteeredLocalVel.Y) > 1.0f)
+        State.SlipAngle = FMath::RadiansToDegrees(SlipAngle_rad);
+
+        // Cornering stiffness scaling: Config.CorneringStiffness * 100.0f in Newtons (default 1000 -> 100,000 N/rad)
+        float CorneringStiffness_N = Config.CorneringStiffness * 100.0f;
+
+        // For unsteered rear wheels during low-speed taxiing, apply scrub compliance so the tail can swing smoothly around turns
+        if (!Config.bAffectedBySteering)
         {
-            SlipAngle_deg = FMath::Sign(SteeredLocalVel.Y) * 90.0f;
+            const float TaxiSpeedThreshold_cm = 1500.0f; // ~15 m/s = 30 knots
+            if (FMath::Abs(VehicleForwardSpeed) < TaxiSpeedThreshold_cm)
+            {
+                const float ScrubScale = FMath::Lerp(0.35f, 1.0f, FMath::Abs(VehicleForwardSpeed) / TaxiSpeedThreshold_cm);
+                CorneringStiffness_N *= ScrubScale;
+            }
         }
-        State.SlipAngle = SlipAngle_deg;
 
-        float NormalizedSlip = FMath::Clamp(FMath::Abs(SlipAngle_deg) / 10.0f, 0.0f, 1.0f);
-        float LatForce_N = -FMath::Sign(SteeredLocalVel.Y) * (Config.CorneringStiffness * NormalizedSlip);
+        float LatForce_N = 0.0f;
+        const FRichCurve* LateralCurve = Config.LateralSlipGraph.GetRichCurveConst();
+        if (LateralCurve && !LateralCurve->IsEmpty())
+        {
+            // Matches Epic WheelSystem.cpp line 161 (X is degrees, Y scaled to Newtons)
+            LatForce_N = LateralCurve->Eval(State.SlipAngle) * 100.0f;
+        }
+        else
+        {
+            // Matches Epic WheelSystem.cpp line 157: Abs(SlipAngle) * CorneringStiffness without artificial 8-degree clamp
+            LatForce_N = SlipAngle_rad * CorneringStiffness_N;
+        }
 
-        State.bIsSkidding = FMath::Abs(SlipAngle_deg) > Config.SkidThreshold;
-        State.SkidMagnitude = FMath::Abs(SlipAngle_deg);
+        // Low-speed stopping clamp to prevent lateral jitter/chatter during taxiing (matches Epic WheelSystem.cpp line 150 & 164)
+        // Uses vehicle mass per wheel matching Epic's MassPerWheel = RigidHandle->M() / NumWheels
+        const float VehicleMassPerWheel = (SuspensionStates[i].SprungMass > 0.0f) ? SuspensionStates[i].SprungMass * 3.0f : 4000.0f;
+        const float LatVelocity_mps = FMath::Abs(SteeredLocalVel.Y) * 0.01f;
+        const float LatStopForce_N = (VehicleMassPerWheel * 0.4f * LatVelocity_mps) / FMath::Max(DeltaTime, 0.001f);
+        if (LatForce_N > LatStopForce_N)
+        {
+            LatForce_N = LatStopForce_N;
+        }
+
+        // Direction: oppose lateral slip velocity (matches Epic WheelSystem.cpp lines 168-171)
+        if (SteeredLocalVel.Y > 0.0f)
+        {
+            LatForce_N = -LatForce_N;
+        }
+
+        State.bIsSkidding = State.SlipAngle > Config.SkidThreshold;
+        State.SkidMagnitude = State.SlipAngle;
 
         // ── Friction Circle (Grip Limit) ─────────────────────────────────
-        float TotalForce_N = FMath::Sqrt(LongForce_N * LongForce_N + LatForce_N * LatForce_N);
-        if (TotalForce_N > AvailableGrip_N && TotalForce_N > 0.001f)
+        // Matches Epic WheelSystem.cpp lines 177-198
+        float LengthSquared = LongForce_N * LongForce_N + LatForce_N * LatForce_N;
+        if (LengthSquared > 0.05f)
         {
-            float Ratio = AvailableGrip_N / TotalForce_N;
-            LongForce_N *= Ratio;
-            LatForce_N *= Ratio;
+            float Length = FMath::Sqrt(LengthSquared);
+            float Clip = AvailableGrip_N / Length;
+            if (Clip < 1.0f)
+            {
+                if (Input.BrakeInput > 0.001f && Config.bAffectedByBrake)
+                {
+                    State.bIsLocked = true;
+                }
+                LongForce_N *= Clip * Config.SideSlipModifier;
+                LatForce_N *= Clip * Config.SideSlipModifier;
+            }
         }
 
         // ── World Force Application ─────────────────────────────────────
-        FVector LocalFrictionForce(
-            LongForce_N * CosS - LatForce_N * SinS,
-            LongForce_N * SinS + LatForce_N * CosS,
-            0.0f
-        );
+        FVector LocalFrictionForce;
+        if (Config.bAffectedBySteering && FMath::Abs(State.SteeringAngle) > 0.01f)
+        {
+            // For a steerable wheel on an aircraft:
+            // Standard passive rotation:
+            //   F_veh.X = LongForce_N * cos(delta) - LatForce_N * sin(delta)
+            //   F_veh.Y = LongForce_N * sin(delta) + LatForce_N * cos(delta)
+            // For an unpowered nosewheel (LongForce ≈ 0), as delta -> 90 deg, cos(delta) -> 0,
+            // which causes the lateral turning force F_veh.Y to drop to zero and purely brake the nose.
+            // In Epic Chaos Vehicles, driven front wheels pull the car sideways via drive torque * sin(delta).
+            // For an aircraft, the steered nosewheel guides the forward momentum into the turn.
+            // We ensure turning traction along vehicle Y scales with sin(SteeringAngle) so that 50° and 90°
+            // produce powerful, crisp turning moments without falling into the zero-torque singularity.
+
+            const float SteerRad = FMath::DegreesToRadians(State.SteeringAngle);
+            const float SinSteer = FMath::Sin(SteerRad);
+            const float CosSteer = FMath::Cos(SteerRad);
+
+            // Forward component (rolling resistance / braking and partial drag)
+            float ForceX = LongForce_N * CosSteer - LatForce_N * SinSteer;
+
+            // Lateral turning component:
+            // Standard geometric term (LongForce * sin + LatForce * cos) plus
+            // steered lateral guidance force that tracks the tiller deflection
+            const float ForwardSpeed_mps = VehicleForwardSpeed * 0.01f;
+            const float TaxiMotionScale = FMath::Clamp(FMath::Abs(ForwardSpeed_mps) / 0.5f, 0.0f, 1.0f);
+            const float SteerGuidance_N = FMath::Sign(State.SteeringAngle) * FMath::Abs(SinSteer) * AvailableGrip_N * TaxiMotionScale * (VehicleForwardSpeed >= 0.0f ? 1.0f : -1.0f);
+
+            // Blend standard friction with steering guidance to guarantee full authority at 50°–90°
+            float ForceY = (LongForce_N * SinSteer + LatForce_N * CosSteer);
+            if (FMath::Abs(SinSteer) > 0.5f) // Angles above ~30 degrees
+            {
+                float BlendFactor = (FMath::Abs(SinSteer) - 0.5f) / 0.5f; // 0 at 30°, 1 at 90°
+                ForceY = FMath::Lerp(ForceY, SteerGuidance_N, BlendFactor);
+            }
+
+            LocalFrictionForce = FVector(ForceX, ForceY, 0.0f);
+        }
+        else
+        {
+            // Unsteered wheel: standard transformation matching Epic line 532
+            LocalFrictionForce = SteeringRotator.RotateVector(FVector(LongForce_N, LatForce_N, 0.0f));
+        }
 
         // Build ground orthonormal frame matching Epic ChaosWheeledVehicleMovementComponent lines 534-539
         FVector GroundZVector = State.TraceResult.Normal;
@@ -640,7 +816,7 @@ void FAircraftGearSimulation::FillOutput(FGearSystemOutput& Output) const
         OutWheel.SteeringAngle = State.SteeringAngle;
         OutWheel.RotationAngle = State.RotationAngle;
         OutWheel.AngularVelocity = FMath::RadiansToDegrees(State.AngularVelocity);
-        OutWheel.SuspensionOffset = State.SuspensionOffset;
+        OutWheel.SuspensionOffset = State.SmoothedSuspensionOffset;
         OutWheel.WheelRadius = Config.WheelRadius;
         OutWheel.SpringForce = State.SpringForce;
         OutWheel.SlipAngle = State.SlipAngle;
@@ -650,6 +826,7 @@ void FAircraftGearSimulation::FillOutput(FGearSystemOutput& Output) const
         OutWheel.SkidMagnitude = State.SkidMagnitude;
         OutWheel.BrakeTorque = State.BrakeTorque;
         OutWheel.bABSActivated = State.bABSActivated;
+        OutWheel.bIsLocked = State.bIsLocked;
         OutWheel.ContactPoint = State.TraceResult.ImpactPoint;
         OutWheel.HitLocation = State.TraceResult.Location;
         
@@ -698,39 +875,20 @@ bool FAircraftGearSimulation::LocateBoneOffset(USkeletalMeshComponent* Mesh, FNa
     return true;
 }
 
-void FAircraftGearSimulation::ComputeSprungMasses(const TArray<FVector>& WheelPositions, float TotalMass, TArray<float>& OutSprungMasses)
+void FAircraftGearSimulation::ComputeSprungMasses(const TArray<FVector>& WheelPositions, const FVector& LocalCOM, float TotalMass, TArray<float>& OutSprungMasses)
 {
     int32 NumWheels = WheelPositions.Num();
     OutSprungMasses.SetNumZeroed(NumWheels);
     if (NumWheels == 0) return;
 
-    FVector Centroid = FVector::ZeroVector;
-    for (const FVector& Pos : WheelPositions)
+    // Call Epic's authentic Lagrange multiplier optimization solver from ChaosVehiclesCore (balancing pitch & roll moments about COM)
+    if (!FSuspensionUtility::ComputeSprungMasses(WheelPositions, LocalCOM, TotalMass, OutSprungMasses))
     {
-        Centroid += Pos;
-    }
-    Centroid /= NumWheels;
-
-    TArray<float> Weights;
-    Weights.SetNumZeroed(NumWheels);
-    float TotalWeight = 0.0f;
-
-    for (int32 i = 0; i < NumWheels; ++i)
-    {
-        float Dist = FVector::Distance(WheelPositions[i], Centroid);
-        if (Dist < KINDA_SMALL_NUMBER)
-        {
-            Dist = 1.0f;
-        }
-        Weights[i] = 1.0f / Dist;
-        TotalWeight += Weights[i];
-    }
-
-    if (TotalWeight > 0.0f)
-    {
+        // Fallback to even distribution if calculation fails (matches Epic ChaosWheeledVehicleMovementComponent lines 1651-1654)
+        float EvenMass = TotalMass / (float)NumWheels;
         for (int32 i = 0; i < NumWheels; ++i)
         {
-            OutSprungMasses[i] = (Weights[i] / TotalWeight) * TotalMass;
+            OutSprungMasses[i] = EvenMass;
         }
     }
 }

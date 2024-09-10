@@ -42,4 +42,6 @@ public:
     virtual FLinearColor GetNodeTitleColor() const override;
     virtual FText GetTooltipText() const override;
     virtual const FAnimNode_SkeletalControlBase* GetNode() const override { return &Node; }
+    virtual void ValidateAnimNodePostCompile(class FCompilerResultsLog& MessageLog, class UAnimBlueprintGeneratedClass* CompiledClass, int32 CompiledNodeIndex) override;
+    virtual bool IsCompatibleWithGraph(const UEdGraph* TargetGraph) const override;
 };

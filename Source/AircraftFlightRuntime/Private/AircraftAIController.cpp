@@ -37,22 +37,13 @@ void UAircraftAIController::BeginPlay()
 		AircraftMesh = FlightComp->GetMesh();
 	}
 
-	if (!IsValid(CurrentTargetActor))
-	{
-		APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(this, 0);
-		if (PlayerPawn && PlayerPawn != GetOwner())
-		{
-			CurrentTargetActor = PlayerPawn;
-		}
-	}
-
 	if (IsValid(CurrentTargetActor))
 	{
 		PreviousTargetVelocity = CurrentTargetActor->GetVelocity();
 	}
 
 	// Initialize state safely based on initial aircraft contact
-	if (FlightComp && !FlightComp->AreWheelsOnGround())
+	if (FlightComp && !FlightComp->IsAircraftOnGround())
 	{
 		CurrentState = EAircraftAIState::Engage;
 	}
@@ -67,9 +58,53 @@ void UAircraftAIController::BeginPlay()
 	ScissorsDirection = 1.0f;
 	CurrentFlareCooldown = 0.0f;
 	CurrentMissileCooldown = 0.0f;
-	GunBurstTimer = 0.0f;
+	bIsFiringGun = false;
 	CachedEscapeNormal = FVector::UpVector;
 	bGCASWarning = false;
+
+	StopFiringGun();
+}
+
+void UAircraftAIController::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	StopFiringGun();
+	Super::EndPlay(EndPlayReason);
+}
+
+void UAircraftAIController::SetHostileTarget(AActor* NewTarget)
+{
+	if (CurrentTargetActor != NewTarget)
+	{
+		StopFiringGun();
+	}
+
+	CurrentTargetActor = NewTarget;
+
+	if (IsValid(CurrentTargetActor))
+	{
+		PreviousTargetVelocity = CurrentTargetActor->GetVelocity();
+		TargetAcceleration = FVector::ZeroVector;
+	}
+	else
+	{
+		TargetAcceleration = FVector::ZeroVector;
+	}
+}
+
+void UAircraftAIController::ClearHostileTarget()
+{
+	StopFiringGun();
+	CurrentTargetActor = nullptr;
+	TargetAcceleration = FVector::ZeroVector;
+}
+
+void UAircraftAIController::StopFiringGun()
+{
+	if (bIsFiringGun)
+	{
+		bIsFiringGun = false;
+		OnStopFireGun.Broadcast();
+	}
 }
 
 void UAircraftAIController::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
@@ -79,20 +114,6 @@ void UAircraftAIController::TickComponent(float DeltaTime, ELevelTick TickType, 
 	if (!FlightComp || !GetOwner())
 	{
 		return;
-	}
-
-	// Fallback target acquisition
-	if (!IsValid(CurrentTargetActor))
-	{
-		APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(this, 0);
-		if (PlayerPawn && PlayerPawn != GetOwner())
-		{
-			CurrentTargetActor = PlayerPawn;
-			if (CurrentTargetActor)
-			{
-				PreviousTargetVelocity = CurrentTargetActor->GetVelocity();
-			}
-		}
 	}
 
 	// Always ensure aircraft engine master switch is energized
@@ -114,6 +135,7 @@ void UAircraftAIController::TickComponent(float DeltaTime, ELevelTick TickType, 
 	}
 	else
 	{
+		StopFiringGun();
 		TargetAcceleration = FVector::ZeroVector;
 	}
 
@@ -128,10 +150,6 @@ void UAircraftAIController::TickComponent(float DeltaTime, ELevelTick TickType, 
 	if (CurrentMissileCooldown > 0.0f)
 	{
 		CurrentMissileCooldown -= DeltaTime;
-	}
-	if (GunBurstTimer > 0.0f)
-	{
-		GunBurstTimer -= DeltaTime;
 	}
 
 	// Cache radar altitude once per tick
@@ -346,7 +364,9 @@ bool UAircraftAIController::CalculateBallisticLeadIntercept(
 	float GravityZ,
 	FVector& OutInterceptPoint,
 	FVector& OutAimDirection,
-	float& OutTimeOfFlight)
+	float& OutTimeOfFlight,
+	float DragCoeff,
+	float MaxLifespan)
 {
 	if (BulletMuzzleSpeed <= 100.0f)
 	{
@@ -360,35 +380,44 @@ bool UAircraftAIController::CalculateBallisticLeadIntercept(
 	const FVector RelPos = TargetLoc - MuzzleLoc;
 	const float InitialDist = RelPos.Size();
 
-	// Initial time-of-flight estimation based on geometric range
+	// Initial time-of-flight estimation based on initial distance
 	float TimeOfFlight = InitialDist / BulletMuzzleSpeed;
 
-	// 3-pass fixed-point iteration solving 2nd-order kinematic motion + gravity drop
-	for (int32 Iter = 0; Iter < 3; ++Iter)
+	// 4-pass fixed-point iteration with exact aerodynamic drag deceleration & gravity drop
+	// Drag model matches weapon simulation: dv/dt = -Cd * v^2
+	// Integrated path length: s(t) = (1/Cd) * ln(1 + Cd * Vb * t) -> Inverse: t = (exp(Cd * s) - 1) / (Cd * Vb)
+	for (int32 Iter = 0; Iter < 4; ++Iter)
 	{
-		// Target future position: P_t(T) = P_0 + V_t * T + 0.5 * A_t * T^2
+		// Target future position: P_t(T) = TargetLoc + TargetVel * T + 0.5 * TargetAccel * T^2
 		const FVector PredTargetPos = TargetLoc + (TargetVel * TimeOfFlight) + (0.5f * TargetAccel * TimeOfFlight * TimeOfFlight);
 
-		// Projectile ballistic trajectory:
-		// P_bullet(T) = MuzzleLoc + (V_aim * T) + (OwnVel * T) + (0.5 * GravityVec * T^2)
-		// Equating P_bullet(T) == PredTargetPos yields the required aim displacement:
+		// Projectile displacement required from muzzle in own aircraft's moving inertial frame:
+		// Displacement(T) = PredTargetPos - MuzzleLoc - (OwnVel * T) - (0.5 * GravityVec * T^2)
 		const FVector RequiredDisplacement = PredTargetPos - MuzzleLoc - (OwnVel * TimeOfFlight) - (0.5f * GravityVec * TimeOfFlight * TimeOfFlight);
 
 		const float AimDist = RequiredDisplacement.Size();
 		if (AimDist > 0.1f)
 		{
-			TimeOfFlight = AimDist / BulletMuzzleSpeed;
+			if (DragCoeff > 1e-8f)
+			{
+				const float ClampedExponent = FMath::Clamp(DragCoeff * AimDist, 0.0f, 10.0f);
+				TimeOfFlight = (FMath::Exp(ClampedExponent) - 1.0f) / (DragCoeff * BulletMuzzleSpeed);
+			}
+			else
+			{
+				TimeOfFlight = AimDist / BulletMuzzleSpeed;
+			}
 		}
-		TimeOfFlight = FMath::Clamp(TimeOfFlight, 0.001f, 10.0f);
+		TimeOfFlight = FMath::Clamp(TimeOfFlight, 0.001f, MaxLifespan);
 	}
 
 	// Compute finalized predicted intercept location in world space
 	OutInterceptPoint = TargetLoc + (TargetVel * TimeOfFlight) + (0.5f * TargetAccel * TimeOfFlight * TimeOfFlight);
 
-	// Compute finalized gun aiming vector
+	// Compute finalized gun aiming displacement
 	const FVector FinalDisplacement = OutInterceptPoint - MuzzleLoc - (OwnVel * TimeOfFlight) - (0.5f * GravityVec * TimeOfFlight * TimeOfFlight);
 
-	if (FinalDisplacement.IsNearlyZero(0.01f))
+	if (FinalDisplacement.IsNearlyZero(0.01f) || TimeOfFlight >= MaxLifespan)
 	{
 		OutAimDirection = GetOwner() ? GetOwner()->GetActorForwardVector() : FVector::ForwardVector;
 		OutTimeOfFlight = TimeOfFlight;
@@ -565,6 +594,7 @@ void UAircraftAIController::CheckGroundCollision(float DeltaTime)
 		CachedEscapeNormal = EscapeNormal;
 		bGCASWarning = true;
 		CurrentState = EAircraftAIState::EvadeGround;
+		StopFiringGun();
 	}
 	else if (CurrentState == EAircraftAIState::EvadeGround)
 	{
@@ -654,7 +684,7 @@ void UAircraftAIController::ManageEnergyAndThrottle(float DesiredSpeedMS, float 
 			AirbrakeOutput = 0.0f;
 		}
 		else if (SpeedError < -20.0f)
-		{
+			{
 			// Significantly below corner speed: light afterburner
 			ThrottleOutput = 1.0f;
 			bAfterburnerOutput = true;
@@ -758,14 +788,18 @@ void UAircraftAIController::ExecuteBFMManeuver(EBFMManeuver Maneuver, float Delt
 		case EBFMManeuver::LeadGunRun:
 		{
 			// Exact 3D Ballistic Intercept computation
-			FVector MuzzleLoc = MyLoc;
+			const FTransform ActorTransform = GetOwner()->GetActorTransform();
+			FTransform MuzzleTransform = ActorTransform;
 			if (AircraftMesh && AircraftMesh->DoesSocketExist(MuzzleSocketName))
 			{
-				MuzzleLoc = AircraftMesh->GetSocketLocation(MuzzleSocketName);
+				MuzzleTransform = AircraftMesh->GetSocketTransform(MuzzleSocketName);
 			}
 
+			const FVector MuzzleLoc = MuzzleTransform.GetLocation();
+			const FVector MuzzleForward = MuzzleTransform.GetRotation().Vector();
+
 			FVector InterceptPoint = TargetLoc;
-			FVector AimDirection = GetOwner()->GetActorForwardVector();
+			FVector AimDirection = MuzzleForward;
 			float TimeOfFlight = 0.0f;
 
 			CalculateBallisticLeadIntercept(
@@ -775,12 +809,18 @@ void UAircraftAIController::ExecuteBFMManeuver(EBFMManeuver Maneuver, float Delt
 				TargetVel,
 				TargetAcceleration,
 				BulletSpeed,
-				-980.665f, // Earth gravity cm/s^2
+				-980.0f * BulletGravityScale,
 				InterceptPoint,
 				AimDirection,
-				TimeOfFlight);
+				TimeOfFlight,
+				BulletDragCoefficient,
+				BulletLifespan);
 
-			DesiredFlightDirection = AimDirection;
+			// Account for muzzle socket local rotation offset so the AI aligns the gun barrel directly onto the lead intercept point
+			const FQuat MuzzleLocalRot = ActorTransform.GetRotation().Inverse() * MuzzleTransform.GetRotation();
+			const FVector DesiredNoseDir = MuzzleLocalRot.Inverse().RotateVector(AimDirection);
+
+			DesiredFlightDirection = DesiredNoseDir;
 			DesiredSpeedMS = FMath::Clamp(TargetVel.Size() * 0.01f, CornerSpeed_ms * 0.8f, CornerSpeed_ms * 1.2f);
 			bHardTurn = true;
 			break;
@@ -905,7 +945,7 @@ void UAircraftAIController::ProcessStateTakeoff(float DeltaTime)
 	}
 
 	// Transition to climb out when fully unweighted and off the runway
-	if (!FlightComp->AreWheelsOnGround() && CachedRadarAltitude > 800.0f && StateTimer > 2.0f) // 8 meters AGL
+	if (!FlightComp->IsAircraftOnGround() && CachedRadarAltitude > 800.0f && StateTimer > 2.0f) // 8 meters AGL
 	{
 		CurrentState = EAircraftAIState::ClimbOut;
 		StateTimer = 0.0f;
@@ -936,6 +976,8 @@ void UAircraftAIController::ProcessStateClimbOut(float DeltaTime)
 
 void UAircraftAIController::ProcessStateEvadeGround(float DeltaTime)
 {
+	StopFiringGun();
+
 	FlightComp->SetThrottleInput(1.0f); // Maximum military thrust
 	FlightComp->SetAfterburnerInput(true);
 	FlightComp->SetAirBrakeInput(0.0f);
@@ -959,11 +1001,21 @@ void UAircraftAIController::ProcessStateEngage(float DeltaTime)
 	FlightComp->SetFlapInput(0.0f);
 	FlightComp->SetBrakeInput(0.0f);
 
+	// When NO target is assigned, cruise forward peacefully with level wings
 	if (!IsValid(CurrentTargetActor))
 	{
-		FlightComp->SetThrottleInput(0.7f);
-		FlightComp->SetAfterburnerInput(false);
+		StopFiringGun();
+		CurrentManeuver = EBFMManeuver::Pursuit;
+
 		MaintainLevelFlight(DeltaTime);
+		ManageEnergyAndThrottle(CornerSpeed_ms * 0.85f, 0.0f, false, DeltaTime);
+
+		if (bShowDebugTraces)
+		{
+			const FVector StartLoc = GetOwner()->GetActorLocation();
+			const FVector ForwardVec = GetOwner()->GetActorForwardVector();
+			DrawDebugTelemetry(DeltaTime, StartLoc, StartLoc + ForwardVec * 5000.0f, ForwardVec, 0.0f, 0.0f, 0.0f, false);
+		}
 		return;
 	}
 
@@ -1030,74 +1082,74 @@ void UAircraftAIController::CheckWeapons(float DeltaTime)
 {
 	if (!IsValid(CurrentTargetActor) || CurrentState != EAircraftAIState::Engage)
 	{
+		StopFiringGun();
 		return;
 	}
 
-	const FVector MyLoc = GetOwner()->GetActorLocation();
+	const FTransform ActorTransform = GetOwner()->GetActorTransform();
+	FTransform MuzzleTransform = ActorTransform;
+	if (AircraftMesh && AircraftMesh->DoesSocketExist(MuzzleSocketName))
+	{
+		MuzzleTransform = AircraftMesh->GetSocketTransform(MuzzleSocketName);
+	}
+
+	const FVector MuzzleLoc = MuzzleTransform.GetLocation();
+	const FVector MuzzleForward = MuzzleTransform.GetRotation().Vector();
+
 	const FVector TargetLoc = CurrentTargetActor->GetActorLocation();
 	const FVector TargetVel = CurrentTargetActor->GetVelocity();
 	const FVector OwnVel = GetOwner()->GetVelocity();
-	const FVector MyForward = GetOwner()->GetActorForwardVector();
 	const FVector TargetForward = CurrentTargetActor->GetActorForwardVector();
 
-	const float DistToTarget = FVector::Distance(MyLoc, TargetLoc);
-	const FVector DirToTarget = (TargetLoc - MyLoc).GetSafeNormal();
+	const float DistToTarget = FVector::Distance(MuzzleLoc, TargetLoc);
+	const FVector DirToTarget = (TargetLoc - MuzzleLoc).GetSafeNormal();
 	const float ClosureRate = static_cast<float>(FVector::DotProduct(OwnVel - TargetVel, DirToTarget)) * 0.01f;
 
-	FVector MuzzleLoc = MyLoc;
-	if (AircraftMesh && AircraftMesh->DoesSocketExist(MuzzleSocketName))
-	{
-		MuzzleLoc = AircraftMesh->GetSocketLocation(MuzzleSocketName);
-	}
-
 	FVector InterceptPoint = TargetLoc;
-	FVector AimDirection = MyForward;
+	FVector AimDirection = MuzzleForward;
 	float TimeOfFlight = 0.0f;
 
-	// Compute exact ballistic lead intercept
-	CalculateBallisticLeadIntercept(
+	// Gravity acceleration matching weapon simulation: -980.0f * BulletGravityScale
+	const float EffectiveGravityZ = -980.0f * BulletGravityScale;
+
+	// Compute exact ballistic lead intercept with drag and gravity
+	const bool bValidSolution = CalculateBallisticLeadIntercept(
 		MuzzleLoc,
 		OwnVel,
 		TargetLoc,
 		TargetVel,
 		TargetAcceleration,
 		BulletSpeed,
-		-980.665f,
+		EffectiveGravityZ,
 		InterceptPoint,
 		AimDirection,
-		TimeOfFlight);
+		TimeOfFlight,
+		BulletDragCoefficient,
+		BulletLifespan);
 
-	// ── 1. CANNON / GUN LOGIC ────────────────────────────────────────────────
-	const float AimDot = FMath::Clamp(static_cast<float>(FVector::DotProduct(MyForward, AimDirection)), -1.0f, 1.0f);
+	// ── 1. CANNON / GUN LOGIC (Exact Muzzle Boresight Alignment) ─────────────
+	const float AimDot = FMath::Clamp(static_cast<float>(FVector::DotProduct(MuzzleForward, AimDirection)), -1.0f, 1.0f);
 	const float AimErrorDeg = FMath::RadiansToDegrees(FMath::Acos(AimDot));
 
-	bool bFiringGun = false;
+	// Use hysteresis (wider angle tolerance while already firing) to prevent rapid on/off trigger chatter
+	const float AllowedAccuracyAngle = bIsFiringGun ? (GunAccuracyDegrees * 1.8f) : GunAccuracyDegrees;
 
-	if (BulletsCount > 0 && DistToTarget <= GunEffectiveRange)
+	if (bValidSolution && BulletsCount > 0 && DistToTarget <= GunEffectiveRange && AimErrorDeg <= AllowedAccuracyAngle)
 	{
-		// Trigger lock on tight tracking solution
-		if (AimErrorDeg <= GunAccuracyDegrees)
+		if (!bIsFiringGun)
 		{
-			GunBurstTimer = 0.8f; // Continuous burst duration
+			bIsFiringGun = true;
+			OnStartFireGun.Broadcast();
 		}
-
-		// Fire cannon with hysteresis tracking window
-		if (GunBurstTimer > 0.0f)
-		{
-			if (AimErrorDeg <= GunAccuracyDegrees * 2.5f)
-			{
-				BulletsCount = FMath::Max(0, BulletsCount - 1);
-				OnFireGun.Broadcast();
-				bFiringGun = true;
-			}
-			else
-			{
-				GunBurstTimer = 0.0f; // Broke tracking cone
-			}
-		}
+		OnFireGun.Broadcast();
+	}
+	else
+	{
+		StopFiringGun();
 	}
 
 	// ── 2. HEAT-SEEKER MISSILE LOGIC ──────────────────────────────────────────
+	const FVector MyForward = GetOwner()->GetActorForwardVector();
 	if (MissilesCount > 0 && CurrentMissileCooldown <= 0.0f && DistToTarget >= MissileMinRange && DistToTarget <= MissileMaxRange)
 	{
 		const float BoresightDot = FMath::Clamp(static_cast<float>(FVector::DotProduct(MyForward, DirToTarget)), -1.0f, 1.0f);
@@ -1127,7 +1179,7 @@ void UAircraftAIController::CheckWeapons(float DeltaTime)
 			AimErrorDeg,
 			ClosureRate,
 			DistToTarget,
-			bFiringGun);
+			bIsFiringGun);
 	}
 }
 
@@ -1150,17 +1202,27 @@ void UAircraftAIController::DrawDebugTelemetry(
 		return;
 	}
 
-	const FVector MyForward = GetOwner()->GetActorForwardVector();
-	const float InterceptDist = FVector::Distance(MuzzleLoc, InterceptLoc);
+	const bool bHasTarget = IsValid(CurrentTargetActor);
 
-	// 1. Ballistic Intercept Target Marker (Red Sphere)
-	DrawDebugSphere(GetWorld(), InterceptLoc, 400.0f, 12, FColor::Red, false, -1.0f, 0, 4.0f);
+	if (bHasTarget)
+	{
+		FTransform MuzzleTransform = GetOwner()->GetActorTransform();
+		if (AircraftMesh && AircraftMesh->DoesSocketExist(MuzzleSocketName))
+		{
+			MuzzleTransform = AircraftMesh->GetSocketTransform(MuzzleSocketName);
+		}
+		const FVector MuzzleForward = MuzzleTransform.GetRotation().Vector();
+		const float InterceptDist = FVector::Distance(MuzzleLoc, InterceptLoc);
 
-	// 2. Gun Boresight line (Green)
-	DrawDebugLine(GetWorld(), MuzzleLoc, MuzzleLoc + (MyForward * InterceptDist), FColor::Green, false, -1.0f, 0, 5.0f);
+		// 1. Ballistic Intercept Target Marker (Red Sphere)
+		DrawDebugSphere(GetWorld(), InterceptLoc, 400.0f, 12, FColor::Red, false, -1.0f, 0, 4.0f);
 
-	// 3. Required Lead Aim line (Yellow / Orange)
-	DrawDebugLine(GetWorld(), MuzzleLoc, InterceptLoc, FColor::Yellow, false, -1.0f, 0, 3.0f);
+		// 2. Gun Boresight line along actual muzzle barrel (Green)
+		DrawDebugLine(GetWorld(), MuzzleLoc, MuzzleLoc + (MuzzleForward * InterceptDist), FColor::Green, false, -1.0f, 0, 5.0f);
+
+		// 3. Required Lead Aim line (Yellow / Orange)
+		DrawDebugLine(GetWorld(), MuzzleLoc, InterceptLoc, FColor::Yellow, false, -1.0f, 0, 3.0f);
+	}
 
 	// 4. On-Screen HUD Overlay Messages
 	if (GEngine)
@@ -1177,7 +1239,7 @@ void UAircraftAIController::DrawDebugTelemetry(
 		const TCHAR* ManeuverStr = TEXT("None");
 		switch (CurrentManeuver)
 		{
-			case EBFMManeuver::Pursuit:           ManeuverStr = TEXT("Positional Pursuit"); break;
+			case EBFMManeuver::Pursuit:           ManeuverStr = bHasTarget ? TEXT("Positional Pursuit") : TEXT("Cruising Forward"); break;
 			case EBFMManeuver::LeadGunRun:        ManeuverStr = TEXT("Lead Gun Run"); break;
 			case EBFMManeuver::HighYoYo:          ManeuverStr = TEXT("High Yo-Yo"); break;
 			case EBFMManeuver::LowYoYo:           ManeuverStr = TEXT("Low Yo-Yo"); break;
@@ -1196,10 +1258,19 @@ void UAircraftAIController::DrawDebugTelemetry(
 		GEngine->AddOnScreenDebugMessage(1102, 0.0f, FColor::Cyan,
 			FString::Printf(TEXT("[FLIGHT] IAS: %.1f m/s (Target: %.1f m/s) | Radar Alt: %.0f m AGL"), AirspeedMS, CornerSpeed_ms, CachedRadarAltitude * 0.01f));
 
-		GEngine->AddOnScreenDebugMessage(1103, 0.0f, FColor::Yellow,
-			FString::Printf(TEXT("[COMBAT] Target Dist: %.0f m | Closure: %+.1f m/s | Aim Error: %.1f deg (Req: <= %.1f deg)"), DistToTarget * 0.01f, ClosureRate, AimErrorDeg, GunAccuracyDegrees));
+		if (bHasTarget)
+		{
+			GEngine->AddOnScreenDebugMessage(1103, 0.0f, FColor::Yellow,
+				FString::Printf(TEXT("[COMBAT] Target: %s | Dist: %.0f m | Closure: %+.1f m/s | Aim Error: %.1f deg (Req: <= %.1f deg)"),
+					*CurrentTargetActor->GetName(), DistToTarget * 0.01f, ClosureRate, AimErrorDeg, GunAccuracyDegrees));
+		}
+		else
+		{
+			GEngine->AddOnScreenDebugMessage(1103, 0.0f, FColor::Yellow,
+				TEXT("[COMBAT] Target: NONE (Cruising Forward)"));
+		}
 
-		GEngine->AddOnScreenDebugMessage(1104, 0.0f, bFiring ? FColor::Red : FColor::White,
-			FString::Printf(TEXT("[WEAPONS] Bullets: %d | Missiles: %d | Firing: %s"), BulletsCount, MissilesCount, bFiring ? TEXT("YES (BURST)") : TEXT("NO")));
+		GEngine->AddOnScreenDebugMessage(1104, 0.0f, bIsFiringGun ? FColor::Red : FColor::White,
+			FString::Printf(TEXT("[WEAPONS] Bullets: %d | Missiles: %d | Gun: %s"), BulletsCount, MissilesCount, bIsFiringGun ? TEXT("FIRING") : TEXT("OFF")));
 	}
 }

@@ -1,4 +1,4 @@
-﻿// ---------------------------------------------------
+// ---------------------------------------------------
 // Copyright (c) 2025 AldertLake. All Rights Reserved.
 // GitHub:   https://github.com/AldertLake/
 // Support:  https://ko-fi.com/aldertlake
@@ -103,7 +103,7 @@ void UAircraftComponent::DisplayDebug(
         (FlightDataOutput.bExceedingPositiveGLimit || FlightDataOutput.bExceedingNegativeGLimit) ? WarningColor : FLinearColor::White);
 
     // --- CONTROLS ---
-    const FJetPlayerInput CurrentPlayerInput = GetPlayerInput();
+    const FAircraftInput CurrentPlayerInput = GetPlayerInput();
     DrawSection(TEXT("[ PILOT INPUTS ]"));
     DrawRow(TEXT("Throttle"), FString::Printf(TEXT("%.1f%%"), CurrentPlayerInput.ThrottleInput * 100.0f));
     DrawRow(TEXT("Stick Pitch"), FString::Printf(TEXT("%.2f"), CurrentPlayerInput.PitchInput));
