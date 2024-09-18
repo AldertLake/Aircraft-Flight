@@ -5,6 +5,10 @@
 // ---------------------------------------------------
 
 #include "AircraftComponent.h"
+#include "AircraftGearMath.h"
+#include "Chaos/Collision/CollisionConstraintAllocator.h"
+#include "Chaos/Collision/PBDCollisionConstraint.h"
+#include "Chaos/Collision/ParticleCollisions.h"
 #include "Chaos/PhysicsObjectInternalInterface.h"
 #include "Chaos/PhysicsObject.h"
 #include "Math/UnrealMathUtility.h"
@@ -16,7 +20,7 @@
 #include "Chaos/SimCallbackObject.h"
 #include "PhysicsProxy/SingleParticlePhysicsProxy.h"
 
-// Chaos/PBDRigidParticles.h (via FPhysicsJetAsync.h) provides TVec3 and all
+// Chaos/PBDRigidParticles.h provides TVec3 and all
 // particle handle methods. Chaos/Matrix.h is not needed — SetI/SetInvI take
 // TVec3<FRealSingle> (diagonal principal values), not a full PMatrix.
 
@@ -80,43 +84,39 @@ void UAircraftComponent::AsyncPhysicsTickComponent(float DeltaTime, float SimTim
 
 void UAircraftComponent::SendDataToPhysicsThread()
 {
-    if (!PhysicsJetAsync) return;   
+    if (!AircraftPhysicsAsync) return;
 
-    auto* AsyncInput = PhysicsJetAsync->GetProducerInputData_External();
+    auto* AsyncInput = AircraftPhysicsAsync->GetProducerInputData_External();
     if (!AsyncInput) return;
 
-    AsyncInput->PlayerInput = PlayerInput;
-    AsyncInput->DynamicData = DynamicData;
+    AsyncInput->FlightControl_Internal = FlightControlInput;
+    AsyncInput->GearControlSettings_Internal = GearControlSettings;
+    AsyncInput->bExternalGroundContact = bExternalGroundContact;
 
     // Pass gear simulation parameters
     AsyncInput->bGearSystemEnabled = bEnableGearSystem && GearWheelSetups.Num() > 0;
     if (AsyncInput->bGearSystemEnabled)
     {
-        AsyncInput->GearInput.BrakeInput = PlayerInput.BrakeInput;
-        AsyncInput->GearInput.TillerInput = PlayerInput.TillerInput;
-        AsyncInput->GearInput.bGearDown = !PlayerInput.bGearRetractionInput;
+        AsyncInput->GearFBWCommand.bGearDownCommand = !FlightControlInput.bGearRetractionInput;
     }
 }
 
 void UAircraftComponent::ReceiveDataFromPhysicsThread()
 {
-    if (!PhysicsJetAsync) return;
+    if (!AircraftPhysicsAsync) return;
 
-    auto OutputHandle = PhysicsJetAsync->PopOutputData_External();
+    auto OutputHandle = AircraftPhysicsAsync->PopOutputData_External();
     if (OutputHandle.Get())
     {
-        FlightDataOutput = OutputHandle->FlightDataOutput;
-        GearOutput = OutputHandle->GearOutput;
-
-        // Automatically update bOnGround from landing gear contact if gear system is active
-        if (bEnableGearSystem && GearWheelSetups.Num() > 0)
-        {
-            DynamicData.bOnGround = GearOutput.bAnyWheelOnGround;
-        }
+        AircraftSystemsOutput.FlightAeroOutput = OutputHandle->AircraftSystemsOutput_Internal.FlightAeroOutput;
+        AircraftSystemsOutput.FlightControlOutput = OutputHandle->AircraftSystemsOutput_Internal.FlightControlOutput;
+        AircraftSystemsOutput.PhysicsOutput = OutputHandle->AircraftSystemsOutput_Internal.PhysicsOutput;
+        GearInternalOutput = OutputHandle->GearResultOutput_Internal;
+        AircraftSystemsOutput.GearWheelsOutput = CalculateGearWheelsOutput();
     }
 }
 
-void FPhysicsJetAsync::OnPhysicsObjectUnregistered_Internal(Chaos::FConstPhysicsObjectHandle InPhysicsObject)
+void FAircraftPhysicsAsync::OnPhysicsObjectUnregistered_Internal(Chaos::FConstPhysicsObjectHandle InPhysicsObject)
 {
     if (PhysicsObject == InPhysicsObject)
     {
@@ -125,7 +125,7 @@ void FPhysicsJetAsync::OnPhysicsObjectUnregistered_Internal(Chaos::FConstPhysics
     }
 }
 
-void FPhysicsJetAsync::SyncRigidParticleFlightConfiguration(Chaos::FPBDRigidParticleHandle* Particle, const FJetFlightConfiguration& Configuration)
+void FAircraftPhysicsAsync::SyncRigidParticleFlightConfiguration(Chaos::FPBDRigidParticleHandle* Particle, const FFlightConfiguration& Configuration)
 {
     if (!Particle) return;
 
@@ -140,7 +140,7 @@ void FPhysicsJetAsync::SyncRigidParticleFlightConfiguration(Chaos::FPBDRigidPart
     const FCR MaxCms = static_cast<FCR>(Configuration.VNE_Speed * JetPhysics::kMToCm * 4.f);
     Particle->SetMaxLinearSpeedSq(MaxCms * MaxCms);
 }
- 
+
 // =============================================================================
 //  OnPostInitialize_Internal
 //
@@ -158,7 +158,7 @@ void FPhysicsJetAsync::SyncRigidParticleFlightConfiguration(Chaos::FPBDRigidPart
 //    SetMaxLinearSpeedSq: Physics assets often cap speed at ~3 m/s. F-16 flies at 686 m/s.
 // =============================================================================
 
-void FPhysicsJetAsync::OnPostInitialize_Internal()
+void FAircraftPhysicsAsync::OnPostInitialize_Internal()
 {
     if (!PhysicsObject) return;
 
@@ -171,7 +171,7 @@ void FPhysicsJetAsync::OnPostInitialize_Internal()
     if (!RigidParticle)
     {
         UE_LOG(LogTemp, Error,
-            TEXT("FPhysicsJetAsync::OnPostInitialize_Internal: RigidParticle is null. "
+            TEXT("FAircraftPhysicsAsync::OnPostInitialize_Internal: RigidParticle is null. "
                 "Verify PhysicsObject is set and JetMesh has simulation enabled."));
         return;
     }
@@ -191,9 +191,9 @@ void FPhysicsJetAsync::OnPostInitialize_Internal()
     // Read configuration from the async input buffer to sync inertia and speed cap.
     // OnPostInitialize_Internal runs after the first GetProducerInputData_External()
     // call in PostInitializeComponents, so Configuration is already populated.
-    if (const FJetAsyncInput* Input = GetConsumerInput_Internal())
+    if (const FAircraftAsyncInput* Input = GetConsumerInput_Internal())
     {
-        SyncRigidParticleFlightConfiguration(RigidParticle, Input->Configuration);
+        SyncRigidParticleFlightConfiguration(RigidParticle, Input->FlightConfiguration_Internal);
     }
 }
 
@@ -201,17 +201,17 @@ void FPhysicsJetAsync::OnPostInitialize_Internal()
 //  MEMBER HELPERS
 // =============================================================================
 
-float FPhysicsJetAsync::ComputeAirDensity(float AltM, float RhoSeaLevel) const
+float FAircraftPhysicsAsync::ComputeAirDensity(float AltM, float RhoSeaLevel) const
 {
     return RhoSeaLevel * FMath::Exp(-AltM / JetPhysics::kAtmScaleHeight);
 }
 
-float FPhysicsJetAsync::ShapeInput(float Input, float Exponent) const
+float FAircraftPhysicsAsync::ShapeInput(float Input, float Exponent) const
 {
     return FMath::Sign(Input) * FMath::Pow(FMath::Abs(Input), Exponent);
 }
 
-float FPhysicsJetAsync::ComputeStallFactor(float AoADeg, float OnsetDeg,
+float FAircraftPhysicsAsync::ComputeStallFactor(float AoADeg, float OnsetDeg,
     float FullDeg, float RetainFraction) const
 {
     if (AoADeg <= OnsetDeg) return 1.f;
@@ -219,7 +219,7 @@ float FPhysicsJetAsync::ComputeStallFactor(float AoADeg, float OnsetDeg,
     return FMath::Lerp(1.f, RetainFraction, t * t * (3.f - 2.f * t));
 }
 
-float FPhysicsJetAsync::ComputeAxisAuthority(const FRuntimeFloatCurve& Curve, float Airspeed,
+float FAircraftPhysicsAsync::ComputeAxisAuthority(const FRuntimeFloatCurve& Curve, float Airspeed,
     float DynPressure, float RefDynPressure,
     float SpeedFactor) const
 {
@@ -229,20 +229,56 @@ float FPhysicsJetAsync::ComputeAxisAuthority(const FRuntimeFloatCurve& Curve, fl
     return Auth * SpeedFactor;
 }
 
+bool FAircraftPhysicsAsync::HasSupportingChaosContact() const
+{
+    if (!RigidParticle)
+    {
+        return false;
+    }
+
+    bool bHasSupportingContact = false;
+    RigidParticle->ParticleCollisions().VisitConstCollisions(
+        [this, &bHasSupportingContact](const Chaos::FPBDCollisionConstraint& Constraint)
+        {
+            if (Constraint.GetIsProbe() || Constraint.GetPhi() > 1.0f)
+            {
+                return Chaos::ECollisionVisitorResult::Continue;
+            }
+
+            FVector SupportNormal = FVector(Constraint.CalculateWorldContactNormal());
+            if (Constraint.GetParticle1() == RigidParticle)
+            {
+                SupportNormal *= -1.0f;
+            }
+            else if (Constraint.GetParticle0() != RigidParticle)
+            {
+                return Chaos::ECollisionVisitorResult::Continue;
+            }
+
+            if (AircraftGearMath::IsSupportingContactNormal(SupportNormal, FVector::UpVector))
+            {
+                bHasSupportingContact = true;
+                return Chaos::ECollisionVisitorResult::Stop;
+            }
+            return Chaos::ECollisionVisitorResult::Continue;
+        });
+    return bHasSupportingContact;
+}
+
 // =============================================================================
 //  MAIN PHYSICS TICK
 // =============================================================================
 
-void FPhysicsJetAsync::OnPreSimulate_Internal()
+void FAircraftPhysicsAsync::OnPreSimulate_Internal()
 {
     // ── 0.  ACQUIRE ───────────────────────────────────────────────────────────
 
-    const FJetAsyncInput* AsyncInput = GetConsumerInput_Internal();
-    FJetAsyncOutput& AsyncOutput = GetProducerOutputData_Internal();
+    const FAircraftAsyncInput* AsyncInput = GetConsumerInput_Internal();
+    FAircraftAsyncOutput& AsyncOutput = GetProducerOutputData_Internal();
     AsyncOutput.Reset();
 
     if (!AsyncInput || !RigidParticle) return;
-    
+
     // GetDeltaTime_Internal() returns the exact Chaos substep Dt for this call.
     // Critical: AsyncPhysicsTickActor fires once per game frame but
     // OnPreSimulate_Internal fires once per substep. With 2 substeps per frame,
@@ -252,10 +288,14 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         0.f, JetPhysics::kMaxSubstepDt);
     if (Dt < SMALL_NUMBER) return;
 
-    const FJetFlightConfiguration& C = AsyncInput->Configuration;
-    const FAircraftInput& P = AsyncInput->PlayerInput;
-    const FJetDynamics& D = AsyncInput->DynamicData;
-    FFlightOutput& Out = AsyncOutput.FlightDataOutput;
+    const FFlightConfiguration& C = AsyncInput->FlightConfiguration_Internal;
+    const FFlightControlInput& P = AsyncInput->FlightControl_Internal;
+    FFlightAeroOutput& Out = AsyncOutput.AircraftSystemsOutput_Internal.FlightAeroOutput;
+    FFlightControlInput& CtrlOut = AsyncOutput.AircraftSystemsOutput_Internal.FlightControlOutput;
+    const float EffectiveGravityScale = C.bApplyGravity ? FMath::Clamp(
+        FMath::IsFinite(C.GravityScale) ? C.GravityScale : 1.0f,
+        0.0f, 3.0f) : 0.0f;
+    const float EffectiveGravityMagnitude_SI = JetPhysics::kGravity_SI * EffectiveGravityScale;
 
     // ── 1.  INPUTS ────────────────────────────────────────────────────────────
 
@@ -263,26 +303,93 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
     const float InPitch = FMath::Clamp(P.PitchInput, -1.f, 1.f);
     const float InRoll = FMath::Clamp(P.RollInput, -1.f, 1.f);
     const float InYaw = FMath::Clamp(P.YawInput, -1.f, 1.f);
-    const float InBrake = FMath::Clamp(P.BrakeInput, 0.f, 1.f);
     const float InFlap = FMath::Clamp(P.FlapInput, 0.f, 1.f);
     const float InAirbrake = FMath::Clamp(P.AirBrakeInput, 0.f, 1.f);
 
     const bool bEngineOn = P.bEngineToggleInput;
     const bool bGearDown = !P.bGearRetractionInput;   // lever false = gear DOWN
-    
+
+    // Raw replicated intent is processed only here, inside the authoritative
+    // callback. Applied state therefore advances once per real Chaos substep.
+    const FGearControlSettings& GroundControl = AsyncInput->GearControlSettings_Internal;
+    const float RawSteering = AircraftGearMath::FiniteClamp(P.GearInput.SteeringInput, -1.0f, 1.0f, 0.0f);
+    CurrentSteeringCommand = AircraftGearMath::RateLimitInput(CurrentSteeringCommand, RawSteering, Dt,
+        GroundControl.SteeringRiseRate, GroundControl.SteeringFallRate);
+    AppliedSteeringCommand = AircraftGearMath::SignedPower(
+        CurrentSteeringCommand, GroundControl.SteeringResponseExponent);
+
+    const float RawLeftBrake = AircraftGearMath::FiniteClamp(
+        P.GearInput.LeftWheelBrakeInput, 0.0f, 1.0f, 0.0f);
+    const float RawRightBrake = AircraftGearMath::FiniteClamp(
+        P.GearInput.RightWheelBrakeInput, 0.0f, 1.0f, 0.0f);
+    const float TargetLeftBrake = AircraftGearMath::BrakePressureTarget(
+        RawLeftBrake, P.GearInput.bParkingBrakeEngaged);
+    const float TargetRightBrake = AircraftGearMath::BrakePressureTarget(
+        RawRightBrake, P.GearInput.bParkingBrakeEngaged);
+    AppliedLeftBrakePressure = AircraftGearMath::RateLimitUnsignedInput(
+        AppliedLeftBrakePressure, TargetLeftBrake, Dt,
+        GroundControl.WheelBrakeApplicationRate, GroundControl.WheelBrakeReleaseRate);
+    AppliedRightBrakePressure = AircraftGearMath::RateLimitUnsignedInput(
+        AppliedRightBrakePressure, TargetRightBrake, Dt,
+        GroundControl.WheelBrakeApplicationRate, GroundControl.WheelBrakeReleaseRate);
+
+    CtrlOut.ThrottleInput = InThrottle;
+    CtrlOut.PitchInput = InPitch;
+    CtrlOut.RollInput = InRoll;
+    CtrlOut.YawInput = InYaw;
+    CtrlOut.FlapInput = InFlap;
+    CtrlOut.AirBrakeInput = InAirbrake;
+    CtrlOut.bEngineToggleInput = bEngineOn;
+    CtrlOut.bGearRetractionInput = P.bGearRetractionInput;
+    CtrlOut.GearInput.SteeringInput = AppliedSteeringCommand;
+    CtrlOut.GearInput.LeftWheelBrakeInput = AppliedLeftBrakePressure;
+    CtrlOut.GearInput.RightWheelBrakeInput = AppliedRightBrakePressure;
+    CtrlOut.GearInput.bParkingBrakeEngaged = P.GearInput.bParkingBrakeEngaged;
+
     // ── LANDING GEAR WHEEL SIMULATION ─────────────────────────────────────
     const bool bGearSystemActive = AsyncInput->bGearSystemEnabled && GearSimulation.IsValid();
-    if (bGearSystemActive)
+    if (GearSimulation.IsValid())
     {
         if (UWorld* CurrentWorld = World.Get())
         {
-            GearSimulation->Simulate(Dt, AsyncInput->GearInput, RigidParticle, CurrentWorld);
-            GearSimulation->FillOutput(AsyncOutput.GearOutput);
+            FGearFBWCommand GearFBWCommand = AsyncInput->GearFBWCommand;
+            GearFBWCommand.bGearDownCommand = AircraftGearMath::ShouldSimulateGearForces(
+                bGearSystemActive, GearFBWCommand.bGearDownCommand);
+            GearFBWCommand.EffectiveGravityMagnitude = EffectiveGravityMagnitude_SI;
+            GearFBWCommand.SteeringCommand = AppliedSteeringCommand;
+            GearFBWCommand.LeftBrakeCommand = AppliedLeftBrakePressure;
+            GearFBWCommand.RightBrakeCommand = AppliedRightBrakePressure;
+            GearFBWCommand.bParkingBrakeCommand = P.GearInput.bParkingBrakeEngaged;
+            GearSimulation->Simulate(Dt, GearFBWCommand, RigidParticle, CurrentWorld);
+            GearSimulation->FillOutput(AsyncOutput.GearResultOutput_Internal);
         }
     }
 
-    const bool bOnGround = bGearSystemActive ? AsyncOutput.GearOutput.bAnyWheelOnGround : D.bOnGround;
+    constexpr float FallbackContactGraceSeconds = 0.10f;
+    const bool bHasGroundContact = bGearSystemActive ? AsyncOutput.GearResultOutput_Internal.bAnyWheelOnGround :
+        AircraftGearMath::ResolveGroundContact(HasSupportingChaosContact(),
+            AsyncInput->bExternalGroundContact, Dt, FallbackContactGraceSeconds,
+            FallbackGroundContactGraceRemaining);
+    Out.bHasGroundContact = bHasGroundContact;
+    const float GroundSupportRatio = bGearSystemActive ?
+        AsyncOutput.GearResultOutput_Internal.GroundSupportRatio : (bHasGroundContact ? 1.0f : 0.0f);
+    const float TargetYawDamperScale =
+        AircraftGearMath::FlightYawControllerScale(GroundSupportRatio);
+    GroundYawDamperScale = AircraftGearMath::FiniteClamp(
+        GroundYawDamperScale, 0.0f, 1.0f, 1.0f);
+
+    // Hand yaw-rate damping between the flight controller and physical ground
+    // reactions according to the expected static load share in clean contact.
+    // Ground acquisition is quick; airborne restoration is deliberately slower
+    // so a one-substep wheel bounce cannot inject a large opposing yaw torque.
+    constexpr float GroundYawSuppressionRatePerSecond = 10.0f;
+    constexpr float AirborneYawRestorationRatePerSecond = 4.0f;
+    const float YawDamperBlendRate = TargetYawDamperScale < GroundYawDamperScale ?
+        GroundYawSuppressionRatePerSecond : AirborneYawRestorationRatePerSecond;
+    GroundYawDamperScale = FMath::FInterpConstantTo(
+        GroundYawDamperScale, TargetYawDamperScale, Dt, YawDamperBlendRate);
     const bool bAB = P.bAfterburnerInput && C.bHasAfterburner && bEngineOn;
+    CtrlOut.bAfterburnerInput = bAB;
 
     const float sPitch = ShapeInput(InPitch, C.PitchInputExponent);
     const float sRoll = ShapeInput(InRoll, C.RollInputExponent);
@@ -298,9 +405,16 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
 
     if (Mass_kg < 0.1f)
     {
-        ensureMsgf(false, TEXT("FPhysicsJetAsync: mass %.3f kg — check Physics Asset."), Mass_kg);
+        ensureMsgf(false, TEXT("FAircraftPhysicsAsync: mass %.3f kg — check Physics Asset."), Mass_kg);
         return;
     }
+
+    FAircraftPhysicsOutput& PhysOut = AsyncOutput.AircraftSystemsOutput_Internal.PhysicsOutput;
+    PhysOut.ParticleMassKg = Mass_kg;
+    PhysOut.ParticleCenterOfMass = FVector(RigidParticle->CenterOfMass());
+    PhysOut.ParticleMomentOfInertia = FVector(RigidParticle->I());
+    PhysOut.EffectiveGravityMagnitude = EffectiveGravityMagnitude_SI;
+    PhysOut.TotalGravityLoadN = Mass_kg * EffectiveGravityMagnitude_SI;
 
     const FVector Fwd = Q.GetForwardVector();
     const FVector Right = Q.GetRightVector();
@@ -463,24 +577,15 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
 
     // ── 10. GRAVITY ───────────────────────────────────────────────────────────
 
-    const FVector GravForce_UE = C.bApplyGravity
-        ? FVector(0.f, 0.f, -JetPhysics::kGravity_UE * C.GravityScale * Mass_kg)
-        : FVector::ZeroVector;
+    const FVector GravForce_UE(0.0f, 0.0f,
+        -EffectiveGravityMagnitude_SI * JetPhysics::kMToCm * Mass_kg);
 
-    // ── 11. WHEEL BRAKING ─────────────────────────────────────────────────────
-    // When the gear system is active, per-wheel friction and braking forces have already
-    // been computed and applied directly at contact points by FAircraftGearSimulation.
-    // Fall back to simple flight brake force only when the gear system is disabled.
-    const FVector BrakeForce_UE = (!bGearSystemActive && bOnGround && bGearDown && InBrake > 0.f && bMoving)
-        ? (-Vel_ms / Airspeed) * (C.WheelBrakeForce * InBrake * JetPhysics::kMToCm)
-        : FVector::ZeroVector;
-
-    // ── 12. G-FORCE (gravity excluded — matches accelerometer) ──────────────
+    // ── 11. G-FORCE (gravity excluded — matches accelerometer) ──────────────
     //  DotProduct returns double in UE5.6; explicit float cast required.
     //  FMath::Clamp<T> with double arg + float bounds = compile error; use cast.
 
     const FVector AeroThrust_N = (ThrustForce_UE + LiftForce_UE + DragForce_UE
-        + SideForce_UE + BrakeForce_UE) * JetPhysics::kCmToM;
+        + SideForce_UE) * JetPhysics::kCmToM;
 
     Out.GForce_Axial = static_cast<float>(FVector::DotProduct(AeroThrust_N, Up)) * InvWeight;
     Out.GForce_Lateral = static_cast<float>(FVector::DotProduct(AeroThrust_N, Right)) * InvWeight;
@@ -552,11 +657,10 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
     CtrlTorque_Local.X = (DesiredRoll - LocalOmega.X) * Ixx_UE * SafeRollGain;
     CtrlTorque_Local.Y = (DesiredPitch - LocalOmega.Y) * Iyy_UE * SafePitchGain
         * (1.f - TVBlend) + TVPitchTq;
-        
-    // Disable the artificial yaw rate damper on the ground so it doesn't fight the
-    // physical nose gear steering. We leave DesiredYaw intact so the user retains
-    // full manual rudder authority on the ground, as requested.
-    const float YawDamperZ = bOnGround ? 0.f : LocalOmega.Z;
+
+    // Suppress only the controller's rate-hold term while physical steering is
+    // available. Aerodynamic yaw damping and manual rudder authority remain intact.
+    const float YawDamperZ = LocalOmega.Z * GroundYawDamperScale;
     CtrlTorque_Local.Z = (DesiredYaw - YawDamperZ) * Izz_UE * SafeYawGain
         * (1.f - TVBlend) + TVYawTq;
 
@@ -754,7 +858,7 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
     //  Consistent with GForce_Axial which also excludes gravity.
 
     FVector AeroOnly_UE = ThrustForce_UE + LiftForce_UE + DragForce_UE
-        + SideForce_UE + BrakeForce_UE;
+        + SideForce_UE;
 
     if (C.bClampForcesAtStructuralLimit)
     {
@@ -786,14 +890,10 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
     Out.AoA_Degrees = AoA_deg;
     Out.SideslipAngle_Degrees = FMath::RadiansToDegrees(Beta_rad);
     Out.Altitude_m = Alt_m;
-    Out.CurrentFlap = InFlap;
     Out.bIsStalled = bIsStalled;
     Out.StallIntensity = CurrentStallIntensity;
-    Out.bEngineOn = bEngineOn;
-    Out.bAfterburnerOn = bAB;
-    Out.bExceedingVNE = (Airspeed > C.VNE_Speed);
-    Out.bExceedingPositiveGLimit = (Out.GForce_Axial > C.MaxStructuralG_Positive);
-    Out.bExceedingNegativeGLimit = (Out.GForce_Axial < -C.MaxStructuralG_Negative);
+    Out.BodyYawRateDegreesPerSecond = FMath::RadiansToDegrees(LocalOmega.Z);
+    Out.GroundYawDamperScale = GroundYawDamperScale;
 
 
 }

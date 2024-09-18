@@ -5,8 +5,9 @@ void UAircraftComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
-    DOREPLIFETIME(UAircraftComponent, PlayerInput);
+    DOREPLIFETIME(UAircraftComponent, FlightControlInput);
     DOREPLIFETIME(UAircraftComponent, AnimationRates);
+    DOREPLIFETIME(UAircraftComponent, AircraftSystemsOutput);
 }
 
 void AAircraftPawn::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const

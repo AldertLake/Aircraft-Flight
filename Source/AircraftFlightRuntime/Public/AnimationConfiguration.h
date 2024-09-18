@@ -80,7 +80,7 @@ public:
 	TArray<FAircraftSurfaceConfig> WheelsRetractBones;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Landing Gear|Wheels")
-	FAircraftAnimResponseConfig WheelsRetractResponse = { EAircraftAnimResponseMode::Instant, 0.5f };
+	FAircraftAnimResponseConfig WheelsRetractResponse = { EAircraftAnimResponseMode::Smooth, 0.5f };
 
 
 	// --- Brakes ---

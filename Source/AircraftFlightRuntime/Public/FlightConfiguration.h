@@ -1,4 +1,4 @@
-﻿// ---------------------------------------------------
+// ---------------------------------------------------
 // Copyright (c) 2025 AldertLake. All Rights Reserved.
 // GitHub:   https://github.com/AldertLake/
 // Discord:  https://discord.gg/QpPPfh6WVn
@@ -30,7 +30,7 @@ enum class EStallBehavior : uint8
 };
 
 USTRUCT(BlueprintType)
-struct FJetFlightConfiguration
+struct FFlightConfiguration
 {
     GENERATED_BODY()
 
@@ -620,26 +620,18 @@ struct FJetFlightConfiguration
 
     // ── STRUCTURAL LIMITS ────────────────────────────────────────────────────
 
-    /** Max positive G before bExceedingPositiveGLimit output flag fires.
-     *  Use the flag to apply blackout, GLOC, or damage in your game logic.
-     *  F-16: 9g. Cessna: 3.8g. Aerobatic: 6–9g. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight | Limits",
         meta = (ClampMin = "1.0", DisplayName = "Max Structural G (positive)"))
     float MaxStructuralG_Positive = 9.f;
 
-    /** Max negative G before bExceedingNegativeGLimit fires. F-16: 3g. Cessna: 1.5g. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight | Limits",
         meta = (ClampMin = "1.0", DisplayName = "Max Structural G (negative)"))
     float MaxStructuralG_Negative = 3.f;
 
-    /** Never-Exceed airspeed. bExceedingVNE fires above this.
-     *  F-16: ~686 m/s (Mach 2 SSL). Cessna 172: ~72 m/s. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight | Limits",
         meta = (ClampMin = "50.0", DisplayName = "Never-Exceed Speed VNE (m/s)"))
     float VNE_Speed = 686.f;
 
-    /** If ON, physics engine hard-clamps aero forces at structural G limit.
-     *  OFF=use output flags to handle consequences in your game logic (recommended). */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight | Limits",
         meta = (DisplayName = "Clamp Forces at Structural G Limit"))
     bool bClampForcesAtStructuralLimit = false;
@@ -652,12 +644,6 @@ struct FJetFlightConfiguration
     float MinControllableAirspeed = 20.f;
 
     // ── LANDING ──────────────────────────────────────────────────────────────
-
-    /** Maximum wheel braking force (N). Only active on ground, gear down, brake input > 0.
-     *  F-16 anti-skid: ~85000. Light aircraft: ~5000. */
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Flight | Landing",
-        meta = (ClampMin = "0.0", DisplayName = "Wheel Brake Force (N)"))
-    float WheelBrakeForce = 85000.f;
 
     // ── PRESET APPLICATION ───────────────────────────────────────────────────
     void ApplyFlightModelPreset()
@@ -732,7 +718,7 @@ public:
     UFixedWingFlightConfig();
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly)
-    FJetFlightConfiguration FlightConfiguration;
+    FFlightConfiguration FlightConfiguration;
 
 private:
 

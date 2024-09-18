@@ -1,4 +1,4 @@
-﻿// ---------------------------------------------------
+// ---------------------------------------------------
 // Copyright (c) 2025 AldertLake. All Rights Reserved.
 // GitHub:   https://github.com/AldertLake/
 // Discord:  https://discord.gg/QpPPfh6WVn
@@ -74,7 +74,7 @@ void UFixedWingFlightConfig::PostEditChangeProperty(FPropertyChangedEvent& Prope
 {
     Super::PostEditChangeProperty(PropertyChangedEvent);
 
-    if (PropertyChangedEvent.GetPropertyName() == GET_MEMBER_NAME_CHECKED(FJetFlightConfiguration, FlightModel))
+    if (PropertyChangedEvent.GetPropertyName() == GET_MEMBER_NAME_CHECKED(FFlightConfiguration, FlightModel))
     {
         FlightConfiguration.ApplyFlightModelPreset();
     }

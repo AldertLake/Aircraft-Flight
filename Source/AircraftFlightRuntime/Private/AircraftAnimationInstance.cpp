@@ -52,14 +52,26 @@ void FAircraftAnimationInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, f
         if (UAircraftComponent* Component = AircraftAnimInst->GetAircraftComponent())
         {
             AnimationRates = Component->GetAircraftAnimationRates();
+            GearWheelsOutput = Component->AircraftSystemsOutput.GearWheelsOutput;
+            bOnGround = Component->GetFlightAeroOutput().bHasGroundContact;
             AnimationConfiguration = Component->GetAircraftAnimationConfiguration();
             bEnableAircraftAnimation = Component->IsAircraftAnimationEnabled();
+        }
+        else
+        {
+            AnimationRates = FAircraftAnimRate();
+            GearWheelsOutput.Reset();
+            bOnGround = false;
+            AnimationConfiguration = nullptr;
+            bEnableAircraftAnimation = false;
         }
     }
 }
 
 void UAircraftAnimationInstance::NativeInitializeAnimation()
 {
+    Super::NativeInitializeAnimation();
+
     APawn* OwningPawn = TryGetPawnOwner();
 
     if (!OwningPawn)
@@ -74,19 +86,6 @@ void UAircraftAnimationInstance::NativeInitializeAnimation()
     if (Component)
     {
         AircraftComponent = Component;
-
-        // Pre-populate gear wheel anim data so bone references can initialize during CacheBones_AnyThread
-        if (Component->IsGearSystemEnabled())
-        {
-            const TArray<FAircraftWheelSetup>& GearSetups = Component->GetGearWheelSetups();
-            GearWheelAnimData.SetNum(GearSetups.Num());
-            for (int32 i = 0; i < GearSetups.Num(); ++i)
-            {
-                GearWheelAnimData[i].BoneName = GearSetups[i].BoneName;
-                GearWheelAnimData[i].LocOffset = FVector::ZeroVector;
-                GearWheelAnimData[i].RotOffset = FRotator::ZeroRotator;
-            }
-        }
     }
     else
     {
@@ -95,59 +94,27 @@ void UAircraftAnimationInstance::NativeInitializeAnimation()
 }
 
 
-void UAircraftAnimationInstance::NativeUpdateAnimation(float DeltaTime) {
+void UAircraftAnimationInstance::NativeUpdateAnimation(float DeltaTime)
+{
+    Super::NativeUpdateAnimation(DeltaTime);
+}
 
-    if (!AircraftComponent.IsValid())
+bool UAircraftAnimationInstance::GetWheelAnimationResult(int32 WheelIndex,
+    FGearWheelOutput& OutResult) const
+{
+    if (!AircraftProxy.GearWheelsOutput.IsValidIndex(WheelIndex))
     {
-        return;
+        OutResult = FGearWheelOutput();
+        return false;
     }
 
-    AircraftProxy.AnimationRates = AircraftComponent->GetAircraftAnimationRates();
-    AircraftProxy.AnimationConfiguration = AircraftComponent->GetAircraftAnimationConfiguration();
-    AircraftProxy.bEnableAircraftAnimation = AircraftComponent->IsAircraftAnimationEnabled();
-
-    // Populate gear wheel animation data from gear system output
-    if (AircraftComponent.IsValid() && AircraftComponent->IsGearSystemEnabled())
-    {
-        const FGearSystemOutput& GearOutput = AircraftComponent->GetGearOutput();
-        const TArray<FAircraftWheelSetup>& GearSetups = AircraftComponent->GetGearWheelSetups();
-        
-        if (GearWheelAnimData.Num() != GearSetups.Num())
-        {
-            GearWheelAnimData.SetNum(GearSetups.Num());
-            for (int32 i = 0; i < GearSetups.Num(); ++i)
-            {
-                GearWheelAnimData[i].BoneName = GearSetups[i].BoneName;
-                GearWheelAnimData[i].LocOffset = FVector::ZeroVector;
-                GearWheelAnimData[i].RotOffset = FRotator::ZeroRotator;
-            }
-        }
-
-        for (int32 i = 0; i < GearWheelAnimData.Num() && i < GearOutput.Wheels.Num(); ++i)
-        {
-            const FGearWheelOutput& WheelOut = GearOutput.Wheels[i];
-            FWheelAnimationData& AnimData = GearWheelAnimData[i];
-            
-            // Steering angle -> Yaw rotation
-            AnimData.RotOffset.Yaw = WheelOut.SteeringAngle;
-            // Wheel spin -> Pitch rotation  
-            AnimData.RotOffset.Pitch = WheelOut.RotationAngle;
-            AnimData.RotOffset.Roll = 0.0f;
-            
-            // Suspension offset -> Translation along suspension axis
-            const FVector SuspensionAxis = GearSetups[i].WheelConfig.SuspensionAxis;
-            AnimData.LocOffset = -SuspensionAxis * WheelOut.SuspensionOffset;
-        }
-    }
-    else
-    {
-        GearWheelAnimData.Empty();
-    }
+    OutResult = AircraftProxy.GearWheelsOutput[WheelIndex];
+    return true;
 }
 
 bool UAircraftAnimationInstance::IsJetFlying() const
 {
-    return AircraftComponent.IsValid() ? !AircraftComponent->IsAircraftOnGround() : true;
+    return !AircraftProxy.bOnGround;
 }
 
 
@@ -324,17 +291,16 @@ void FAnimNode_AircraftAnimation::EvaluateSkeletalControl_AnyThread(FComponentSp
 void FAnimNode_GearController::Initialize_AnyThread(const FAnimationInitializeContext& Context)
 {
     FAnimNode_SkeletalControlBase::Initialize_AnyThread(Context);
-    if (Context.AnimInstanceProxy)
-    {
-        AnimInstanceProxy = Cast<UAircraftAnimationInstance>(Context.AnimInstanceProxy->GetAnimInstanceObject());
-    }
+    AnimInstanceProxy = static_cast<const FAircraftAnimationInstanceProxy*>(
+        Context.AnimInstanceProxy);
 }
 
 void FAnimNode_GearController::InitializeBoneReferences(const FBoneContainer& RequiredBones)
 {
     if (!AnimInstanceProxy) return;
     
-    const TArray<FWheelAnimationData>& WheelAnimData = AnimInstanceProxy->GetGearWheelAnimData();
+    const TArray<FGearWheelOutput>& WheelAnimData =
+        AnimInstanceProxy->GetGearAnimationResults();
     const int32 NumWheels = WheelAnimData.Num();
     WheelBones.Empty(NumWheels);
 
@@ -357,7 +323,8 @@ bool FAnimNode_GearController::IsValidToEvaluate(const USkeleton* Skeleton, cons
 {
     if (!AnimInstanceProxy) return false;
 
-    const TArray<FWheelAnimationData>& WheelAnimData = AnimInstanceProxy->GetGearWheelAnimData();
+    const TArray<FGearWheelOutput>& WheelAnimData =
+        AnimInstanceProxy->GetGearAnimationResults();
     if (WheelAnimData.Num() == 0) return false;
 
     // Self-healing: If WheelBones was initialized empty or size changed, re-initialize from RequiredBones
@@ -386,15 +353,16 @@ void FAnimNode_GearController::GatherDebugData(FNodeDebugData& DebugData)
 
     if (AnimInstanceProxy)
     {
-        const TArray<FWheelAnimationData>& WheelAnimData = AnimInstanceProxy->GetGearWheelAnimData();
+        const TArray<FGearWheelOutput>& WheelAnimData =
+            AnimInstanceProxy->GetGearAnimationResults();
         for (const FGearBoneLookup& Wheel : WheelBones)
         {
             if (Wheel.BoneReference.BoneIndex != INDEX_NONE && Wheel.WheelIndex < WheelAnimData.Num())
             {
                 DebugLine = FString::Printf(TEXT(" [Gear Wheel %d] Bone: %s, RotOffset: %s, LocOffset: %s"),
                     Wheel.WheelIndex, *Wheel.BoneReference.BoneName.ToString(),
-                    *WheelAnimData[Wheel.WheelIndex].RotOffset.ToString(),
-                    *WheelAnimData[Wheel.WheelIndex].LocOffset.ToString());
+                    *WheelAnimData[Wheel.WheelIndex].RotationOffset.ToString(),
+                    *WheelAnimData[Wheel.WheelIndex].LocationOffset.ToString());
             }
             else
             {
@@ -416,12 +384,14 @@ void FAnimNode_GearController::EvaluateSkeletalControl_AnyThread(
 
     if (!AnimInstanceProxy && Output.AnimInstanceProxy)
     {
-        AnimInstanceProxy = Cast<UAircraftAnimationInstance>(Output.AnimInstanceProxy->GetAnimInstanceObject());
+        AnimInstanceProxy = static_cast<const FAircraftAnimationInstanceProxy*>(
+            Output.AnimInstanceProxy);
     }
 
     if (!AnimInstanceProxy) return;
     
-    const TArray<FWheelAnimationData>& WheelAnimData = AnimInstanceProxy->GetGearWheelAnimData();
+    const TArray<FGearWheelOutput>& WheelAnimData =
+        AnimInstanceProxy->GetGearAnimationResults();
     if (WheelAnimData.Num() == 0) return;
 
     const FBoneContainer& BoneContainer = Output.Pose.GetPose().GetBoneContainer();
@@ -437,7 +407,8 @@ void FAnimNode_GearController::EvaluateSkeletalControl_AnyThread(
         if (!Wheel.BoneReference.IsValidToEvaluate(BoneContainer)) continue;
         if (Wheel.WheelIndex >= WheelAnimData.Num()) continue;
 
-        const FWheelAnimationData& AnimData = WheelAnimData[Wheel.WheelIndex];
+        const FGearWheelOutput& AnimData = WheelAnimData[Wheel.WheelIndex];
+        if (!AnimData.bIsValid) continue;
         FCompactPoseBoneIndex BoneIndex = Wheel.BoneReference.GetCompactPoseIndex(BoneContainer);
 
         // Get current transform in component space
@@ -449,11 +420,11 @@ void FAnimNode_GearController::EvaluateSkeletalControl_AnyThread(
             Output.Pose, NewBoneTM, BoneIndex, BCS_ComponentSpace);
 
         // Apply rotation offset (Pitch = wheel spin, Yaw = steering)
-        const FQuat BoneQuat(AnimData.RotOffset);
+        const FQuat BoneQuat(AnimData.RotationOffset);
         NewBoneTM.SetRotation(BoneQuat * NewBoneTM.GetRotation());
 
         // Apply translation offset (suspension travel)
-        NewBoneTM.AddToTranslation(AnimData.LocOffset);
+        NewBoneTM.AddToTranslation(AnimData.LocationOffset);
 
         // Convert back to component space
         FAnimationRuntime::ConvertBoneSpaceTransformToCS(

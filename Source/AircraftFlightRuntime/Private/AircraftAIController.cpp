@@ -43,7 +43,7 @@ void UAircraftAIController::BeginPlay()
 	}
 
 	// Initialize state safely based on initial aircraft contact
-	if (FlightComp && !FlightComp->IsAircraftOnGround())
+	if (FlightComp && !FlightComp->GetFlightAeroOutput().bHasGroundContact)
 	{
 		CurrentState = EAircraftAIState::Engage;
 	}
@@ -274,13 +274,13 @@ void UAircraftAIController::ApplyPDControl(const FVector& DesiredDirection, floa
 	float YawInput = YawErrorDeg * YawKp + BodyAngVelDeg.Z * YawKd;
 
 	// Coordinate turns by countering sideslip (beta)
-	const float SideslipDeg = FlightComp->GetFlightOutput().SideslipAngle_Degrees;
+	const float SideslipDeg = FlightComp->GetFlightAeroOutput().SideslipAngle_Degrees;
 	YawInput -= SideslipDeg * 0.03f;
 
 	// ── 4. ENERGY & ALTITUDE PROTECTION ───────────────────────────────────────
 	if (bEnergyManagement)
 	{
-		const float AirspeedMS = FlightComp->GetFlightOutput().Airspeed_ms;
+		const float AirspeedMS = FlightComp->GetFlightAeroOutput().Airspeed_ms;
 
 		// Stall prevention: relax pitch stick if airspeed drops near stall boundary
 		if (AirspeedMS < TakeoffSpeed * 1.35f)
@@ -619,7 +619,7 @@ void UAircraftAIController::ManageEnergyAndThrottle(float DesiredSpeedMS, float 
 		return;
 	}
 
-	const float CurrentAirspeedMS = FlightComp->GetFlightOutput().Airspeed_ms;
+	const float CurrentAirspeedMS = FlightComp->GetFlightAeroOutput().Airspeed_ms;
 
 	float ThrottleOutput = 0.7f;
 	bool bAfterburnerOutput = false;
@@ -925,14 +925,14 @@ void UAircraftAIController::ProcessStateTakeoff(float DeltaTime)
 {
 	FlightComp->SetThrottleInput(1.0f);
 	FlightComp->SetAfterburnerInput(true);
-	FlightComp->SetBrakeInput(0.0f);
+	FlightComp->SetWheelBrakeInput(0.0f);
 	FlightComp->SetAirBrakeInput(0.0f);
 	FlightComp->SetFlapInput(0.5f);
 	FlightComp->SetGearRetractionInput(false); // Gear DOWN on ground
 
 	MaintainLevelFlight(DeltaTime);
 
-	const float AirspeedMS = FlightComp->GetFlightOutput().Airspeed_ms;
+	const float AirspeedMS = FlightComp->GetFlightAeroOutput().Airspeed_ms;
 
 	if (AirspeedMS >= TakeoffSpeed)
 	{
@@ -945,7 +945,7 @@ void UAircraftAIController::ProcessStateTakeoff(float DeltaTime)
 	}
 
 	// Transition to climb out when fully unweighted and off the runway
-	if (!FlightComp->IsAircraftOnGround() && CachedRadarAltitude > 800.0f && StateTimer > 2.0f) // 8 meters AGL
+	if (!FlightComp->GetFlightAeroOutput().bHasGroundContact && CachedRadarAltitude > 800.0f && StateTimer > 2.0f) // 8 meters AGL
 	{
 		CurrentState = EAircraftAIState::ClimbOut;
 		StateTimer = 0.0f;
@@ -958,7 +958,7 @@ void UAircraftAIController::ProcessStateClimbOut(float DeltaTime)
 	FlightComp->SetAfterburnerInput(true);
 	FlightComp->SetGearRetractionInput(true); // Gear UP
 	FlightComp->SetFlapInput(0.0f);
-	FlightComp->SetBrakeInput(0.0f);
+	FlightComp->SetWheelBrakeInput(0.0f);
 	FlightComp->SetAirBrakeInput(0.0f);
 
 	MaintainLevelFlight(DeltaTime);
@@ -999,7 +999,7 @@ void UAircraftAIController::ProcessStateEngage(float DeltaTime)
 {
 	FlightComp->SetGearRetractionInput(true);
 	FlightComp->SetFlapInput(0.0f);
-	FlightComp->SetBrakeInput(0.0f);
+	FlightComp->SetWheelBrakeInput(0.0f);
 
 	// When NO target is assigned, cruise forward peacefully with level wings
 	if (!IsValid(CurrentTargetActor))
@@ -1249,8 +1249,8 @@ void UAircraftAIController::DrawDebugTelemetry(
 			case EBFMManeuver::Disengage:         ManeuverStr = TEXT("Disengage / Out of Ammo"); break;
 		}
 
-		const float AirspeedMS = FlightComp ? FlightComp->GetFlightOutput().Airspeed_ms : 0.0f;
-		const float GForceAxial = FlightComp ? FlightComp->GetFlightOutput().GForce_Axial : 1.0f;
+		const float AirspeedMS = FlightComp ? FlightComp->GetFlightAeroOutput().Airspeed_ms : 0.0f;
+		const float GForceAxial = FlightComp ? FlightComp->GetFlightAeroOutput().GForce_Axial : 1.0f;
 
 		GEngine->AddOnScreenDebugMessage(1101, 0.0f, FColor::Emerald,
 			FString::Printf(TEXT("[AI FLIGHT] State: %s | BFM: %s | G-Load: %.1f G"), StateStr, ManeuverStr, GForceAxial));

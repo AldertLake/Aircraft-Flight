@@ -209,6 +209,33 @@ struct FAircraftPhysicsProperties
     FVector InertiaScale = FVector(1.0f, 1.0f, 1.0f);
 };
 
+/** Authoritative rigid-body physics output snapshot directly from the Chaos solver particle. */
+USTRUCT(BlueprintType)
+struct FAircraftPhysicsOutput
+{
+    GENERATED_BODY()
+
+    /** Authoritative mass of the Chaos rigid particle currently simulated by the physics solver, in kg. */
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Aircraft Physics Output", meta = (DisplayName = "Particle Mass (kg)"))
+    float ParticleMassKg = 0.0f;
+
+    /** Authoritative center of mass of the Chaos rigid particle in local chassis space. */
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Aircraft Physics Output", meta = (DisplayName = "Particle Center of Mass"))
+    FVector ParticleCenterOfMass = FVector::ZeroVector;
+
+    /** Authoritative diagonal inertia tensor (Ixx, Iyy, Izz) of the Chaos rigid particle, in kg*m^2. */
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Aircraft Physics Output", meta = (DisplayName = "Particle Moment of Inertia"))
+    FVector ParticleMomentOfInertia = FVector::ZeroVector;
+
+    /** Effective gravity acceleration magnitude currently applied to the aircraft, in m/s^2. */
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Aircraft Physics Output", meta = (DisplayName = "Effective Gravity (m/s^2)"))
+    float EffectiveGravityMagnitude = 9.80665f;
+
+    /** Total downward gravity load acting on the aircraft (Mass * Gravity), in Newtons. */
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Aircraft Physics Output", meta = (DisplayName = "Total Gravity Load (N)"))
+    float TotalGravityLoadN = 0.0f;
+};
+
 // =============================================================================
 //  FLIGHT CONFIG
 //
@@ -234,33 +261,8 @@ struct FAircraftPhysicsProperties
 
 
 
-USTRUCT(BlueprintType)
-struct FJetDynamics
-{
-    GENERATED_BODY()
- 
-    /**
-     * True when the aircraft's main wheels are in contact with the ground.
-     *
-     * Set this each tick from a wheel sweep / collision event in your pawn.
-     * The physics tick uses it to:
-     *   - Enable wheel braking forces (BrakeInput > 0 only works on ground).
-     *   - Gate drag from gear-down on runway (ground effect context).
-     *
-     * Example — detect ground contact with a line trace from each wheel:
-     *   FHitResult Hit;
-     *   DynamicData.bOnGround = GetWorld()->LineTraceSingleByChannel(
-     *       Hit, WheelPos, WheelPos - FVector(0,0,50), ECC_WorldStatic);
-     */
-    UPROPERTY(BlueprintReadWrite, Category = "Jet Dynamics")
-    bool bOnGround = false;
-
-    // move altitude here & make it updateable using function.
-};
-
-
 // =============================================================================
-//  FAircraftInput
+//  FFlightControlInput
 //
 //  Everything the pilot actively controls each frame.
 //  Drive these from your InputAction bindings in the pawn subclass.
@@ -278,79 +280,101 @@ struct FJetDynamics
 //    — jet rotates nose-up and lifts off —
 // =============================================================================
 
+/** Physics-thread filtering applied to raw pilot ground-control commands. */
 USTRUCT(BlueprintType)
-struct FAircraftInput
+struct FGearControlSettings
 {
     GENERATED_BODY()
 
-    // ── Flight axes ───────────────────────────────────────────────────────────
+    /** Maximum normalized steering-command increase per second. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ground Control", meta = (ClampMin = "0.0", UIMin = "0.0"))
+    float SteeringRiseRate = 2.5f;
 
-    /** Engine throttle [0, 1]. No effect when bEngineToggleInput = false. */
+    /** Maximum normalized steering-command decrease per second, including returning through center. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ground Control", meta = (ClampMin = "0.0", UIMin = "0.0"))
+    float SteeringFallRate = 5.0f;
+
+    /** Signed response exponent applied after steering rate limiting. 1 is linear; 2 matches Chaos Vehicles steering. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ground Control", meta = (ClampMin = "0.01", UIMin = "0.01"))
+    float SteeringResponseExponent = 2.0f;
+
+    /** Maximum hydraulic wheel-brake pressure increase per second. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ground Control", meta = (ClampMin = "0.0", UIMin = "0.0"))
+    float WheelBrakeApplicationRate = 6.0f;
+
+    /** Maximum hydraulic wheel-brake pressure decrease per second. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Ground Control", meta = (ClampMin = "0.0", UIMin = "0.0"))
+    float WheelBrakeReleaseRate = 10.0f;
+};
+
+/** Raw pilot wheel-brake and nosewheel steering commands. */
+USTRUCT(BlueprintType)
+struct FAicraftGearInput
+{
+    GENERATED_BODY()
+
+    /** Ground steering request [-1, 1]. Positive = steer right. */
     UPROPERTY(BlueprintReadWrite, Category = "Flight Control")
-    float ThrottleInput = 0.f;
+    float SteeringInput = 0.f;
 
-    /** Pitch axis [-1, 1]. +1 = nose up. */
+    /** Raw left toe-brake request [0, 1]. */
     UPROPERTY(BlueprintReadWrite, Category = "Flight Control")
-    float PitchInput = 0.f;
+    float LeftWheelBrakeInput = 0.f;
 
-    /** Roll axis [-1, 1]. +1 = right wing down. */
+    /** Raw right toe-brake request [0, 1]. */
     UPROPERTY(BlueprintReadWrite, Category = "Flight Control")
-    float RollInput = 0.f;
+    float RightWheelBrakeInput = 0.f;
 
-    /** Yaw axis [-1, 1]. +1 = nose right. */
+    /** Latched parking-brake switch state. It requests full pressure on both brake sides. */
     UPROPERTY(BlueprintReadWrite, Category = "Flight Control")
-    float YawInput = 0.f;
+    bool bParkingBrakeEngaged = false;
+};
 
-    /** Wheel brake [0, 1]. Applied when on ground with gear down. */
-    UPROPERTY(BlueprintReadWrite, Category = "Flight Control")
-    float BrakeInput = 0.f;
+USTRUCT(BlueprintType)
+struct FFlightControlInput
+{
+    GENERATED_BODY()
 
-    /** Independent nosewheel tiller [-1, 1]. +1 = steer right. Separate from rudder/yaw. */
-    UPROPERTY(BlueprintReadWrite, Category = "Flight Control")
-    float TillerInput = 0.f;
-
-    // ── Surface controls ──────────────────────────────────────────────────────
-
-    /**
-     * Flap deployment [0, 1]. 0 = retracted, 1 = fully extended.
-     * Increases CL and CD, creates nose-down pitch moment, lowers stall AoA.
-     * Configure magnitudes per aircraft in FJetFlightConfiguration.
-     */
-    UPROPERTY(BlueprintReadWrite, Category = "Surfaces Control")
-    float FlapInput = 0.f;
-
-    /** Speed brake / airbrake [0, 1]. 0 = stowed, 1 = fully deployed. */
-    UPROPERTY(BlueprintReadWrite, Category = "Surfaces Control")
-    float AirBrakeInput = 0.f;
-
-    /**
-     * Engine master switch.
-     *   true  = engine ON  — thrust produced at ThrottleInput × MaxThrust.
-     *   false = engine OFF — turbine/propeller stopped, thrust = 0.
-     *   Aerodynamic surfaces (pitch/roll/yaw) still work with engine off.
-     *   Use for: power-off glide, engine failure simulation.
-     *
-     *   DEFAULT IS FALSE — remember to set this to true before expecting thrust.
-     */
+    // Engine master switch, Without it no flight force is applied.
     UPROPERTY(BlueprintReadWrite, Category = "Surfaces Control")
     bool bEngineToggleInput = false;
 
-    /**
-     * Gear retraction lever.
-     *   false = gear DOWN — adds GearDownDragCD, enables wheel braking.
-     *   true  = gear UP   — gear retracted, no gear drag.
-     */
+    // Enable Or Disabled Afterburner.
+    UPROPERTY(BlueprintReadWrite, Category = "Surfaces Control")
+    bool bAfterburnerInput = false;
+
+    // Engine throttle [0, 1].
+    UPROPERTY(BlueprintReadWrite, Category = "Flight Control")
+    float ThrottleInput = 0.f;
+
+    // Pitch axis [-1, 1]. +1 = nose up.
+    UPROPERTY(BlueprintReadWrite, Category = "Flight Control")
+    float PitchInput = 0.f;
+
+    // Roll axis [-1, 1]. +1 = right wing down. */
+    UPROPERTY(BlueprintReadWrite, Category = "Flight Control")
+    float RollInput = 0.f;
+
+    // Yaw axis [-1, 1]. +1 = nose right. */
+    UPROPERTY(BlueprintReadWrite, Category = "Flight Control")
+    float YawInput = 0.f;
+
+     // Flap deployment [0, 1]. 0 = retracted, 1 = fully extended.
+     // Increases CL and CD, creates nose-down pitch moment, lowers stall AoA.
+    UPROPERTY(BlueprintReadWrite, Category = "Surfaces Control")
+    float FlapInput = 0.f;
+
+    // Speed brake in the Air. 
+    UPROPERTY(BlueprintReadWrite, Category = "Surfaces Control")
+    float AirBrakeInput = 0.f;
+
+    // Gear retraction lever.
     UPROPERTY(BlueprintReadWrite, Category = "Surfaces Control")
     bool bGearRetractionInput = false;
 
-    /**
-     * Afterburner enable.
-     *   true  = afterburner lit   — thrust × AfterburnerMultiplier.
-     *   false = dry thrust only.
-     * Only has effect when FJetFlightConfiguration::bHasAfterburner = true.
-     */
-    UPROPERTY(BlueprintReadWrite, Category = "Surfaces Control")
-    bool bAfterburnerInput = false;
+    // Wheel braking and nosewheel steering commands. */
+    UPROPERTY(BlueprintReadWrite, Category = "Landing Gear")
+    FAicraftGearInput GearInput;
 
 };
 
@@ -358,95 +382,83 @@ struct FAircraftInput
 //  FFlightOutput
 //
 //  Everything the physics simulation computes for the game thread.
-//  Written each substep by FPhysicsJetAsync, read via ReceiveDataFromPhysicsThread().
+//  Written each substep by FAircraftPhysicsAsync, read via ReceiveDataFromPhysicsThread().
 //  Use for: HUD, avionics, audio, VFX, damage, mission logic, AI.
 // =============================================================================
  
 USTRUCT(BlueprintType)
-struct FFlightOutput
+struct FFlightAeroOutput
 {
     GENERATED_BODY()
+
+    /** True from JetFlight wheel contact, or supporting chassis/custom contact when its gear is disabled. */
+    UPROPERTY(BlueprintReadOnly, Category = "State", meta = (DisplayName = "Has Ground Contact"))
+    bool bHasGroundContact = false;
+
+    /** Aircraft body yaw rate in degrees per second. */
+    UPROPERTY(BlueprintReadOnly, Category = "Ground Control", meta = (DisplayName = "Body Yaw Rate (deg/s)"))
+    float BodyYawRateDegreesPerSecond = 0.f;
+
+    /** Current multiplier on the flight controller's yaw-rate damping term. */
+    UPROPERTY(BlueprintReadOnly, Category = "Ground Control", meta = (DisplayName = "Ground Yaw Damper Scale"))
+    float GroundYawDamperScale = 1.f;
 
     // ── Speed & atmosphere ────────────────────────────────────────────────────
 
     /** Spooled throttle [0, 1]. Lags toward ThrottleInput at ThrottleSpoolRate. */
-    UPROPERTY(BlueprintReadOnly, Category = "Speed")
+    UPROPERTY(BlueprintReadOnly, Category = "Speed", meta = (DisplayName = "Current Throttle"))
     float CurrentThrottle = 0.f;
 
-    UPROPERTY(BlueprintReadOnly, Category = "Speed")
+    UPROPERTY(BlueprintReadOnly, Category = "Speed", meta = (DisplayName = "Airspeed (m/s)"))
     float Airspeed_ms = 0.f;
 
-    UPROPERTY(BlueprintReadOnly, Category = "Speed")
+    UPROPERTY(BlueprintReadOnly, Category = "Speed", meta = (DisplayName = "Mach"))
     float CurrentMach = 0.f;
 
-    UPROPERTY(BlueprintReadOnly, Category = "Speed")
+    UPROPERTY(BlueprintReadOnly, Category = "Speed", meta = (DisplayName = "Dynamic Pressure"))
     float DynPressure = 0.f;
 
-    UPROPERTY(BlueprintReadOnly, Category = "Speed")
+    UPROPERTY(BlueprintReadOnly, Category = "Speed", meta = (DisplayName = "Air Density"))
     float AirDensity = 0.f;
 
     /** Angle of attack (°). +ve = nose above velocity vector. */
-    UPROPERTY(BlueprintReadOnly, Category = "Speed")
+    UPROPERTY(BlueprintReadOnly, Category = "Speed", meta = (DisplayName = "Angle of Attack (deg)"))
     float AoA_Degrees = 0.f;
 
     /** Sideslip angle β (°). +ve = nose-right slip. */
-    UPROPERTY(BlueprintReadOnly, Category = "Speed")
+    UPROPERTY(BlueprintReadOnly, Category = "Speed", meta = (DisplayName = "Sideslip Angle (deg)"))
     float SideslipAngle_Degrees = 0.f;
 
     /** Altitude above WorldSeaLevelZ_cm (m). Negative = below sea level. */
-    UPROPERTY(BlueprintReadOnly, Category = "Speed")
+    UPROPERTY(BlueprintReadOnly, Category = "Speed", meta = (DisplayName = "Altitude (m)"))
     float Altitude_m = 0.f;
 
     // ── G-force ───────────────────────────────────────────────────────────────
 
     /** Axial g (body +Z, spine). +1g level, +9g hard pull, -1g inverted. */
-    UPROPERTY(BlueprintReadOnly, Category = "G-Force")
+    UPROPERTY(BlueprintReadOnly, Category = "G-Force", meta = (DisplayName = "Axial G"))
     float GForce_Axial = 1.f;
 
     /** Lateral g (body +Y, right wing). Non-zero in uncoordinated turns. */
-    UPROPERTY(BlueprintReadOnly, Category = "G-Force")
+    UPROPERTY(BlueprintReadOnly, Category = "G-Force", meta = (DisplayName = "Lateral G"))
     float GForce_Lateral = 0.f;
 
     /** Longitudinal g (body +X, nose). +ve = accelerating, -ve = braking. */
-    UPROPERTY(BlueprintReadOnly, Category = "G-Force")
+    UPROPERTY(BlueprintReadOnly, Category = "G-Force", meta = (DisplayName = "Longitudinal G"))
     float GForce_Longitudinal = 0.f;
 
     /** Vector magnitude of all three g components. */
-    UPROPERTY(BlueprintReadOnly, Category = "G-Force")
+    UPROPERTY(BlueprintReadOnly, Category = "G-Force", meta = (DisplayName = "Total G"))
     float GForce_Total = 1.f;
-
-    // ── Surfaces ──────────────────────────────────────────────────────────────
-
-    UPROPERTY(BlueprintReadOnly, Category = "Surfaces")
-    float CurrentFlap = 0.f;
 
     // ── Stall ─────────────────────────────────────────────────────────────────
 
-    UPROPERTY(BlueprintReadOnly, Category = "Stall")
+    UPROPERTY(BlueprintReadOnly, Category = "Stall", meta = (DisplayName = "Is Stalled"))
     bool bIsStalled = false;
 
     /** Smoothed [0, 1]. Drive: buffet audio, cockpit shake, stall warning VFX. */
-    UPROPERTY(BlueprintReadOnly, Category = "Stall")
+    UPROPERTY(BlueprintReadOnly, Category = "Stall", meta = (DisplayName = "Stall Intensity"))
     float StallIntensity = 0.f;
-
-    // ── Engine ────────────────────────────────────────────────────────────────
-
-    UPROPERTY(BlueprintReadOnly, Category = "Engine")
-    bool bEngineOn = false;
-
-    UPROPERTY(BlueprintReadOnly, Category = "Engine")
-    bool bAfterburnerOn = false;
-
-    // ── Structural limits ─────────────────────────────────────────────────────
-
-    UPROPERTY(BlueprintReadOnly, Category = "Limits")
-    bool bExceedingVNE = false;
-
-    UPROPERTY(BlueprintReadOnly, Category = "Limits")
-    bool bExceedingPositiveGLimit = false;
-
-    UPROPERTY(BlueprintReadOnly, Category = "Limits")
-    bool bExceedingNegativeGLimit = false;
 
 };
  
@@ -493,10 +505,6 @@ struct FAircraftAnimRate
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Landing Gear")
     float BrakeRate = 0.0f;  
 
-    /** Normalized suspension compression rate per wheel (0.0 = hanging in air / droop, 1.0 = fully compressed / bump).
-     *  Indexed 1:1 with GearWheelSetups. */
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Landing Gear")
-    TArray<float> WheelsSuspensionRates;
 };
 
 

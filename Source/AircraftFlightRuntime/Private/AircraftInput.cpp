@@ -1,4 +1,4 @@
-﻿// ---------------------------------------------------
+// ---------------------------------------------------
 // Copyright (c) 2025 AldertLake. All Rights Reserved.
 // GitHub:   https://github.com/AldertLake/
 // Support:  https://ko-fi.com/aldertlake
@@ -8,13 +8,12 @@
 //INPUT IS FULLY REPLICATED !
 
 #include "AircraftComponent.h"
-#include "ChaosWheeledVehicleMovementComponent.h"
 
 
 void UAircraftComponent::SetThrottleInput(float Throttle)
 {
     if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetThrottleInput(Throttle); return; }
-    PlayerInput.ThrottleInput = FMath::Clamp(Throttle, 0.0f, 1.0f);
+    FlightControlInput.ThrottleInput = FMath::Clamp(Throttle, 0.0f, 1.0f);
 }
 void UAircraftComponent::Server_SetThrottleInput_Implementation(float Throttle) { SetThrottleInput(Throttle); }
 
@@ -22,7 +21,7 @@ void UAircraftComponent::Server_SetThrottleInput_Implementation(float Throttle) 
 void UAircraftComponent::SetPitchInput(float Pitch)
 {
     if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetPitchInput(Pitch); return; }
-    PlayerInput.PitchInput = FMath::Clamp(Pitch, -1.0f, 1.0f);
+    FlightControlInput.PitchInput = FMath::Clamp(Pitch, -1.0f, 1.0f);
 }
 void UAircraftComponent::Server_SetPitchInput_Implementation(float Pitch) { SetPitchInput(Pitch); }
 
@@ -30,7 +29,7 @@ void UAircraftComponent::Server_SetPitchInput_Implementation(float Pitch) { SetP
 void UAircraftComponent::SetRollInput(float Roll)
 {
     if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetRollInput(Roll); return; }
-    PlayerInput.RollInput = FMath::Clamp(Roll, -1.0f, 1.0f);
+    FlightControlInput.RollInput = FMath::Clamp(Roll, -1.0f, 1.0f);
 }
 void UAircraftComponent::Server_SetRollInput_Implementation(float Roll) { SetRollInput(Roll); }
 
@@ -38,23 +37,80 @@ void UAircraftComponent::Server_SetRollInput_Implementation(float Roll) { SetRol
 void UAircraftComponent::SetYawInput(float Yaw)
 {
     if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetYawInput(Yaw); return; }
-    PlayerInput.YawInput = FMath::Clamp(Yaw, -1.0f, 1.0f);
+    FlightControlInput.YawInput = FMath::Clamp(Yaw, -1.0f, 1.0f);
 }
 void UAircraftComponent::Server_SetYawInput_Implementation(float Yaw) { SetYawInput(Yaw); }
 
 
-void UAircraftComponent::SetBrakeInput(float Brake)
+void UAircraftComponent::SetWheelBrakeInput(float Brake, EGearBrakeSide Side)
 {
-    if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetBrakeInput(Brake); return; }
-    PlayerInput.BrakeInput = FMath::Clamp(Brake, 0.0f, 1.0f);
+    Brake = FMath::IsFinite(Brake) ? FMath::Clamp(Brake, 0.0f, 1.0f) : 0.0f;
+    float NewLeft = FlightControlInput.GearInput.LeftWheelBrakeInput;
+    float NewRight = FlightControlInput.GearInput.RightWheelBrakeInput;
+
+    switch (Side)
+    {
+    case EGearBrakeSide::Left:
+        NewLeft = Brake;
+        break;
+    case EGearBrakeSide::Right:
+        NewRight = Brake;
+        break;
+    case EGearBrakeSide::Both:
+    default:
+        NewLeft = Brake;
+        NewRight = Brake;
+        break;
+    }
+
+    SetDifferentialWheelBrakeInputs(NewLeft, NewRight);
 }
-void UAircraftComponent::Server_SetBrakeInput_Implementation(float Brake) { SetBrakeInput(Brake); }
+
+void UAircraftComponent::SetDifferentialWheelBrakeInputs(float LeftBrake, float RightBrake)
+{
+    LeftBrake = FMath::IsFinite(LeftBrake) ? FMath::Clamp(LeftBrake, 0.0f, 1.0f) : 0.0f;
+    RightBrake = FMath::IsFinite(RightBrake) ? FMath::Clamp(RightBrake, 0.0f, 1.0f) : 0.0f;
+    if (GetOwner() && !GetOwner()->HasAuthority())
+    {
+        Server_SetWheelBrakeInputs(LeftBrake, RightBrake);
+        return;
+    }
+    FlightControlInput.GearInput.LeftWheelBrakeInput = LeftBrake;
+    FlightControlInput.GearInput.RightWheelBrakeInput = RightBrake;
+}
+void UAircraftComponent::Server_SetWheelBrakeInputs_Implementation(float LeftBrake, float RightBrake)
+{
+    SetDifferentialWheelBrakeInputs(LeftBrake, RightBrake);
+}
+
+void UAircraftComponent::SetParkingBrakeInput(bool bEnabled)
+{
+    if (GetOwner() && !GetOwner()->HasAuthority())
+    {
+        Server_SetParkingBrakeInput(bEnabled);
+        return;
+    }
+    FlightControlInput.GearInput.bParkingBrakeEngaged = bEnabled;
+}
+void UAircraftComponent::Server_SetParkingBrakeInput_Implementation(bool bEnabled)
+{
+    SetParkingBrakeInput(bEnabled);
+}
+
+void UAircraftComponent::SetExternalGroundContact(bool bInGroundContact)
+{
+    if (GetOwner() && !GetOwner()->HasAuthority())
+    {
+        return;
+    }
+    bExternalGroundContact = bInGroundContact;
+}
 
 
 void UAircraftComponent::SetFlapInput(float Flap)
 {
     if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetFlapInput(Flap); return; }
-    PlayerInput.FlapInput = FMath::Clamp(Flap, 0.0f, 1.0f);
+    FlightControlInput.FlapInput = FMath::Clamp(Flap, 0.0f, 1.0f);
 }
 void UAircraftComponent::Server_SetFlapInput_Implementation(float Flap) { SetFlapInput(Flap); }
 
@@ -62,7 +118,7 @@ void UAircraftComponent::Server_SetFlapInput_Implementation(float Flap) { SetFla
 void UAircraftComponent::SetAirBrakeInput(float AirBrake)
 {
     if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetAirBrakeInput(AirBrake); return; }
-    PlayerInput.AirBrakeInput = FMath::Clamp(AirBrake, 0.0f, 1.0f);
+    FlightControlInput.AirBrakeInput = FMath::Clamp(AirBrake, 0.0f, 1.0f);
 }
 void UAircraftComponent::Server_SetAirBrakeInput_Implementation(float AirBrake) { SetAirBrakeInput(AirBrake); }
 
@@ -71,7 +127,7 @@ void UAircraftComponent::Server_SetAirBrakeInput_Implementation(float AirBrake) 
 void UAircraftComponent::SetEngineToggleInput(bool bEnabled)
 {
     if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetEngineToggleInput(bEnabled); return; }
-    PlayerInput.bEngineToggleInput = bEnabled;
+    FlightControlInput.bEngineToggleInput = bEnabled;
 }
 void UAircraftComponent::Server_SetEngineToggleInput_Implementation(bool bEnabled) { SetEngineToggleInput(bEnabled); }
 
@@ -79,7 +135,7 @@ void UAircraftComponent::Server_SetEngineToggleInput_Implementation(bool bEnable
 void UAircraftComponent::SetGearRetractionInput(bool bRetracted)
 {
     if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetGearRetractionInput(bRetracted); return; }
-    PlayerInput.bGearRetractionInput = bRetracted;
+    FlightControlInput.bGearRetractionInput = bRetracted;
 }
 void UAircraftComponent::Server_SetGearRetractionInput_Implementation(bool bRetracted) { SetGearRetractionInput(bRetracted); }
 
@@ -87,14 +143,15 @@ void UAircraftComponent::Server_SetGearRetractionInput_Implementation(bool bRetr
 void UAircraftComponent::SetAfterburnerInput(bool bActivate)
 {
     if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetAfterburnerInput(bActivate); return; }
-    PlayerInput.bAfterburnerInput = bActivate;
+    FlightControlInput.bAfterburnerInput = bActivate;
 }
 void UAircraftComponent::Server_SetAfterburnerInput_Implementation(bool bActivate) { SetAfterburnerInput(bActivate); }
 
 
-void UAircraftComponent::SetTillerInput(float Tiller)
+void UAircraftComponent::SetSteeringInput(float Steering)
 {
-    if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetTillerInput(Tiller); return; }
-    PlayerInput.TillerInput = FMath::Clamp(Tiller, -1.0f, 1.0f);
+    Steering = FMath::IsFinite(Steering) ? FMath::Clamp(Steering, -1.0f, 1.0f) : 0.0f;
+    if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetSteeringInput(Steering); return; }
+    FlightControlInput.GearInput.SteeringInput = Steering;
 }
-void UAircraftComponent::Server_SetTillerInput_Implementation(float Tiller) { SetTillerInput(Tiller); }
+void UAircraftComponent::Server_SetSteeringInput_Implementation(float Steering) { SetSteeringInput(Steering); }

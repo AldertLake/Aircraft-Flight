@@ -1,4 +1,4 @@
-﻿// Some copyright should be here... will add it later..
+// Some copyright should be here... will add it later..
 
 using UnrealBuildTool;
 
@@ -17,6 +17,5 @@ public class AircraftFlightRuntime : ModuleRules
         //DynamicallyLoadedModuleNames.AddRange(new string[] { });
         PublicDependencyModuleNames.AddRange(new string[] { "Chaos", "ChaosCore", "ChaosVehicles", "ChaosVehiclesCore" });
         PrivateDependencyModuleNames.AddRange(new string[] { "ChaosVehicles" });
-
     }
 }

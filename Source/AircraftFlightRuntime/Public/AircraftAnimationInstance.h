@@ -5,7 +5,6 @@
 #include "CoreMinimal.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimInstanceProxy.h"
-#include "VehicleAnimationInstance.h"
 #include "BoneControllers/AnimNode_SkeletalControlBase.h"
 #include "AircraftComponent.h"
 #include "AircraftGearSystem.h"
@@ -33,8 +32,15 @@ struct AIRCRAFTFLIGHTRUNTIME_API FAircraftAnimationInstanceProxy : public FAnimI
     virtual void PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds) override;
 
     FAircraftAnimRate AnimationRates;
+    TArray<FGearWheelOutput> GearWheelsOutput;
+    bool bOnGround = false;
     bool bEnableAircraftAnimation = false;
     const UAircraftAnimConfig* AnimationConfiguration = nullptr;
+
+    const TArray<FGearWheelOutput>& GetGearAnimationResults() const
+    {
+        return GearWheelsOutput;
+    }
 };
 
 /* Animation Instance Of Aircrafts */
@@ -61,17 +67,21 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State", meta = (BlueprintThreadSafe))
 	bool IsJetFlying() const;
 
-    /** Returns gear wheel animation data for the gear controller node */
-    const TArray<FWheelAnimationData>& GetGearWheelAnimData() const { return GearWheelAnimData; }
-
     /** Returns the number of gear wheels configured */
-    int32 GetNumGearWheels() const { return GearWheelAnimData.Num(); }
+    int32 GetNumGearWheels() const { return AircraftProxy.GearWheelsOutput.Num(); }
 
-    /** Returns the normalized suspension rate (0.0 = hanging in air, 1.0 = fully compressed) for a specific wheel index */
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State", meta = (BlueprintThreadSafe))
-    float GetWheelSuspensionRate(int32 WheelIndex) const
+    /** Returns one prepared wheel result from the thread-safe animation proxy. */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Gear Animation",
+        meta = (BlueprintThreadSafe, DisplayName = "Get Wheel Animation Result"))
+    bool GetWheelAnimationResult(int32 WheelIndex,
+        FGearWheelOutput& OutResult) const;
+
+    /** Returns every prepared wheel result in setup/index order. */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Gear Animation",
+        meta = (BlueprintThreadSafe, DisplayName = "Get Wheel Animation Results"))
+    TArray<FGearWheelOutput> GetWheelAnimationResults() const
     {
-        return AircraftProxy.AnimationRates.WheelsSuspensionRates.IsValidIndex(WheelIndex) ? AircraftProxy.AnimationRates.WheelsSuspensionRates[WheelIndex] : 0.0f;
+        return AircraftProxy.GearWheelsOutput;
     }
 
     /** Returns the full aircraft animation rates struct */
@@ -92,9 +102,6 @@ private:
 
     UPROPERTY(Transient)
     TWeakObjectPtr<AAircraftPawn> AircraftPawn;
-
-    // Gear animation data — populated from gear system output each frame
-    TArray<FWheelAnimationData> GearWheelAnimData;
 
 };
 
@@ -152,5 +159,5 @@ private:
     };
 
     TArray<FGearBoneLookup> WheelBones;
-    const UAircraftAnimationInstance* AnimInstanceProxy; // cached for eval
+    const FAircraftAnimationInstanceProxy* AnimInstanceProxy; // thread-safe proxy snapshot
 };
