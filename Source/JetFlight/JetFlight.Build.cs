@@ -26,7 +26,10 @@ public class JetFlight : ModuleRules
 			new string[]
 			{
 				"Core",
-                "PhysicsCore"
+                "PhysicsCore",
+
+                "Chaos",            // Required for TSimCallbackObject and Solver
+            "ChaosCore",        // Required for basic Chaos types
 				// ... add other public dependencies that you statically link with here ...
 			}
 			);
