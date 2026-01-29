@@ -214,6 +214,77 @@ struct FFlapsEffects {
 
 
 
+struct FJetAsyncInput : public Chaos::FSimCallbackInput
+{
+    //MAIN INPUTS ALL NOOOOOOOOOOOOO
+    float Throttle;
+    float YawInput;
+    float RollInput;
+    float PitchInput;
+
+    //CONSTANTES THAT DO NOT CHANGE THAT MUCH
+    float ThrustPower;
+    float Mass;
+    float MaxLiftForce;
+    float YawIntensity;
+    float Rolltensity;
+    float Pitchtensity;
+
+    //MAIN FLIGHT CONSTRUCTION VARIABLES
+    bool ShouldRunPhysics;
+    FVector Velocity;
+    FVector ForwardVector;
+    FVector UpVector;
+    FVector RightVector;
+
+    //LIFT & DRAG VALUES READY AFTER FLAP FACTOR
+    UCurveFloat* LiftCurve;  
+    float LiftMultiplier;
+    float MinDragCoefficient;
+    float MaxDragCoefficient;
+
+    void Reset()
+    {
+        Throttle = 0.0f;
+        ThrustPower = 0.0f;
+        Velocity = FVector::ZeroVector;
+    }
+};
+
+struct FJetAsyncOutput : public Chaos::FSimCallbackOutput
+{
+    //VALUES USED FOR DEBUG & AVIONICS
+    float AOA;
+    float AppliedLift;
+
+    void Reset(){
+        AOA = 0;
+        AppliedLift = 0;
+    }
+};
+
+
+// Classe gérant la logique sur la Physics Thread
+class FPhysicsJetAsync : public Chaos::TSimCallbackObject<FJetAsyncInput, FJetAsyncOutput, Chaos::ESimCallbackOptions::Presimulate>
+{
+public:
+
+    Chaos::FConstPhysicsObjectHandle PhysicsObject = nullptr;
+
+    // PHYSICS TICK LOGIC - FLIGHT CORE ON THE PHYSICS THREAD
+    virtual void OnPreSimulate_Internal() override;
+    virtual void OnPostInitialize_Internal() override;
+
+    //Function used for flight calculation.
+    float CalculateThrust_Internal(float ThrustPower, float Mass);
+    float CalculateAOA_Internal(FVector Velocity, FVector ForwardVector, FVector UpVector);
+    float CalculateLift_Internal(float MaxLiftForce, float Speed, float LiftMultiplier, const UCurveFloat* LiftCurve, float AOA);
+    FVector CalculateTorques_Internal(float Roll, float Pitch, float Yaw);
+};
+
+
+
+
 
 
 class UJetAnimationInstance;
@@ -225,11 +296,15 @@ class JETFLIGHT_API AJetMovementCore : public AWheeledVehiclePawn
 {
     GENERATED_BODY()
 
+protected:
+
+
+    FPhysicsJetAsync* PhysicsJetAsync = nullptr; /////////PS
+
 
 public:
 
     AJetMovementCore();
-
 
     UPROPERTY(Replicated, BlueprintReadWrite, Category = "Jet Animation", Transient)
     FJetAnimData JetAnimData;
@@ -259,6 +334,10 @@ protected:
 
     //--------- CAMERA SETTINGS ---------\\
 
+
+    UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Camera Properties")
+    bool bSkipCameraRoll = false;
+
     UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Camera Properties")
     ECameraMode CameraMode = ECameraMode::ThirdPerson;
 
@@ -270,17 +349,13 @@ protected:
 
     //rotation bs
     UPROPERTY(EditAnywhere, Category = "Torque")
-    float PitchTorque = 3.0f;
+    float PitchStrength = 3.0f;
 
     UPROPERTY(EditAnywhere, Category = "Torque")
-    float RollTorque = 2.0f;
+    float RollStrength = 2.0f;
 
     UPROPERTY(EditAnywhere, Category = "Torque")
-    float YawTorque = 0.3f;
-
-    UPROPERTY(EditAnywhere, Category = "Torque")
-    float RotationDamping = 0.1f; //0.02 defaul but agile
-
+    float YawStrength = 0.3f;
 
 
 
