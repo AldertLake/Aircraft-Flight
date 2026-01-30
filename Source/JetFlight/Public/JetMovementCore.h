@@ -227,12 +227,15 @@ struct FJetAsyncInput : public Chaos::FSimCallbackInput
     float Mass;
     float MaxLiftForce;
     float YawIntensity;
-    float Rolltensity;
-    float Pitchtensity;
+    float RollIntensity;
+    float PitchIntensity;
 
     //MAIN FLIGHT CONSTRUCTION VARIABLES
     bool ShouldRunPhysics;
     FVector Velocity;
+    FVector InertiaTensor;
+    float RotationDamping;
+    FVector AngularVelocity;
     FVector ForwardVector;
     FVector UpVector;
     FVector RightVector;
@@ -279,7 +282,7 @@ public:
     float CalculateThrust_Internal(float ThrustPower, float Mass);
     float CalculateAOA_Internal(FVector Velocity, FVector ForwardVector, FVector UpVector);
     float CalculateLift_Internal(float MaxLiftForce, float Speed, float LiftMultiplier, const UCurveFloat* LiftCurve, float AOA);
-    FVector CalculateTorques_Internal(float Roll, float Pitch, float Yaw);
+    FVector CalculateTorques_Internal(FQuat R, Chaos::FVec3 I, float Pitch, float Roll, float Yaw);
 };
 
 
