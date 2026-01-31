@@ -7,64 +7,18 @@
 #include "ChaosWheeledVehicleMovementComponent.h"
 #include "ChaosVehicleWheel.h"
 #include "Kismet/KismetMathLibrary.h"
-
-
 #include "Chaos/SimCallbackObject.h"
-
 #include "Physics/Experimental/PhysScene_Chaos.h"
 #include "PBDRigidsSolver.h"
 #include "Chaos/PhysicsObjectInternalInterface.h"
 
+
+
 AJetMovementCore::AJetMovementCore()
 {
     PrimaryActorTick.bCanEverTick = true;
-}
-
-float AJetMovementCore::GetJetCurrentSpeed() const {
-    return Speed;
-}
-
-float AJetMovementCore::GetAppliedLift() const {
-    return AppliedLift;
-}
-
-bool AJetMovementCore::AreFlightWheelsEnabled() const {
-    return bIsFlightWheelsEnabled;
-}
-
-float AJetMovementCore::GetAltitudeAboveSea() const {
-
-    if (!JetMesh) return 0.f;
-
-    // Z position minus sea level, still in cm (Unreal units)
-    float AltitudeUU = JetMesh->GetComponentLocation().Z - SeaLevel;
-    return FMath::Max(0.f, AltitudeUU); // clamp to >= 0
-
-}
-
-bool AJetMovementCore::IsJetFlying() const
-{
-    if (!ChaosRef) return false;
-
-    if (ChaosRef->Wheels.Num() == 0) return false;
-
-    for (const UChaosVehicleWheel* Wheel : ChaosRef->Wheels)
-    {
-        if (Wheel && !Wheel->IsInAir())
-        {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-float AJetMovementCore::GetJetForwardSpeed() const
-{
-    if (!JetMesh) return 0.0f;
-
-    const float ForwardCmPerSec = FVector::DotProduct(JetMesh->GetComponentVelocity(), JetMesh->GetForwardVector());
-    return FMath::Max(ForwardCmPerSec, 0.0f);
+    JetMesh->SetSimulatePhysics(true);
+    JetMesh->SetEnableGravity(true);
 }
 
 void AJetMovementCore::PrintError(FString ErrorText)
@@ -94,12 +48,12 @@ void AJetMovementCore::PostInitializeComponents()
         {
             if (Chaos::FPhysicsSolver* Solver = PhysScene->GetSolver())
             {
-                // Enregistrement de l'objet sur la Physics Thread
+                // REGISTERING OBJECT ON THE PHYSICS THREAD
                 PhysicsJetAsync = Solver->CreateAndRegisterSimCallbackObject_External<FPhysicsJetAsync>();
 
                 if (PhysicsJetAsync && JetMesh)
                 {
-                    // Liaison avec le handle physique du Mesh
+                    //LINKING IT WITH THE MESH HANDLE
                     PhysicsJetAsync->PhysicsObject = JetMesh->GetPhysicsObjectByName(NAME_None);
                 }
             }
@@ -196,21 +150,10 @@ void AJetMovementCore::BeginPlay()
 {
     Super::BeginPlay();
 
-    if (ChaosRef && HasAuthority())
-    {
-        /*
-        ChaosRef->TorqueControl.Enabled = true;
-        ChaosRef->TorqueControl.PitchTorqueScaling = PitchTorque;
-        ChaosRef->TorqueControl.RollTorqueScaling = RollTorque;
-        ChaosRef->TorqueControl.YawTorqueScaling = YawTorque;
-        ChaosRef->TorqueControl.RotationDamping = RotationDamping;
-        */
-    }
-
     if (JetMesh)
     {
 
-        MaxLiftForce = JetMesh->GetMass() * MaxLiftAcceleration * 100.0f;
+        //MaxLiftForce = JetMesh->GetMass() * MaxLiftAcceleration * 100.0f;
 
         JetAnimationInstance = Cast<UJetAnimationInstance>(JetMesh->GetAnimInstance());
 
@@ -244,60 +187,45 @@ void AJetMovementCore::BeginPlay()
     }
 }
 
-
 void AJetMovementCore::Tick(float DeltaTime)
 {
     Super::Tick(DeltaTime);
 
-    bIsFlying = IsJetFlying();
-    //Speed = JetMesh->GetComponentVelocity().Size();
 
-    // Early out if we don't need to do anything this frame
-    if (!PhysicsJetAsync || !IsLocallyControlled() || !JetMesh)
-        return;
+    // INTERPOLATE THE THROTTLE IF ENABLED BY USER
+    if (bInterpolateThrottle && IsLocallyControlled()) {
 
-    // Cache values from JetMesh once (fewer virtual calls)
-    const float MeshMass = JetMesh->CalculateMass();
-    const FVector MeshVelocity = JetMesh->GetComponentVelocity();
-    const FVector Forward = JetMesh->GetForwardVector();
-    const FVector Up = JetMesh->GetUpVector();
-    const FVector Right = JetMesh->GetRightVector();
+        Throttle = FMath::FInterpTo(Throttle, TargetThrottle, DeltaTime, ThrottleInterpolationSpeed);
+    }
+
+    //UPDATE THIS FOR THE ANIMATION INSTANCE TO READ IT 
+    if (IsLocallyControlled()) {
+
+        bIsFlying = IsJetFlying();
+    }
+    
+    //TRANSFER REQUIRED VALUES TO PHYSICS THREAD FROM GAME THREAD
+    if (!PhysicsJetAsync || !IsLocallyControlled() || !JetMesh) return;
 
     // Produce input to physics thread (single retrieval)
     if (auto AsyncInput = PhysicsJetAsync->GetProducerInputData_External())
     {
         // Player inputs
-        AsyncInput->Throttle = Throttle;
+        AsyncInput->ThrottleInput = Throttle;
         AsyncInput->YawInput = YawInput;
         AsyncInput->RollInput = RollInput;
         AsyncInput->PitchInput = PitchInput;
+        AsyncInput->DampingFactor = DampingFactor;
 
-        // Tunable parameters (linking player->physics)
+        // Jet Constantes
         AsyncInput->ThrustPower = ThrustPower;
-        AsyncInput->MaxLiftForce = MaxLiftForce;
+        AsyncInput->MaxLiftAcceleration = MaxLiftAcceleration;
         AsyncInput->YawIntensity = YawStrength;
         AsyncInput->RollIntensity = RollStrength;
         AsyncInput->PitchIntensity = PitchStrength;
-
-        // Core physics state
         AsyncInput->ShouldRunPhysics = bIsEngineOn;
-        AsyncInput->Mass = MeshMass;
-        AsyncInput->Velocity = MeshVelocity;
-        AsyncInput->AngularVelocity = JetMesh->GetPhysicsAngularVelocityInRadians();
-        AsyncInput->InertiaTensor = JetMesh->GetInertiaTensor();
-        AsyncInput->ForwardVector = Forward;
-        AsyncInput->UpVector = Up;
-        AsyncInput->RightVector = Right;
-
-        // Flap-dependent coefficients (compute once)
-        const FFlapSetting& Current = (FlapMode == EFlapMode::FlapRetracted)
-            ? FlapsEffectsOnJet.RetractedFlaps
-            : (FlapMode == EFlapMode::FlapExtended)
-            ? FlapsEffectsOnJet.ExtandedFlaps
-            : FlapsEffectsOnJet.Custom;
-
-        const float FlapAlpha = (FlapMode == EFlapMode::FlapCustom) ? CustomFlap : 1.f;
-
+        const FFlapSetting& Current = (FlapMode == EFlapMode::FlapRetracted) ? FlapsEffectsOnJet.RetractedFlaps : (FlapMode == EFlapMode::FlapExtended) ? FlapsEffectsOnJet.ExtandedFlaps : FlapsEffectsOnJet.Custom;
+        const float FlapAlpha = (FlapMode == EFlapMode::FlapCustom) ? CustomFlap : 1.0f;
         AsyncInput->LiftCurve = Current.LiftProperties.LiftCurve;
         AsyncInput->LiftMultiplier = Current.LiftProperties.LiftMultiplier * FlapAlpha;
         AsyncInput->MinDragCoefficient = Current.DragProperties.MinDragCoefficient * FlapAlpha;
@@ -313,120 +241,7 @@ void AJetMovementCore::Tick(float DeltaTime)
     }
 }
 
-
-void AJetMovementCore::ApplyJetPhysics()
-{
-    bIsFlying = IsJetFlying();
-    Speed = JetMesh->GetComponentVelocity().Size();
-    
-    ApplyThrustForce(Throttle);
-    AOA = GetAngleOfAttack();
-    ApplyLiftForce();
-    ApplyDragForce();
-    
-}
-
-float AJetMovementCore::CalculateThrustForce(float Acceleration)
-{
-    if (!JetMesh) return 0.0f;
-    return JetMesh->GetMass() * Acceleration * 100.0f;
-}
-
-void AJetMovementCore::ApplyThrustForce(float ThrottleInput)
-{
-    if (!JetMesh) return;
-
-    FVector ForceVector = JetMesh->GetForwardVector() * CalculateThrustForce(ThrustPower) * ThrottleInput;
-
-    FVector ForceLocation = JetMesh->GetSkeletalCenterOfMass();
-
-    JetMesh->AddForceAtLocation(ForceVector, ForceLocation, FName(JetBodyBone));
-}
-
-float AJetMovementCore::GetAngleOfAttack()
-{
-    if (!JetMesh) return 0.0f;
-
-    FVector Vel = JetMesh->GetComponentVelocity();
-
-    if (Vel.SizeSquared() < 1.0f) return 0.0f;
-
-    FVector Vn = Vel.GetSafeNormal();
-    FVector Fwd = JetMesh->GetForwardVector();
-    FVector Up = JetMesh->GetUpVector();
-    FVector Right = JetMesh->GetRightVector();
-
-    float Dot = FVector::DotProduct(Fwd, Vn);
-    float AngleDeg = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Dot, -1.0f, 1.0f)));
-
-    float UpDot = FVector::DotProduct(Vn, Up);
-
-    float Sign = (UpDot < 0.0f) ? 1.0f : -1.0f;
-
-    return AngleDeg * Sign;
-}
-
-float AJetMovementCore::CalculateLiftForce(UCurveFloat* Curve)
-{
-    if (!Curve)
-    {
-        PrintError("Cannot Calculate Lift Cuz Curve is null!");
-        return 0.0f;
-    }
-
-    float PoweredSpeed = FMath::Pow(Speed, 2.0f);
-
-    float LiftMultiplier = (FlapMode == EFlapMode::FlapRetracted) ? FlapsEffectsOnJet.RetractedFlaps.LiftProperties.LiftMultiplier :
-                           (FlapMode == EFlapMode::FlapExtended) ? FlapsEffectsOnJet.ExtandedFlaps.LiftProperties.LiftMultiplier :
-                           FlapsEffectsOnJet.Custom.LiftProperties.LiftMultiplier * CustomFlap;
-
-    float CalculatedVal = (PoweredSpeed / 100.0f) * LiftMultiplier;
-
-    float ClampedVal = FMath::Clamp(CalculatedVal, 0.0f, MaxLiftForce);
-
-    float CurveVal = Curve->GetFloatValue(AOA) * ClampedVal;
-
-    return CurveVal;
-}
-
-void AJetMovementCore::ApplyLiftForce()
-{
-    if (!JetMesh) return;
-
-    UCurveFloat* LiftCurve = (FlapMode == EFlapMode::FlapRetracted) ? FlapsEffectsOnJet.RetractedFlaps.LiftProperties.LiftCurve :
-                             (FlapMode == EFlapMode::FlapExtended) ? FlapsEffectsOnJet.ExtandedFlaps.LiftProperties.LiftCurve :
-                             FlapsEffectsOnJet.Custom.LiftProperties.LiftCurve;
-
-    float LiftForceResult = CalculateLiftForce(LiftCurve);
-    AppliedLift = LiftForceResult; // for test n debug shit
-
-    FVector ForceVector = JetMesh->GetUpVector() * LiftForceResult;
-    FVector ForceLocation = JetMesh->GetSkeletalCenterOfMass();
-    JetMesh->AddForceAtLocation(ForceVector, ForceLocation, FName(JetBodyBone));
-}
-
-void AJetMovementCore::ApplyDragForce()
-{
-    if (!JetMesh) return;
-
-    FVector VelocitySpeed = JetMesh->GetComponentVelocity() * -1 * FMath::Pow(Speed / 100.0f, 2.0f);
-
-    const FDragSettings& Drag =
-        (FlapMode == EFlapMode::FlapRetracted) ? FlapsEffectsOnJet.RetractedFlaps.DragProperties :
-        (FlapMode == EFlapMode::FlapExtended) ? FlapsEffectsOnJet.ExtandedFlaps.DragProperties :
-        FlapsEffectsOnJet.Custom.DragProperties;
-
-    float MinDrag = (FlapMode == EFlapMode::FlapCustom) ? Drag.MinDragCoefficient * CustomFlap : Drag.MinDragCoefficient;
-    float MaxDrag = (FlapMode == EFlapMode::FlapCustom) ? Drag.MaxDragCoefficient * CustomFlap : Drag.MaxDragCoefficient;
-
-    float CurrentDragCoeff = FMath::Lerp(MinDrag, MaxDrag, Throttle);
-
-    FVector ForceVector = VelocitySpeed * CurrentDragCoeff;
-
-    FVector ForceLocation = JetMesh->GetSkeletalCenterOfMass();
-
-    JetMesh->AddForceAtLocation(ForceVector, ForceLocation, FName(JetBodyBone));
-}   
+// PHYSICS THREAD OPERATIONS & LOGIC ------ //
 
 void FPhysicsJetAsync::OnPostInitialize_Internal()
 {
@@ -435,7 +250,7 @@ void FPhysicsJetAsync::OnPostInitialize_Internal()
         Chaos::FWritePhysicsObjectInterface_Internal Interface = Chaos::FPhysicsObjectInternalInterface::GetWrite();
         if (Chaos::FPBDRigidParticleHandle* Particle = Interface.GetRigidParticle(PhysicsObject))
         {
-            //3mro zamel boh yn3ss hh
+            //PREVENT PAWN FROM GOING TO SLEEP IN PHYSICS
             Particle->SetSleepType(Chaos::ESleepType::NeverSleep);
         }
     }
@@ -455,26 +270,29 @@ void FPhysicsJetAsync::OnPreSimulate_Internal(){
     // --------  GATHER VALUES FROM GAME THREAD TO PHYSICS THREAD  -------- \\
 
     //GET INPUT FROM GAME THREAD - USED LOCALLY HERE
-    const float ThrottleInput = AsyncInput->Throttle;
+    const float ThrottleInput = AsyncInput->ThrottleInput;
     const float YawInput = AsyncInput->YawInput;
     const float RollInput = AsyncInput->RollInput;
     const float PitchInput = AsyncInput->PitchInput;
-    //LIFT & DRAG INFORMATIONS - SENT TO PHYSICS THREAD VARS
+    const float DampingFactor = AsyncInput->DampingFactor;
+
+    //LIFT & DRAG & THRUST INFORMATIONS - SENT TO PHYSICS THREAD VARS
     const UCurveFloat* CurrentLiftCurve = AsyncInput->LiftCurve;
     const float CurrentLiftMultiplier = AsyncInput->LiftMultiplier;
-    const float MaxLiftForce = AsyncInput->MaxLiftForce;
-    //DRAG INFORMATIONS - CALCULATED & READY FROM GAME THREAD
     const float MaxDragCoefficient = AsyncInput->MaxDragCoefficient;
     const float MinDragCoefficient = AsyncInput->MinDragCoefficient;
-
-    //GET VECTORS & VELOCITY FROM GAME THREAD - SENT TO PHYSICS THREAD VARS
-    const FVector JetVelocity = AsyncInput->Velocity;
-    const FVector JetForwardVector = AsyncInput->ForwardVector;
-    const FVector JetRightVector = AsyncInput->RightVector;
-    const FVector JetUpVector = AsyncInput->UpVector;
-    const float Speed = JetVelocity.Size();
     const float ThrustPower = AsyncInput->ThrustPower;
-    const float Mass = AsyncInput->Mass;
+
+    //GET VECTORS & VELOCITY & MASS
+    const FVector JetVelocity = Particle->GetV();
+    const FVector JetForwardVector = Particle->GetR().GetAxisX();
+    const FVector JetRightVector = Particle->GetR().GetAxisY();
+    const FVector JetUpVector = Particle->GetR().GetAxisZ();
+    const float Mass = Particle->M();
+    const float Speed = JetVelocity.Size();
+
+
+    const float MaxLiftForce = Mass * AsyncInput->MaxLiftAcceleration * 100.0f;
 
     if (AsyncInput->ShouldRunPhysics)
     {
@@ -497,10 +315,15 @@ void FPhysicsJetAsync::OnPreSimulate_Internal(){
         Particle->AddForce(Chaos::FVec3(DragForce));
     }
 
-    // APPLY TORQUE AFTER CALCULATION - TORQUE IS ROTATORS LIKE ROLL, PITCH, YAW
+    // APPLY TORQUE AFTER CALCULATION USING THE CALCULATE TORQUES FUNCTION
     if (AsyncInput->ShouldRunPhysics){
 
-        const FVector TorqueForce = CalculateTorques_Internal(Particle->R(), Particle->I(), PitchInput, RollInput, YawInput);
+        //PHYSICS VALUES REQUIRED FOR TORQUE FUNCTION
+        const FQuat Rotation = Particle->GetR();
+        const Chaos::FVec3 InertiaTensor = Particle->I();
+        const Chaos::FVec3 AngularVelocity = Particle->GetW();
+
+        const FVector TorqueForce = CalculateTorques_Internal(Rotation, InertiaTensor, AngularVelocity, PitchInput, RollInput, YawInput, DampingFactor);
         
         if (!TorqueForce.IsZero()) {
 
@@ -544,13 +367,25 @@ float FPhysicsJetAsync::CalculateLift_Internal(float MaxLiftForce, float Speed, 
     return CurveVal;
 }
 
-FVector FPhysicsJetAsync::CalculateTorques_Internal(FQuat R, Chaos::FVec3 I, float Pitch, float Roll, float Yaw)
+FVector FPhysicsJetAsync::CalculateTorques_Internal(FQuat R, Chaos::FVec3 I, Chaos::FVec3 CurrentAngularVel, float Pitch, float Roll, float Yaw, float DF)
 {
     const FJetAsyncInput* AsyncInput = GetConsumerInput_Internal();
 
-    const float FinalRoll = FMath::Clamp(Roll, -1.f, 1.f) * AsyncInput->RollIntensity * I.X;
-    const float FinalPitch = FMath::Clamp(Pitch, -1.f, 1.f) * AsyncInput->PitchIntensity * I.Y;
-    const float FinalYaw = FMath::Clamp(Yaw, -1.f, 1.f) * AsyncInput->YawIntensity * I.Z;
+    Chaos::FVec3 LocalAccel(
+        Roll * AsyncInput->RollIntensity,
+        Pitch * AsyncInput->PitchIntensity,
+        Yaw * AsyncInput->YawIntensity
+    );
 
-    return (R.GetAxisX() * FinalRoll) + (R.GetAxisY() * FinalPitch) + (R.GetAxisZ() * FinalYaw);
+    Chaos::FVec3 LocalAngularVel = R.UnrotateVector(CurrentAngularVel);
+    float DampingFactor = DF;
+    LocalAccel -= LocalAngularVel * DampingFactor;
+
+    return R.RotateVector(LocalAccel * I);
 }
+
+
+/////UPDRAGE LOGIC OF FLIGHT
+
+
+// FUCK CHAOS
