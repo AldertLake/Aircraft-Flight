@@ -113,3 +113,39 @@ bool AJetMovementCore::SetBrakeInput_Validate(float input) {
     }
     return true;
 }
+
+void AJetMovementCore::SetJetEngineState_Implementation(bool bEnabled) {
+
+    if (bEnabled)
+    {
+        if (bIsEngineOn)
+        {
+            PrintError("SetJetEnabled: Engine already ON");
+            return;
+        }
+
+        bIsEngineOn = true;
+        PrintError("SetJetEnabled: Engine turned ON");
+        return;
+    }
+
+    if (!bIsEngineOn)
+    {
+        PrintError("SetJetEnabled: Engine already OFF");
+        return;
+    }
+
+    if (!FMath::IsNearlyZero(TargetThrottle))
+    {
+        PrintError("SetJetEnabled: Cannot turn engine OFF while TargetThrottle != 0");
+        return;
+    }
+
+    bIsEngineOn = false;
+    PrintError("SetJetEnabled: Engine turned OFF");
+}
+
+bool AJetMovementCore::SetJetEngineState_Validate(bool bEnabled) {
+
+    return true;
+}

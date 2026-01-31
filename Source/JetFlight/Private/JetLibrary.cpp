@@ -47,6 +47,20 @@ UJetAnimationInstance* AJetMovementCore::GetJetAnimationInstance() const {
 	return JetAnimationInstance.IsValid() ? JetAnimationInstance.Get() : nullptr;
 }
 
+FJetAnimData AJetMovementCore::GetJetCurrentAnimationData() const
+{
+    if (JetAnimationInstance.IsValid())
+    {
+        return JetAnimationInstance.Get()->JetAnimCache;
+    }
+
+    return FJetAnimData{};
+}
+
+FJetAnimData AJetMovementCore::GetJetLocalAnimationData() const {
+    return JetAnimData;
+}
+
 // GET JET PHYSICS RESULT ------ //
 
 float AJetMovementCore::GetJetAngleOfAttack() const {
@@ -96,17 +110,7 @@ float AJetMovementCore::GetJetCurrentSpeed() const {
     return speed;
 }
 
-FJetAnimData AJetMovementCore::GetJetCurrentAnimationData() const
-{
-    if (JetAnimationInstance.IsValid())
-    {
-        return JetAnimationInstance.Get()->JetAnimCache;
-    }
-
-    return FJetAnimData{};
-}
-
-float AJetMovementCore::GetAltitudeAboveSea() const {
+float AJetMovementCore::GetJetAltitudeAboveSea() const {
 
     if (!JetMesh) return 0.f;
 
@@ -114,3 +118,8 @@ float AJetMovementCore::GetAltitudeAboveSea() const {
     return FMath::Max(0.f, AltitudeUU);
 
 }
+
+bool AJetMovementCore::GetJetEngineState() const {
+    return bIsEngineOn;
+}
+
