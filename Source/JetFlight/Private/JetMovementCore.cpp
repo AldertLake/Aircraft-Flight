@@ -59,9 +59,6 @@ void AJetMovementCore::PostInitializeComponents()
         }
     }
 
-
-
-
     ChaosRef = Cast<UChaosWheeledVehicleMovementComponent>(GetVehicleMovementComponent());
 
     JetMesh = GetMesh();
@@ -82,7 +79,6 @@ void AJetMovementCore::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
-    DOREPLIFETIME_CONDITION(AJetMovementCore, Throttle, COND_SkipOwner);
     DOREPLIFETIME(AJetMovementCore, TargetThrottle);
     DOREPLIFETIME(AJetMovementCore, YawInput);
     DOREPLIFETIME(AJetMovementCore, RollInput);
@@ -128,6 +124,11 @@ void AJetMovementCore::EnableFlightWheels(bool bEnable)
         }
     }
 
+    if (PhysicsJetAsync)
+    {
+        PhysicsJetAsync->PhysicsObject = nullptr;
+        //PhysicsJetAsync->RigidParticle = nullptr;
+    }
 
     ChaosRef->RecreatePhysicsState(); //bech rwayd ytaplikaw (bedlha mnb3d 7itax vurnable.)
 
@@ -158,6 +159,29 @@ void AJetMovementCore::BeginPlay(){
     }
 }
 
+void AJetMovementCore::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+    Super::EndPlay(EndPlayReason);
+
+    if (PhysicsJetAsync)
+    {
+        if (UWorld* World = GetWorld())
+        {
+            if (FPhysScene* PhysScene = World->GetPhysicsScene())
+            {
+                if (Chaos::FPhysicsSolver* Solver = PhysScene->GetSolver())
+                {
+                    // TELLING THE PHYS THREAD TO STOP USING THE CALLBACK & DELETING IT FROM MEMORY
+                    Solver->UnregisterAndFreeSimCallbackObject_External(PhysicsJetAsync);
+                }
+            }
+        }
+
+        // JUST TO PREVENT ACCIDENTAL ACCES (WHO KNOWS LOL).
+        PhysicsJetAsync = nullptr;
+    }
+}
+
 void AJetMovementCore::Tick(float DeltaTime)
 {
     Super::Tick(DeltaTime);
@@ -167,14 +191,11 @@ void AJetMovementCore::Tick(float DeltaTime)
 
         Throttle = FMath::FInterpTo(Throttle, TargetThrottle, DeltaTime, ThrottleInterpolationSpeed);
     }
+    else {
 
-    /*
-    //UPDATE THIS FOR THE ANIMATION INSTANCE TO READ IT 
-    if (HasAuthority()) {
-
-        bIsFlying = IsJetFlying();
+        Throttle = TargetThrottle;
     }
-    */
+
     //TRANSFER REQUIRED VALUES TO PHYSICS THREAD FROM GAME THREAD
     if (!PhysicsJetAsync || !HasAuthority() || !JetMesh) return;
 
@@ -228,16 +249,43 @@ void FPhysicsJetAsync::OnPostInitialize_Internal()
     }
 }
 
+void FPhysicsJetAsync::OnPhysicsObjectUnregistered_Internal(Chaos::FConstPhysicsObjectHandle InPhysicsObject)
+{
+    //IF THE OBJECT WE ARE USING IS BEING UNREGISRED THEN WE SHOULD CLEAR IT
+    if (PhysicsObject == InPhysicsObject)
+    {
+        PhysicsObject = nullptr;
+
+        //CLEARING CACHED HANDLE & PARTICLE
+        CachedHandle = nullptr;
+        RigidParticle = nullptr;
+    }
+}
+
 void FPhysicsJetAsync::OnPreSimulate_Internal(){ 
 
-   const FJetAsyncInput* AsyncInput = GetConsumerInput_Internal();
-   FJetAsyncOutput& AsyncOutput = GetProducerOutputData_Internal();
-    if (!AsyncInput || !PhysicsObject)
-        return;
+    const FJetAsyncInput* AsyncInput = GetConsumerInput_Internal();
+    FJetAsyncOutput& AsyncOutput = GetProducerOutputData_Internal();
 
-    Chaos::FWritePhysicsObjectInterface_Internal Interface = Chaos::FPhysicsObjectInternalInterface::GetWrite();
-    Chaos::FPBDRigidParticleHandle* Particle = Interface.GetRigidParticle(PhysicsObject);
-    if (!Particle) return;
+    // 1. SAFETY: If GameThread cleared the object, stop immediately.
+    if (!AsyncInput || !PhysicsObject) return;
+
+    // 2. DETECT CHANGE: If the handle changed since last frame, force a refresh.
+    if (!RigidParticle || PhysicsObject != CachedHandle)
+    {
+        auto Interface = Chaos::FPhysicsObjectInternalInterface::GetWrite();
+        RigidParticle = Interface.GetRigidParticle(PhysicsObject);
+
+        // Update the cache tracker
+        CachedHandle = PhysicsObject;
+
+        if (!RigidParticle) return;
+
+        RigidParticle->SetSleepType(Chaos::ESleepType::NeverSleep);
+    }
+
+    const float bShouldRunPhysics = AsyncInput->ShouldRunPhysics;
+
 
     // --------  GATHER VALUES FROM GAME THREAD TO PHYSICS THREAD  -------- \\
 
@@ -256,21 +304,21 @@ void FPhysicsJetAsync::OnPreSimulate_Internal(){
     const float ThrustPower = AsyncInput->ThrustPower;
 
     //GET VECTORS & VELOCITY & MASS
-    const FVector JetVelocity = Particle->GetV();
-    const FVector JetForwardVector = Particle->GetR().GetAxisX();
-    const FVector JetRightVector = Particle->GetR().GetAxisY();
-    const FVector JetUpVector = Particle->GetR().GetAxisZ();
-    const float Mass = Particle->M();
+    const FVector JetVelocity = RigidParticle->GetV();
+    const FVector JetForwardVector = RigidParticle->GetR().GetAxisX();
+    const FVector JetRightVector = RigidParticle->GetR().GetAxisY();
+    const FVector JetUpVector = RigidParticle->GetR().GetAxisZ();
+    const float Mass = RigidParticle->M();
     const float Speed = JetVelocity.Size();
 
-
     const float MaxLiftForce = Mass * AsyncInput->MaxLiftAcceleration * 100.0f;
+    
 
-    if (AsyncInput->ShouldRunPhysics)
+    if (bShouldRunPhysics)
     {
         //APPLYING THRUST FORCE 
         FVector ThrustForce = JetForwardVector * CalculateThrust_Internal(ThrustPower, Mass) * ThrottleInput;
-        Particle->AddForce(Chaos::FVec3(ThrustForce));
+        RigidParticle->AddForce(Chaos::FVec3(ThrustForce));
 
         //CALCULATE AOA & APPLY LIFT USING IT
         const float AOA = CalculateAOA_Internal(JetVelocity, JetForwardVector, JetUpVector);
@@ -278,28 +326,29 @@ void FPhysicsJetAsync::OnPreSimulate_Internal(){
         float LiftForceResult = CalculateLift_Internal(MaxLiftForce, Speed, CurrentLiftMultiplier, CurrentLiftCurve, AOA);
         AsyncOutput.AppliedLift = LiftForceResult; // WILL BE SENT TO GAME THREAD
         FVector LiftForce = JetUpVector * LiftForceResult;
-        Particle->AddForce(Chaos::FVec3(LiftForce));
+        RigidParticle->AddForce(Chaos::FVec3(LiftForce));
 
         //APPLY DRAG FORCE
-        FVector VelocitySpeed = JetVelocity * -1 * FMath::Pow(Speed / 100.0f, 2.0f);
+        //FVector VelocitySpeed = JetVelocity * -1 * FMath::Pow(Speed / 100.0f, 2.0f);
+        FVector VelocitySpeed = JetVelocity * -1.0f * ((Speed * 0.01f) * (Speed * 0.01f));
         float CurrentDragCoeff = FMath::Lerp(MinDragCoefficient, MaxDragCoefficient, ThrottleInput);
         FVector DragForce = VelocitySpeed * CurrentDragCoeff;
-        Particle->AddForce(Chaos::FVec3(DragForce));
+        RigidParticle->AddForce(Chaos::FVec3(DragForce));
     }
 
     // APPLY TORQUE AFTER CALCULATION USING THE CALCULATE TORQUES FUNCTION
-    if (AsyncInput->ShouldRunPhysics){
+    if (bShouldRunPhysics){
 
         //PHYSICS VALUES REQUIRED FOR TORQUE FUNCTION
-        const FQuat Rotation = Particle->GetR();
-        const Chaos::FVec3 InertiaTensor = Particle->I();
-        const Chaos::FVec3 AngularVelocity = Particle->GetW();
+        const FQuat Rotation = RigidParticle->GetR();
+        const Chaos::FVec3 InertiaTensor = RigidParticle->I();
+        const Chaos::FVec3 AngularVelocity = RigidParticle->GetW();
 
         const FVector TorqueForce = CalculateTorques_Internal(Rotation, InertiaTensor, AngularVelocity, PitchInput, RollInput, YawInput, DampingFactor);
         
         if (!TorqueForce.IsZero()) {
 
-            Particle->AddTorque(Chaos::FVec3(TorqueForce));
+            RigidParticle->AddTorque(Chaos::FVec3(TorqueForce));
         }
     }
 
@@ -328,7 +377,8 @@ float FPhysicsJetAsync::CalculateAOA_Internal(FVector Velocity, FVector ForwardV
 
 float FPhysicsJetAsync::CalculateLift_Internal(float MaxLiftForce, float Speed, float LiftMultiplier,const FRichCurve& LiftCurve,float AOA) {
 
-    float PoweredSpeed = FMath::Pow(Speed, 2.0f);
+    //float PoweredSpeed = FMath::Pow(Speed, 2.0f);
+    float PoweredSpeed = Speed * Speed;
     float CalculatedVal = (PoweredSpeed / 100.0f) * LiftMultiplier;
     float ClampedVal = FMath::Clamp(CalculatedVal, 0.0f, MaxLiftForce);
 
@@ -353,9 +403,3 @@ FVector FPhysicsJetAsync::CalculateTorques_Internal(FQuat R, Chaos::FVec3 I, Cha
 
     return R.RotateVector(LocalAccel * I);
 }
-
-
-/////UPDRAGE LOGIC OF FLIGHT
-
-
-// FUCK CHAOS
