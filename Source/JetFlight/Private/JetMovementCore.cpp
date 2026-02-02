@@ -82,15 +82,13 @@ void AJetMovementCore::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
-    // input
-    DOREPLIFETIME(AJetMovementCore, Throttle);
+    DOREPLIFETIME_CONDITION(AJetMovementCore, Throttle, COND_SkipOwner);
+    DOREPLIFETIME(AJetMovementCore, TargetThrottle);
     DOREPLIFETIME(AJetMovementCore, YawInput);
     DOREPLIFETIME(AJetMovementCore, RollInput);
     DOREPLIFETIME(AJetMovementCore, PitchInput);
     DOREPLIFETIME(AJetMovementCore, BrakeInput);
-
     DOREPLIFETIME(AJetMovementCore, JetAnimData);
-    DOREPLIFETIME(AJetMovementCore, bIsFlying);
     DOREPLIFETIME(AJetMovementCore, bIsEngineOn);
     DOREPLIFETIME(AJetMovementCore, FlapMode);
     DOREPLIFETIME(AJetMovementCore, CustomFlap);
@@ -165,17 +163,18 @@ void AJetMovementCore::Tick(float DeltaTime)
     Super::Tick(DeltaTime);
 
     // INTERPOLATE THE THROTTLE IF ENABLED BY USER
-    if (bInterpolateThrottle && IsLocallyControlled()) {
+    if (bInterpolateThrottle) {
 
         Throttle = FMath::FInterpTo(Throttle, TargetThrottle, DeltaTime, ThrottleInterpolationSpeed);
     }
 
+    /*
     //UPDATE THIS FOR THE ANIMATION INSTANCE TO READ IT 
     if (HasAuthority()) {
 
         bIsFlying = IsJetFlying();
     }
-    
+    */
     //TRANSFER REQUIRED VALUES TO PHYSICS THREAD FROM GAME THREAD
     if (!PhysicsJetAsync || !HasAuthority() || !JetMesh) return;
 
@@ -198,7 +197,8 @@ void AJetMovementCore::Tick(float DeltaTime)
         AsyncInput->ShouldRunPhysics = bIsEngineOn;
         const FFlapSetting& Current = (FlapMode == EFlapMode::FlapRetracted) ? FlapsEffectsOnJet.RetractedFlaps : (FlapMode == EFlapMode::FlapExtended) ? FlapsEffectsOnJet.ExtandedFlaps : FlapsEffectsOnJet.Custom;
         const float FlapAlpha = (FlapMode == EFlapMode::FlapCustom) ? CustomFlap : 1.0f;
-        AsyncInput->LiftCurve = Current.LiftProperties.LiftCurve;
+        if (Current.LiftProperties.LiftCurve) {
+        AsyncInput->LiftCurve = Current.LiftProperties.LiftCurve->FloatCurve; }
         AsyncInput->LiftMultiplier = Current.LiftProperties.LiftMultiplier * FlapAlpha;
         AsyncInput->MinDragCoefficient = Current.DragProperties.MinDragCoefficient * FlapAlpha;
         AsyncInput->MaxDragCoefficient = Current.DragProperties.MaxDragCoefficient * FlapAlpha;
@@ -249,7 +249,7 @@ void FPhysicsJetAsync::OnPreSimulate_Internal(){
     const float DampingFactor = AsyncInput->DampingFactor;
 
     //LIFT & DRAG & THRUST INFORMATIONS - SENT TO PHYSICS THREAD VARS
-    const UCurveFloat* CurrentLiftCurve = AsyncInput->LiftCurve;
+    const FRichCurve& CurrentLiftCurve = AsyncInput->LiftCurve;
     const float CurrentLiftMultiplier = AsyncInput->LiftMultiplier;
     const float MaxDragCoefficient = AsyncInput->MaxDragCoefficient;
     const float MinDragCoefficient = AsyncInput->MinDragCoefficient;
@@ -326,15 +326,13 @@ float FPhysicsJetAsync::CalculateAOA_Internal(FVector Velocity, FVector ForwardV
     return AngleDeg * Sign;
 }
 
-float FPhysicsJetAsync::CalculateLift_Internal(float MaxLiftForce, float Speed, float LiftMultiplier,const UCurveFloat* LiftCurve,float AOA) {
+float FPhysicsJetAsync::CalculateLift_Internal(float MaxLiftForce, float Speed, float LiftMultiplier,const FRichCurve& LiftCurve,float AOA) {
 
     float PoweredSpeed = FMath::Pow(Speed, 2.0f);
-
     float CalculatedVal = (PoweredSpeed / 100.0f) * LiftMultiplier;
-
     float ClampedVal = FMath::Clamp(CalculatedVal, 0.0f, MaxLiftForce);
 
-    float CurveVal = LiftCurve->GetFloatValue(AOA) * ClampedVal;
+    float CurveVal = LiftCurve.Eval(AOA) * ClampedVal;
 
     return CurveVal;
 }
