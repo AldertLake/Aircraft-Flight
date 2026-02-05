@@ -9,40 +9,50 @@
 struct FJetAsyncInput : public Chaos::FSimCallbackInput
 {
     float ThrottleInput;
+    float AirBrakeInput;
     float YawInput;
     float RollInput;
     float PitchInput;
     float DampingFactor;
 
     float ThrustPower;
+    float AirBrakeIntensity;
+    float DragInterpolationSpeed;
     float MaxLiftAcceleration;
     float YawIntensity;
     float RollIntensity;
     float PitchIntensity;
+    float SideSlipIntensity; // ADDED: Controls lateral grip
     bool ShouldRunPhysics;
     FRichCurve LiftCurve;
     float LiftMultiplier;
     float MinDragCoefficient;
     float MaxDragCoefficient;
+    float InducedDragMultiplier;
 
     void Reset()
     {
         ThrottleInput = 0.0f;
+        AirBrakeInput = 0.0f;
         YawInput = 0.0f;
         RollInput = 0.0f;
         PitchInput = 0.0f;
         DampingFactor = 0.0f;
 
         ThrustPower = 0.0f;
+        AirBrakeIntensity = 0.0f;
+        DragInterpolationSpeed = 0.0f;
         MaxLiftAcceleration = 0.0f;
         YawIntensity = 0.0f;
         RollIntensity = 0.0f;
         PitchIntensity = 0.0f;
+        SideSlipIntensity = 0.0f; // ADDED
         ShouldRunPhysics = false;
         LiftCurve.Reset();
         LiftMultiplier = 0.0f;
         MinDragCoefficient = 0.0f;
         MaxDragCoefficient = 0.0f;
+        InducedDragMultiplier = 0.0f;
     }
 };
 
@@ -51,17 +61,19 @@ struct FJetAsyncOutput : public Chaos::FSimCallbackOutput
     //VALUES USED FOR DEBUG & AVIONICS
     float AOA;
     float AppliedLift;
+    float AppliedGForce;
 
-    void Reset(){
+    void Reset() {
         AOA = 0;
         AppliedLift = 0;
+        AppliedGForce = 0;
     }
 };
 
 /** Physics thread class that handle flight & apply forces & torques. */
 //class FPhysicsJetAsync : public Chaos::TSimCallbackObject<FJetAsyncInput, FJetAsyncOutput, Chaos::ESimCallbackOptions::Presimulate>
 class FPhysicsJetAsync : public Chaos::TSimCallbackObject<FJetAsyncInput, FJetAsyncOutput,
-(Chaos::ESimCallbackOptions::Presimulate | Chaos::ESimCallbackOptions::PhysicsObjectUnregister)>
+    (Chaos::ESimCallbackOptions::Presimulate | Chaos::ESimCallbackOptions::PhysicsObjectUnregister)>
 {
 public:
 
@@ -70,7 +82,8 @@ public:
 
     //Cache the rigid particle to avoid lookups
     Chaos::FPBDRigidParticleHandle* RigidParticle = nullptr;
-
+    float SmoothedDragCoeff = 0.0f;
+    FVector PreviousVelocity = FVector::ZeroVector;
 
     // PHYSICS TICK LOGIC - FLIGHT CORE ON THE PHYSICS THREAD
     virtual void OnPreSimulate_Internal() override;
@@ -123,7 +136,7 @@ protected: //FUNCTION USED TO REGISTER INPUT
     /** Rotation factor will reduce rotation intensity depending on a factor (Logic Implemented in BP) */
     UFUNCTION(BlueprintNativeEvent, Category = "Jet Input Functions")
     float ApplyRotationFactor(float Input) const;
-    
+
     /** Set input for Pitch Rotator (range -1 to 1) */
     UFUNCTION(BlueprintCallable, Server, Reliable, Category = "Jet Flight Plugin|Input")
     void SetPitchInput(float Input);
@@ -183,7 +196,7 @@ private: //VARIABLES THAT STORE INPUT
     float PitchInput = 0.0f;
 
     UPROPERTY(Replicated)  ////// NEEEEEEEED IMPLEMENTATION USING COUNTER  FORCE + BOTH AIRBRAKE & TAXI BRAKE
-    float BrakeInput = 0.0f;
+        float BrakeInput = 0.0f;
 
 public: //FUNCTION TO GET CURRENT INPUT IN BP
 
@@ -221,7 +234,7 @@ public: //FUNCTION TO GET CURRENT INPUT IN BP
 
 
 
-    
+
 
     /// E N D
 
@@ -230,11 +243,19 @@ public: //FUNCTION TO GET CURRENT INPUT IN BP
 protected:
 
     //--------- FLAPS SETTINGS ---------\\
-
+    
 
 
     //--------- CAMERA SETTINGS ---------\\
+        
+    UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Camera Properties")
+    float AppliedGForce = 0.0f;
 
+    UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Camera Properties")
+    float InducedDragMultiplier = 1.0f;
+
+    UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Camera Properties")
+    float DragInterpolationSpeed = 1.0f;
 
     UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Camera Properties")
     bool bSkipCameraRoll = false;
@@ -308,6 +329,10 @@ protected:
     Extreme values can destabilize the physics (may cause jitter or collision issues). Example: 1500 -> ~16700 UU/s (~601 km/s) under default drag/lift. */
     UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Throttle Properties")
     float ThrustPower = 1500.0f;
+
+    /** Multiplier for the airbrake drag intensity. Higher values mean stronger braking force. */
+    UPROPERTY(EditDefaultsOnly, Category = "Mesh|Throttle Properties")
+    float AirBrakeIntensity = 2.0f;
 
     /** Acceleration curve used to map throttle input to acceleration over time. */
     UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Throttle Properties")
@@ -400,30 +425,9 @@ protected:
     UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Mesh|Flaps Properties")
     FFlapsEffects FlapsEffectsOnJet;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    
+    /** Controls how tightly the jet grips the air in turns. 0 = Drift/Physics, 10+ = Arcade/Rail. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Mesh|Flight Physics")
+    float SideSlipIntensity = 10.0f;
 
 public:
 
@@ -498,30 +502,18 @@ protected:
     bool bAreWheelsRetracted;
 
 
-
-
-
-
-
-
-
-
-
-
-
-
     // ------------------------- DEBUG SECTION (U DONT REALLY NEED IT) ------------------------- //
 
 protected:
 
-        UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Optimization")
-        bool EnableDebugMode = false;
+    UPROPERTY(BlueprintReadOnly, EditAnywhere, Category = "Optimization")
+    bool EnableDebugMode = false;
 
-        UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Optimization")
-        FLinearColor DebugColor;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Optimization")
+    FLinearColor DebugColor;
 
-        UFUNCTION(BlueprintCallable, Category = "Debug Tools")
-        void PrintError(FString ErrorText);
+    UFUNCTION(BlueprintCallable, Category = "Debug Tools")
+    void PrintError(FString ErrorText);
 
     // ------------------------------ JET ANIMATION (INTERPOLATION) ------------------------------ //
 
@@ -543,11 +535,3 @@ protected:
     UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Destruction")
     FTransform CachedPosition;
 };
-
-
-//IMPLEMENT THE STRUCTURE TO PHYSICS ENGINE
-
-
-
-
-
