@@ -94,7 +94,7 @@ public:
     float CalculateThrust_Internal(float ThrustPower, float Mass);
     float CalculateAOA_Internal(FVector Velocity, FVector ForwardVector, FVector UpVector);
     float CalculateLift_Internal(float MaxLiftForce, float Speed, float LiftMultiplier, const FRichCurve& LiftCurve, float AOA);
-    FVector CalculateTorques_Internal(FQuat R, Chaos::FVec3 I, Chaos::FVec3 CurrentAngularVel, float Pitch, float Roll, float Yaw, float DF);
+    FVector CalculateTorques_Internal(FQuat R, Chaos::FVec3 I, Chaos::FVec3 CurrentAngularVel, float Pitch, float Roll, float Yaw, float DF, float PitchInt, float RollInt, float YawInt);
 };
 
 class UJetAnimationInstance;
