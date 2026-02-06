@@ -25,6 +25,11 @@ AJetMovementCore::AJetMovementCore()
         JetMesh->SetSimulatePhysics(true);
         JetMesh->SetEnableGravity(true);
     }
+    /*
+    // Ensure standard replication is on
+    bReplicates = true;
+    SetReplicateMovement(true);
+    */
 }
 
 void AJetMovementCore::PrintError(FString ErrorText)
@@ -189,7 +194,15 @@ void AJetMovementCore::Tick(float DeltaTime)
     }
 
     // 2. Prepare Data for Physics Thread
-    if (!PhysicsJetAsync || !HasAuthority() || !JetMesh) return;
+    if (!PhysicsJetAsync || !JetMesh) return;
+
+    // NETWORK OPTIMIZATION:
+    // Only run physics on the Server (Authority) OR the Local Pilot (AutonomousProxy).
+    // Do NOT run physics on Simulated Proxies (other players you see), as they should just follow
+    // the replicated location/rotation from the server to avoid jitter/fighting.
+    bool bCanSimulate = HasAuthority() || IsLocallyControlled();
+
+    if (!bCanSimulate) return;
 
     if (auto AsyncInput = PhysicsJetAsync->GetProducerInputData_External())
     {
@@ -294,7 +307,7 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
 
     // --- DATA CACHING ---
     const float DeltaTime = GetDeltaTime_Internal();
-    const float bShouldRunPhysics = AsyncInput->ShouldRunPhysics;
+    const bool bShouldRunPhysics = AsyncInput->ShouldRunPhysics;
 
     // Inputs
     const float ThrottleInput = AsyncInput->ThrottleInput;
@@ -303,13 +316,13 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
     const float PitchInput = AsyncInput->PitchInput;
     const float SideSlipIntensity = AsyncInput->SideSlipIntensity;
 
-    // Config
+    // Config (Initial Fetch)
     const float Mass = RigidParticle->M();
-    const FVector JetVelocity = RigidParticle->GetV();
+    FVector JetVelocity = RigidParticle->GetV();
     const FQuat JetRotation = RigidParticle->GetR();
     const FVector JetForwardVector = JetRotation.GetAxisX();
     const FVector JetUpVector = JetRotation.GetAxisZ();
-    const float Speed = JetVelocity.Size();
+    float Speed = JetVelocity.Size();
 
     // --- G-FORCE CALCULATION ---
     if (DeltaTime > 1e-6f)
@@ -329,7 +342,45 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
 
     if (bShouldRunPhysics)
     {
-        // 1. THRUST (Newton: F = ma)
+        // -----------------------------------------------------------------
+        // 1. ARCADE GRIP CORRECTION (CONFLICT FIX: RUN FIRST)
+        // We correct the velocity BEFORE calculating Aerodynamics (Lift/Drag).
+        // This ensures drag doesn't fight the side-slip correction or generate
+        // "ghost forces" from lateral components we are about to delete.
+        // -----------------------------------------------------------------
+        if (Speed > 50.0f)
+        {
+            FVector LocalVelocity = JetRotation.UnrotateVector(JetVelocity);
+
+            // Calculate Grip Factor
+            // Intensity 0.0  -> 0 / 10 = 0.0 Retention (Rail/Arcade)
+            // Intensity 10.0 -> 10 / 20 = 0.5 Retention (Hybrid)
+            // Intensity High -> ~1.0 Retention (Drift)
+            float SlipRetention = SideSlipIntensity / (SideSlipIntensity + 10.0f);
+
+            // Apply Retention to Y component (Side)
+            LocalVelocity.Y *= SlipRetention;
+
+            FVector CorrectedVelocity = JetRotation.RotateVector(LocalVelocity);
+
+            if (!CorrectedVelocity.ContainsNaN())
+            {
+                // Apply the correction immediately so subsequent physics steps
+                // use the "Clean" velocity.
+                RigidParticle->SetV(Chaos::FVec3(CorrectedVelocity));
+
+                // Update local variables for the next steps (Lift/Drag/Thrust)
+                JetVelocity = CorrectedVelocity;
+                Speed = JetVelocity.Size();
+            }
+        }
+
+        // -----------------------------------------------------------------
+        // 2. FORCES (Thrust, Lift, Drag)
+        // Now using the Corrected Velocity to ensure stability.
+        // -----------------------------------------------------------------
+
+        // A. THRUST (Newton: F = ma)
         float ThrustVal = CalculateThrust_Internal(AsyncInput->ThrustPower, Mass);
         FVector ThrustForce = JetForwardVector * ThrustVal * ThrottleInput;
 
@@ -338,7 +389,7 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
             RigidParticle->AddForce(Chaos::FVec3(ThrustForce));
         }
 
-        // 2. LIFT (Aerodynamics)
+        // B. LIFT (Aerodynamics)
         const float AOA = CalculateAOA_Internal(JetVelocity, JetForwardVector, JetUpVector);
         AsyncOutput.AOA = AOA;
 
@@ -353,24 +404,21 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
             RigidParticle->AddForce(Chaos::FVec3(LiftForce));
         }
 
-        // 3. DRAG (V^2 Air Resistance)
-        // A. Base Throttle Drag
+        // C. DRAG (V^2 Air Resistance)
         float BaseDrag = FMath::Lerp(AsyncInput->MinDragCoefficient, AsyncInput->MaxDragCoefficient, ThrottleInput);
-
-        // B. Airbrake Drag
         float AirBrakeDrag = FMath::Clamp(AsyncInput->AirBrakeInput, 0.0f, 1.0f) * AsyncInput->AirBrakeIntensity;
 
-        // C. Induced Drag (G-Load based Bleeding)
-        // Only bleed energy when actually turning (Generating Lift Gs), not just pitching.
+        // Induced Drag (G-Load based Bleeding)
         float LiftGs = FMath::Abs(LiftForceResult) / (Mass * 980.0f);
         float BleedDrag = FMath::Max(0.0f, LiftGs - 1.0f) * AsyncInput->InducedDragMultiplier;
 
-        // Apply Total Drag
         float TotalTargetDrag = BaseDrag + AirBrakeDrag + BleedDrag;
-        SmoothedDragCoeff = FMath::FInterpTo(SmoothedDragCoeff, TotalTargetDrag, DeltaTime, AsyncInput->DragInterpolationSpeed);
 
-        // Calculate Drag Force: F = -V * Speed * Coeff
-        // (Speed * 0.01) creates the V^2 scaling relative to meters
+        // FIX: Use Constant Interpolation instead of Exponential (FInterpTo).
+        // Exponential interp moves extremely fast when differences are large (Airbrake ON), causing "Instant" feel.
+        // Constant interp guarantees a fixed slide speed (Units/Sec) for consistent deployment feel up and down.
+        SmoothedDragCoeff = FMath::FInterpConstantTo(SmoothedDragCoeff, TotalTargetDrag, DeltaTime, AsyncInput->DragInterpolationSpeed);
+
         float SpeedScaled = Speed * 0.01f;
         FVector DragForce = JetVelocity * -1.0f * SpeedScaled * SmoothedDragCoeff;
 
@@ -378,35 +426,11 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         {
             RigidParticle->AddForce(Chaos::FVec3(DragForce));
         }
-
-        // 4. SIDE SLIP (Arcade Grip Logic)
-        // If speed > 50 cm/s (not parked)
-        if (Speed > 50.0f)
-        {
-            // Transform velocity to Local Space (Forward, Right, Up)
-            FVector LocalVelocity = JetRotation.UnrotateVector(JetVelocity);
-
-            // Calculate Grip Factor
-            // Intensity 0.0  -> 0 / 10 = 0.0 Retention (Rail)
-            // Intensity 10.0 -> 10 / 20 = 0.5 Retention (Hybrid)
-            // Intensity High -> ~1.0 Retention (Drift)
-            float SlipRetention = SideSlipIntensity / (SideSlipIntensity + 10.0f);
-
-            // Apply Retention to Y component (Side)
-            LocalVelocity.Y *= SlipRetention;
-
-            // Transform back to World Space
-            FVector CorrectedVelocity = JetRotation.RotateVector(LocalVelocity);
-
-            // Direct Velocity Modification (The "Rail" Fix)
-            if (!CorrectedVelocity.ContainsNaN())
-            {
-                RigidParticle->SetV(Chaos::FVec3(CorrectedVelocity));
-            }
-        }
     }
 
-    // 5. TORQUE (Rotation)
+    // -----------------------------------------------------------------
+    // 3. TORQUE (Rotation)
+    // -----------------------------------------------------------------
     if (bShouldRunPhysics)
     {
         const FVector TorqueForce = CalculateTorques_Internal(
