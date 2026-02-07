@@ -29,6 +29,11 @@ struct FJetAsyncInput : public Chaos::FSimCallbackInput
     float RollIntensity;
     float PitchIntensity;
     float SideSlipIntensity; // Controls Arcade Grip
+    float MaxPitchRate;
+    float MaxRollRate;
+    float MaxYawRate;
+    float RateResponse;
+    float MaxAngularAccel;
     bool ShouldRunPhysics;
 
     FRichCurve LiftCurve;
@@ -54,6 +59,11 @@ struct FJetAsyncInput : public Chaos::FSimCallbackInput
         RollIntensity = 0.0f;
         PitchIntensity = 0.0f;
         SideSlipIntensity = 0.0f;
+        MaxPitchRate = 0.0f;
+        MaxRollRate = 0.0f;
+        MaxYawRate = 0.0f;
+        RateResponse = 0.0f;
+        MaxAngularAccel = 0.0f;
         ShouldRunPhysics = false;
 
         LiftCurve.Reset();
@@ -92,6 +102,7 @@ public:
 
     // Simulation State
     float SmoothedDragCoeff = 0.0f;
+    float SmoothedGForce = 1.0f;
     FVector PreviousVelocity = FVector::ZeroVector;
 
     // Internal Functions
@@ -103,7 +114,23 @@ public:
     float CalculateThrust_Internal(float ThrustPower, float Mass);
     float CalculateAOA_Internal(FVector Velocity, FVector ForwardVector, FVector UpVector);
     float CalculateLift_Internal(float MaxLiftForce, float Speed, float LiftMultiplier, const FRichCurve& LiftCurve, float AOA);
-    FVector CalculateTorques_Internal(FQuat R, Chaos::FVec3 I, Chaos::FVec3 CurrentAngularVel, float Pitch, float Roll, float Yaw, float DF, float PitchInt, float RollInt, float YawInt);
+    FVector CalculateTorques_Internal(
+        FQuat R,
+        Chaos::FVec3 I,
+        Chaos::FVec3 CurrentAngularVel,
+        float Pitch,
+        float Roll,
+        float Yaw,
+        float DF,
+        float PitchInt,
+        float RollInt,
+        float YawInt,
+        float MaxPitchRate,
+        float MaxRollRate,
+        float MaxYawRate,
+        float RateResponse,
+        float MaxAngularAccel
+    );
 };
 
 class UJetAnimationInstance;
@@ -267,6 +294,21 @@ protected:
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties")
     float DampingFactor = 0.5f;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties", meta = (ClampMin = "0.0", UIMin = "0.0"))
+    float MaxPitchRate = 120.0f;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties", meta = (ClampMin = "0.0", UIMin = "0.0"))
+    float MaxRollRate = 180.0f;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties", meta = (ClampMin = "0.0", UIMin = "0.0"))
+    float MaxYawRate = 90.0f;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties", meta = (ClampMin = "0.0", UIMin = "0.0"))
+    float RateResponse = 6.0f;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties", meta = (ClampMin = "0.0", UIMin = "0.0"))
+    float MaxAngularAccel = 720.0f;
 
     UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Torque Properties|Rotation Factor")
     bool bRotationFactorEnabled = false;
