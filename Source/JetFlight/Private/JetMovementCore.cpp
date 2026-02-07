@@ -7,6 +7,7 @@
 #include "ChaosWheeledVehicleMovementComponent.h"
 #include "ChaosVehicleWheel.h"
 #include "Kismet/KismetMathLibrary.h"
+#include "Math/RotationMatrix.h"
 #include "Chaos/SimCallbackObject.h"
 #include "Physics/Experimental/PhysScene_Chaos.h"
 #include "PBDRigidsSolver.h"
@@ -220,6 +221,11 @@ void AJetMovementCore::SendDataToPhysicsThread() {
         AsyncInput->RollIntensity = RollStrength;
         AsyncInput->PitchIntensity = PitchStrength;
         AsyncInput->SideSlipIntensity = SideSlipIntensity;
+        AsyncInput->MaxPitchRate = MaxPitchRate;
+        AsyncInput->MaxRollRate = MaxRollRate;
+        AsyncInput->MaxYawRate = MaxYawRate;
+        AsyncInput->RateResponse = RateResponse;
+        AsyncInput->MaxAngularAccel = MaxAngularAccel;
         AsyncInput->ShouldRunPhysics = bIsEngineOn;
 
         // SEND FLAP MODE CONFIGURATION
@@ -343,14 +349,15 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
     const FVector JetUpVector = JetRotation.GetAxisZ();
     float Speed = JetVelocity.Size();
 
-    // --- G-FORCE CALCULATION ---
+    // --- G-FORCE CALCULATION (ARCADE) ---
     if (DeltaTime > 1e-6f)
     {
-        FVector Acceleration = (JetVelocity - PreviousVelocity) / DeltaTime;
-        // Project acceleration onto Up vector and normalize by Gravity (980 cm/s^2)
-        // Add 1.0G to account for gravity compensation
-        float VerticalG = (FVector::DotProduct(Acceleration, JetUpVector) / 980.0f) + 1.0f;
-        AsyncOutput.AppliedGForce = VerticalG;
+        const FVector LocalAngularVel = JetRotation.UnrotateVector(RigidParticle->GetW());
+        const float TurnRateRad = FVector2D(LocalAngularVel.Y, LocalAngularVel.Z).Size();
+        const float CentripetalAccel = Speed * TurnRateRad;
+        const float TargetG = 1.0f + (CentripetalAccel / 980.0f);
+        SmoothedGForce = FMath::FInterpTo(SmoothedGForce, TargetG, DeltaTime, 6.0f);
+        AsyncOutput.AppliedGForce = FMath::Clamp(SmoothedGForce, 0.0f, 12.0f);
     }
     PreviousVelocity = JetVelocity;
 
@@ -481,7 +488,12 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
             AsyncInput->DampingFactor,
             AsyncInput->PitchIntensity,
             AsyncInput->RollIntensity,
-            AsyncInput->YawIntensity
+            AsyncInput->YawIntensity,
+            AsyncInput->MaxPitchRate,
+            AsyncInput->MaxRollRate,
+            AsyncInput->MaxYawRate,
+            AsyncInput->RateResponse,
+            AsyncInput->MaxAngularAccel
         );
         /*
         if (!TorqueForce.IsZero() && !TorqueForce.ContainsNaN())
@@ -511,17 +523,11 @@ float FPhysicsJetAsync::CalculateAOA_Internal(FVector Velocity, FVector ForwardV
 {
     if (Velocity.SizeSquared() < 1.0f) return 0.0f;
 
-    FVector Vn = Velocity.GetSafeNormal();
+    const FQuat Rotation = FRotationMatrix::MakeFromXZ(ForwardVector, UpVector).ToQuat();
+    const FVector LocalVelocity = Rotation.UnrotateVector(Velocity);
+    const float AoaRad = FMath::Atan2(LocalVelocity.Z, LocalVelocity.X);
 
-    // Acos requires clamped input [-1, 1]
-    float Dot = FMath::Clamp(FVector::DotProduct(ForwardVector, Vn), -1.0f, 1.0f);
-    float AngleDeg = FMath::RadiansToDegrees(FMath::Acos(Dot));
-
-    // Determine sign based on relation to Up Vector
-    float UpDot = FVector::DotProduct(Vn, UpVector);
-    float Sign = (UpDot < 0.0f) ? 1.0f : -1.0f;
-
-    return AngleDeg * Sign;
+    return FMath::RadiansToDegrees(AoaRad);
 }
 
 float FPhysicsJetAsync::CalculateLift_Internal(float MaxLiftForce, float Speed, float LiftMultiplier, const FRichCurve& LiftCurve, float AOA)
@@ -536,7 +542,23 @@ float FPhysicsJetAsync::CalculateLift_Internal(float MaxLiftForce, float Speed, 
     return LiftCurve.Eval(AOA) * ClampedBase;
 }
 
-FVector FPhysicsJetAsync::CalculateTorques_Internal(FQuat R, Chaos::FVec3 I, Chaos::FVec3 CurrentAngularVel, float Pitch, float Roll, float Yaw, float DF, float PitchInt, float RollInt, float YawInt)
+FVector FPhysicsJetAsync::CalculateTorques_Internal(
+    FQuat R,
+    Chaos::FVec3 I,
+    Chaos::FVec3 CurrentAngularVel,
+    float Pitch,
+    float Roll,
+    float Yaw,
+    float DF,
+    float PitchInt,
+    float RollInt,
+    float YawInt,
+    float MaxPitchRate,
+    float MaxRollRate,
+    float MaxYawRate,
+    float RateResponse,
+    float MaxAngularAccel
+)
 {
     // 1. Get Local Angular Velocity
     Chaos::FVec3 LocalAngularVel = R.UnrotateVector(CurrentAngularVel);
@@ -547,19 +569,27 @@ FVector FPhysicsJetAsync::CalculateTorques_Internal(FQuat R, Chaos::FVec3 I, Cha
         LocalAngularVel = Chaos::FVec3(0.0f);
     }
 
-    // 2. Calculate Desired Angular Acceleration
-    Chaos::FVec3 LocalAccel(
-        Roll * RollInt,
-        Pitch * PitchInt,
-        Yaw * YawInt
-    );
+    // 2. Calculate Desired Angular Velocity (Rate-Based Control)
+    const float RollRateRad = FMath::DegreesToRadians(MaxRollRate) * Roll * RollInt;
+    const float PitchRateRad = FMath::DegreesToRadians(MaxPitchRate) * Pitch * PitchInt;
+    const float YawRateRad = FMath::DegreesToRadians(MaxYawRate) * Yaw * YawInt;
+    const Chaos::FVec3 DesiredRate(RollRateRad, PitchRateRad, YawRateRad);
 
-    // 3. Apply Damping (Stabilization)
+    // 3. Rate Error -> Acceleration
+    Chaos::FVec3 LocalAccel = (DesiredRate - LocalAngularVel) * RateResponse;
+
+    // 4. Apply Damping (Stabilization)
     LocalAccel -= LocalAngularVel * DF;
 
-    // 4. Calculate Torque: Tau = I * Alpha
+    // 5. Clamp Angular Acceleration for Arcade Stability
+    const float MaxAccelRad = FMath::DegreesToRadians(MaxAngularAccel);
+    LocalAccel.X = FMath::Clamp(LocalAccel.X, -MaxAccelRad, MaxAccelRad);
+    LocalAccel.Y = FMath::Clamp(LocalAccel.Y, -MaxAccelRad, MaxAccelRad);
+    LocalAccel.Z = FMath::Clamp(LocalAccel.Z, -MaxAccelRad, MaxAccelRad);
+
+    // 6. Calculate Torque: Tau = I * Alpha
     Chaos::FVec3 LocalTorque = LocalAccel * I;
 
-    // 5. Transform back to World Space
+    // 7. Transform back to World Space
     return R.RotateVector(LocalTorque);
 }
