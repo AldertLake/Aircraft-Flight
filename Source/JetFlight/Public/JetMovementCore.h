@@ -242,9 +242,11 @@ protected:
     UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Camera Properties")
     float AppliedGForce = 0.0f;
 
+    /** Additional drag applied based on lift-induced G load. */
     UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Camera Properties")
     float InducedDragMultiplier = 1.0f;
 
+    /** How fast drag responds to changes in throttle/airbrake input (units/sec). */
     UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Camera Properties")
     float DragInterpolationSpeed = 1.0f;
 
@@ -284,30 +286,39 @@ protected:
     float ThrottleInterpolationSpeed = 2.0f;
 
     // --------------------------- TORQUE SECTION --------------------------- //
+    /** Base pitch authority (scaled by input and rotation factors). */
     UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties")
     float PitchStrength = 3.0f;
 
+    /** Base roll authority (scaled by input and rotation factors). */
     UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties")
     float RollStrength = 2.0f;
 
+    /** Base yaw authority (scaled by input and rotation factors). */
     UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties")
     float YawStrength = 0.3f;
 
+    /** Damps angular velocity to prevent overshoot and oscillation. */
     UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties")
     float DampingFactor = 0.5f;
 
+    /** Maximum pitch rate in deg/sec at full input. */
     UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties", meta = (ClampMin = "0.0", UIMin = "0.0"))
     float MaxPitchRate = 120.0f;
 
+    /** Maximum roll rate in deg/sec at full input. */
     UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties", meta = (ClampMin = "0.0", UIMin = "0.0"))
     float MaxRollRate = 180.0f;
 
+    /** Maximum yaw rate in deg/sec at full input. */
     UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties", meta = (ClampMin = "0.0", UIMin = "0.0"))
     float MaxYawRate = 90.0f;
 
+    /** How quickly the controller reaches the desired angular rate. */
     UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties", meta = (ClampMin = "0.0", UIMin = "0.0"))
     float RateResponse = 6.0f;
 
+    /** Clamp on angular acceleration (deg/sec^2) for arcade stability. */
     UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties", meta = (ClampMin = "0.0", UIMin = "0.0"))
     float MaxAngularAccel = 720.0f;
 
@@ -336,15 +347,18 @@ protected:
     float AltitudePriority = 0.5f;
 
     // ------------------------------ LIFT & DRAG ------------------------------ //
+    /** Maximum lift acceleration applied by the lift model (cm/s^2). */
     UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Mesh|Flaps Properties")
     float MaxLiftAcceleration = 3000.0f;
 
     UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Flaps Properties")
     float SeaLevel = 0.0f;
 
+    /** Current flap mode (retracted, extended, or custom). */
     UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Mesh|Flaps Properties")
     EFlapMode FlapMode = EFlapMode::FlapRetracted;
 
+    /** Custom flap blend (0-1) when FlapMode == FlapCustom. */
     UPROPERTY(Replicated, EditAnywhere, BlueprintReadWrite, Category = "Mesh|Flaps Properties", meta = (EditCondition = "FlapMode==EFlapMode::FlapCustom", ClampMin = "0.25", ClampMax = "1.0", UIMin = "0.0", UIMax = "1.0"))
     float CustomFlap = 0.0f;
 
@@ -441,5 +455,4 @@ protected:
 // 
 // FIX WHEEL ACCELERATION AFTER RETRACT.
 // FIX REPLICATION LAG
-
 //ADD LOGIC LIKE STEERING & BRAKE & HANDBRAKE
