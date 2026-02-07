@@ -21,63 +21,21 @@ AJetMovementCore::AJetMovementCore()
 {
     PrimaryActorTick.bCanEverTick = true;
 
-    if (JetMesh)
-    {
-        JetMesh->SetSimulatePhysics(true);
-        JetMesh->SetEnableGravity(true);
-    }
-    /*
-    // Ensure standard replication is on
     bReplicates = true;
     SetReplicateMovement(true);
-    */
-}
-
-void AJetMovementCore::PrintError(FString ErrorText)
-{
-#if WITH_EDITOR
-    if (GEngine && EnableDebugMode)
-    {
-        GEngine->AddOnScreenDebugMessage(-1, 15.f, FColor::Red, ErrorText);
-    }
-#endif
-}
-
-void AJetMovementCore::PostInitializeComponents()
-{
-    Super::PostInitializeComponents();
-
-    UWorld* World = GetWorld();
-    if (World)
-    {
-        if (FPhysScene* PhysScene = World->GetPhysicsScene())
-        {
-            if (Chaos::FPhysicsSolver* Solver = PhysScene->GetSolver())
-            {
-                // Register the physics callback
-                PhysicsJetAsync = Solver->CreateAndRegisterSimCallbackObject_External<FPhysicsJetAsync>();
-
-                if (PhysicsJetAsync && JetMesh)
-                {
-                    // Bind the simulation to this mesh's physics handle
-                    PhysicsJetAsync->PhysicsObject = JetMesh->GetPhysicsObjectByName(NAME_None);
-                }
-            }
-        }
-    }
-
-    ChaosRef = Cast<UChaosWheeledVehicleMovementComponent>(GetVehicleMovementComponent());
     JetMesh = GetMesh();
+    bAlwaysRelevant = true;
+    SetNetUpdateFrequency(500.f);
+    SetMinNetUpdateFrequency(400.f);
+    NetPriority = 100.f;
+    SetPhysicsReplicationMode(EPhysicsReplicationMode::Default);
 
-    // Cache default wheels for retraction logic
-    if (ChaosRef)
-    {
-        DefaultWheelClasses.Empty();
-        for (const FChaosWheelSetup& Setup : ChaosRef->WheelSetups)
-        {
-            DefaultWheelClasses.Add(Setup.WheelClass);
-        }
+    if (JetMesh) {
+        JetMesh->SetSimulatePhysics(true);
+        JetMesh->SetEnableGravity(true);
+        JetMesh->SetIsReplicated(false);
     }
+
 }
 
 void AJetMovementCore::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -97,52 +55,37 @@ void AJetMovementCore::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
     DOREPLIFETIME(AJetMovementCore, bAreWheelsRetracted);
 }
 
-void AJetMovementCore::EnableFlightWheels(bool bEnable)
+void AJetMovementCore::PostInitializeComponents()
 {
-    if (bIsFlightWheelsEnabled == bEnable) return;
-    if (!ChaosRef) return;
+    Super::PostInitializeComponents();
 
-    bIsFlightWheelsEnabled = bEnable;
-
-    UPrimitiveComponent* PrimComp = ChaosRef->UpdatedPrimitive;
-    FVector SavedLinearVel = FVector::ZeroVector;
-    FVector SavedAngularVel = FVector::ZeroVector;
-
-    // Cache velocities to prevent loss during state recreation
-    if (PrimComp)
+    UWorld* World = GetWorld();
+    if (World)
     {
-        SavedLinearVel = PrimComp->GetPhysicsLinearVelocity();
-        SavedAngularVel = PrimComp->GetPhysicsAngularVelocityInDegrees();
+        if (FPhysScene* PhysScene = World->GetPhysicsScene())
+        {
+            if (Chaos::FPhysicsSolver* Solver = PhysScene->GetSolver())
+            {
+                PhysicsJetAsync = Solver->CreateAndRegisterSimCallbackObject_External<FPhysicsJetAsync>();
+
+                if (PhysicsJetAsync && JetMesh)
+                {
+                    PhysicsJetAsync->PhysicsObject = JetMesh->GetPhysicsObjectByName(NAME_None);
+                }
+            }
+        }
     }
 
-    if (DefaultWheelClasses.Num() != ChaosRef->WheelSetups.Num()) return;
+    ChaosWheeledVehicleComponent = Cast<UChaosWheeledVehicleMovementComponent>(GetVehicleMovementComponent());
 
-    // Swap wheel classes
-    for (int32 i = 0; i < ChaosRef->WheelSetups.Num(); i++)
+    // Cache default wheels for retraction logic
+    if (ChaosWheeledVehicleComponent)
     {
-        // Fixed C2445 Ambiguity: Explicitly get the UClass* from the TSubclassOf to match types
-        ChaosRef->WheelSetups[i].WheelClass = bEnable ? UFlightWheel::StaticClass() : DefaultWheelClasses[i].Get();
-    }
-
-    // Safety: Clear physics object reference before recreation to avoid stale pointers
-    if (PhysicsJetAsync)
-    {
-        PhysicsJetAsync->PhysicsObject = nullptr;
-    }
-
-    ChaosRef->RecreatePhysicsState();
-
-    // Restore velocities
-    if (PrimComp)
-    {
-        PrimComp->SetPhysicsLinearVelocity(SavedLinearVel);
-        PrimComp->SetPhysicsAngularVelocityInDegrees(SavedAngularVel);
-    }
-
-    // Re-bind physics object
-    if (PhysicsJetAsync && JetMesh)
-    {
-        PhysicsJetAsync->PhysicsObject = JetMesh->GetPhysicsObjectByName(NAME_None);
+        DefaultWheelClasses.Empty();
+        for (const FChaosWheelSetup& Setup : ChaosWheeledVehicleComponent->WheelSetups)
+        {
+            DefaultWheelClasses.Add(Setup.WheelClass);
+        }
     }
 }
 
@@ -157,6 +100,9 @@ void AJetMovementCore::BeginPlay()
         {
             PrintError("Error: Your Animation Instance Is Not A Child Of UJetAnimationInstance.");
         }
+    }
+    else {
+        PrintError("Jet Mesh Is Not Valid, Reffear To Docs To Setup The Plugin Correctly !");
     }
 }
 
@@ -184,7 +130,8 @@ void AJetMovementCore::Tick(float DeltaTime)
 {
     Super::Tick(DeltaTime);
 
-    // 1. Handle Throttle Interpolation
+    if (!PhysicsJetAsync || !JetMesh) return;
+
     if (bInterpolateThrottle)
     {
         Throttle = FMath::FInterpTo(Throttle, TargetThrottle, DeltaTime, ThrottleInterpolationSpeed);
@@ -194,20 +141,70 @@ void AJetMovementCore::Tick(float DeltaTime)
         Throttle = TargetThrottle;
     }
 
-    // 2. Prepare Data for Physics Thread
+    if (HasAuthority()) {
+
+        SendDataToPhysicsThread();
+        ReceiveDataFromPhysicsThread();
+
+    }
+}
+
+void AJetMovementCore::EnableFlightWheels(bool bEnable)
+{
+    if (bIsFlightWheelsEnabled == bEnable) return;
+    if (!ChaosWheeledVehicleComponent) return;
+
+    bIsFlightWheelsEnabled = bEnable;
+
+    UPrimitiveComponent* PrimComp = ChaosWheeledVehicleComponent->UpdatedPrimitive;
+    FVector SavedLinearVel = FVector::ZeroVector;
+    FVector SavedAngularVel = FVector::ZeroVector;
+
+    // Cache velocities to prevent loss during state recreation
+    if (PrimComp)
+    {
+        SavedLinearVel = PrimComp->GetPhysicsLinearVelocity();
+        SavedAngularVel = PrimComp->GetPhysicsAngularVelocityInDegrees();
+    }
+
+    if (DefaultWheelClasses.Num() != ChaosWheeledVehicleComponent->WheelSetups.Num()) return;
+
+    // Swap wheel classes
+    for (int32 i = 0; i < ChaosWheeledVehicleComponent->WheelSetups.Num(); i++)
+    {
+        // Fixed C2445 Ambiguity: Explicitly get the UClass* from the TSubclassOf to match types
+        ChaosWheeledVehicleComponent->WheelSetups[i].WheelClass = bEnable ? UFlightWheel::StaticClass() : DefaultWheelClasses[i].Get();
+    }
+
+    // Safety: Clear physics object reference before recreation to avoid stale pointers
+    if (PhysicsJetAsync)
+    {
+        PhysicsJetAsync->PhysicsObject = nullptr;
+    }
+
+    ChaosWheeledVehicleComponent->RecreatePhysicsState();
+
+    // Restore velocities
+    if (PrimComp)
+    {
+        PrimComp->SetPhysicsLinearVelocity(SavedLinearVel);
+        PrimComp->SetPhysicsAngularVelocityInDegrees(SavedAngularVel);
+    }
+
+    // Re-bind physics object
+    if (PhysicsJetAsync && JetMesh)
+    {
+        PhysicsJetAsync->PhysicsObject = JetMesh->GetPhysicsObjectByName(NAME_None);
+    }
+}
+
+void AJetMovementCore::SendDataToPhysicsThread() {
+
     if (!PhysicsJetAsync || !JetMesh) return;
-
-    // NETWORK OPTIMIZATION:
-    // Only run physics on the Server (Authority) OR the Local Pilot (AutonomousProxy).
-    // Do NOT run physics on Simulated Proxies (other players you see), as they should just follow
-    // the replicated location/rotation from the server to avoid jitter/fighting.
-    bool bCanSimulate = HasAuthority() || IsLocallyControlled();
-
-    if (!bCanSimulate) return;
 
     if (auto AsyncInput = PhysicsJetAsync->GetProducerInputData_External())
     {
-        // Player Inputs
+        // SEND PLAYER INPUT
         AsyncInput->ThrottleInput = Throttle;
         AsyncInput->YawInput = YawInput;
         AsyncInput->RollInput = RollInput;
@@ -216,7 +213,7 @@ void AJetMovementCore::Tick(float DeltaTime)
         AsyncInput->AirBrakeInput = BrakeInput;
         AsyncInput->AirBrakeIntensity = AirBrakeIntensity;
 
-        // Configuration
+        // SEND CONFIGURATION
         AsyncInput->ThrustPower = ThrustPower;
         AsyncInput->DragInterpolationSpeed = DragInterpolationSpeed;
         AsyncInput->MaxLiftAcceleration = MaxLiftAcceleration;
@@ -231,7 +228,7 @@ void AJetMovementCore::Tick(float DeltaTime)
         AsyncInput->MaxAngularAccel = MaxAngularAccel;
         AsyncInput->ShouldRunPhysics = bIsEngineOn;
 
-        // Flaps & Aerodynamics
+        // SEND FLAP MODE CONFIGURATION
         const FFlapSetting& Current = (FlapMode == EFlapMode::FlapRetracted) ? FlapsEffectsOnJet.RetractedFlaps :
             (FlapMode == EFlapMode::FlapExtended) ? FlapsEffectsOnJet.ExtandedFlaps :
             FlapsEffectsOnJet.Custom;
@@ -252,8 +249,12 @@ void AJetMovementCore::Tick(float DeltaTime)
         AsyncInput->MaxDragCoefficient = FMath::Max(0.0f, Current.DragProperties.MaxDragCoefficient * FlapAlpha);
         AsyncInput->InducedDragMultiplier = InducedDragMultiplier;
     }
+}
 
-    // 3. Retrieve Data from Physics Thread (Visuals/Debug)
+void AJetMovementCore::ReceiveDataFromPhysicsThread() {
+
+    if (!PhysicsJetAsync || !JetMesh) return;
+
     auto AsyncOutput = PhysicsJetAsync->PopOutputData_External();
     if (AsyncOutput)
     {
@@ -262,6 +263,18 @@ void AJetMovementCore::Tick(float DeltaTime)
         AppliedGForce = AsyncOutput->AppliedGForce;
     }
 }
+
+
+
+
+
+
+
+
+
+
+
+
 
 // ----------------------------------------------------------------------------------
 //                             PHYSICS THREAD LOGIC
@@ -314,6 +327,7 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
             AsyncInput->ThrottleInput
         );
         SmoothedDragCoeff = BaseDrag;
+
         PreviousVelocity = RigidParticle->GetV();
     }
 
@@ -400,9 +414,16 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         float ThrustVal = CalculateThrust_Internal(AsyncInput->ThrustPower, Mass);
         FVector ThrustForce = JetForwardVector * ThrustVal * ThrottleInput;
 
+        /*
         if (!ThrustForce.ContainsNaN())
         {
             RigidParticle->AddForce(Chaos::FVec3(ThrustForce));
+        }
+        */
+
+        if (ThrustForce.SizeSquared() > UE_SMALL_NUMBER && !ThrustForce.ContainsNaN())
+        {
+            RigidParticle->AddForce(ThrustForce, true);
         }
 
         // B. LIFT (Aerodynamics)
@@ -415,10 +436,17 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
 
         FVector LiftForce = JetUpVector * LiftForceResult;
 
+        /*
         if (!LiftForce.ContainsNaN())
         {
             RigidParticle->AddForce(Chaos::FVec3(LiftForce));
         }
+
+        if (LiftForce.SizeSquared() > UE_SMALL_NUMBER && !LiftForce.ContainsNaN())
+        {
+            RigidParticle->AddForce(LiftForce, true);
+        }
+        */
 
         // C. DRAG (V^2 Air Resistance)
         float BaseDrag = FMath::Lerp(AsyncInput->MinDragCoefficient, AsyncInput->MaxDragCoefficient, ThrottleInput);
@@ -438,10 +466,15 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
 
         float SpeedScaled = Speed * 0.01f;
         FVector DragForce = JetVelocity * -1.0f * SpeedScaled * SmoothedDragCoeff;
-
+        /*
         if (!DragForce.ContainsNaN())
         {
             RigidParticle->AddForce(Chaos::FVec3(DragForce));
+        }
+        */
+        if (DragForce.SizeSquared() > UE_SMALL_NUMBER && !DragForce.ContainsNaN())
+        {
+            RigidParticle->AddForce(DragForce, true);
         }
     }
 
@@ -467,10 +500,15 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
             AsyncInput->RateResponse,
             AsyncInput->MaxAngularAccel
         );
-
+        /*
         if (!TorqueForce.IsZero() && !TorqueForce.ContainsNaN())
         {
             RigidParticle->AddTorque(Chaos::FVec3(TorqueForce));
+        }
+        */
+        if (TorqueForce.SizeSquared() > UE_SMALL_NUMBER && !TorqueForce.ContainsNaN())
+        {
+            RigidParticle->AddTorque(TorqueForce, true);
         }
     }
 }
