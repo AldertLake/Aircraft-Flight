@@ -151,10 +151,11 @@ public:
 
     FPhysicsJetAsync* PhysicsJetAsync = nullptr;
 
-    TObjectPtr<UChaosWheeledVehicleMovementComponent> ChaosRef;
+    TObjectPtr<UChaosWheeledVehicleMovementComponent> ChaosWheeledVehicleComponent;
+
     TArray<TSubclassOf<UChaosVehicleWheel>> DefaultWheelClasses;
 
-    USkeletalMeshComponent* JetMesh = GetMesh();
+    USkeletalMeshComponent* JetMesh = nullptr;
     TWeakObjectPtr<UJetAnimationInstance> JetAnimationInstance;
 
     // ... (Inputs) ...
@@ -361,6 +362,9 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
+    void SendDataToPhysicsThread();
+    void ReceiveDataFromPhysicsThread();
+
 private:
     float AppliedLift = 0;
     bool bIsFlightWheelsEnabled = false;
@@ -428,7 +432,17 @@ protected:
 
     UPROPERTY(Replicated, BlueprintReadWrite, Category = "Animation", Transient)
     FJetAnimData JetAnimData;
+};
+
+
+// TO DO...
+// 
+// PLZZ FIX OPTIMIZE STRUCTS FOR PHYSICS THREAD
+// 
+// FIX WHEEL ACCELERATION AFTER RETRACT.
+// FIX REPLICATION LAG
 
     UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Destruction")
     FTransform CachedPosition;
 };
+//ADD LOGIC LIKE STEERING & BRAKE & HANDBRAKE
