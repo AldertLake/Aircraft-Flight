@@ -90,11 +90,11 @@ float AJetMovementCore::GetJetAppliedLift() const {
 
 bool AJetMovementCore::IsJetFlying() const
 {
-    if (!ChaosRef) return false;
+    if (!ChaosWheeledVehicleComponent) return false;
 
-    if (ChaosRef->Wheels.Num() == 0) return false;
+    if (ChaosWheeledVehicleComponent->Wheels.Num() == 0) return false;
 
-    for (const UChaosVehicleWheel* Wheel : ChaosRef->Wheels)
+    for (const UChaosVehicleWheel* Wheel : ChaosWheeledVehicleComponent->Wheels)
     {
         if (Wheel && !Wheel->IsInAir())
         {
