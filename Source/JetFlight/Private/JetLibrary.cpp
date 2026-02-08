@@ -131,7 +131,26 @@ float AJetMovementCore::GetJetAltitudeAboveSea() const {
 
 }
 
+float AJetMovementCore::GetJetTurnRate() const
+{
+    return TurnRateDeg;
+}
+
+float AJetMovementCore::GetJetSlipAngle() const
+{
+    return SlipAngleDeg;
+}
+
+bool AJetMovementCore::IsJetStalling() const
+{
+    return bIsStalling;
+}
+
+float AJetMovementCore::GetJetStallAlpha() const
+{
+    return StallAlpha;
+}
+
 bool AJetMovementCore::GetJetEngineState() const {
     return bIsEngineOn;
 }
-
