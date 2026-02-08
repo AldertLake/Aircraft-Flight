@@ -313,11 +313,6 @@ protected:
     float ThrottleInterpolationSpeed = 2.0f;
 
     // --------------------------- TORQUE SECTION --------------------------- //
-
-    /** Select between simple torque and rate-based torque control. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties")
-    ETorqueControlMethod TorqueControlMethod = ETorqueControlMethod::SimpleTorque;
-
     /** Base pitch authority (scaled by input and rotation factors). */
     UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties")
     float PitchStrength = 3.0f;
@@ -329,6 +324,14 @@ protected:
     /** Base yaw authority (scaled by input and rotation factors). */
     UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties")
     float YawStrength = 0.3f;
+
+    /** Damps angular velocity to prevent overshoot and oscillation. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties")
+    float DampingFactor = 0.5f;
+
+    /** Select between simple torque and rate-based torque control. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties")
+    ETorqueControlMethod TorqueControlMethod = ETorqueControlMethod::SimpleTorque;
 
     /** Maximum pitch rate in deg/sec at full input. */
     UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties", meta = (EditCondition = "TorqueControlMethod == ETorqueControlMethod::AdvancedTorque", EditConditionHides, ClampMin = "0.0", UIMin = "0.0"))
@@ -349,10 +352,6 @@ protected:
     /** Clamp on angular acceleration (deg/sec^2) for arcade stability. */
     UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties", meta = (EditCondition = "TorqueControlMethod == ETorqueControlMethod::AdvancedTorque", EditConditionHides, ClampMin = "0.0", UIMin = "0.0"))
     float MaxAngularAccel = 720.0f;
-
-    /** Damps angular velocity to prevent overshoot and oscillation. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties")
-    float DampingFactor = 0.5f;
 
     /** Enable rotation scaling based on speed/altitude/throttle. */
     UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Mesh|Torque Properties|Rotation Factor")
@@ -496,3 +495,7 @@ protected:
     FJetAnimData JetAnimData;
 };
 
+    /** Cached transform used for destruction/respawn logic. */
+    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Destruction")
+    FTransform CachedPosition;
+};
