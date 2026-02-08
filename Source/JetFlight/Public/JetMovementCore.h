@@ -49,7 +49,6 @@ struct FJetAsyncInput : public Chaos::FSimCallbackInput
     float MinDragCoefficient;
     float MaxDragCoefficient;
     float InducedDragMultiplier;
-    float InducedDragAOA;
     float StallAOA;
 
     void Reset()
@@ -82,7 +81,6 @@ struct FJetAsyncInput : public Chaos::FSimCallbackInput
         MinDragCoefficient = 0.0f;
         MaxDragCoefficient = 0.0f;
         InducedDragMultiplier = 0.0f;
-        InducedDragAOA = 0.0f;
         StallAOA = 0.0f;
     }
 };
@@ -273,10 +271,6 @@ protected:
     /** Additional drag applied based on lift-induced G load. */
     UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Camera Properties")
     float InducedDragMultiplier = 1.0f;
-
-    /** Reference AOA (deg) where induced drag starts to ramp up. */
-    UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Camera Properties", meta = (ClampMin = "0.0", UIMin = "0.0"))
-    float InducedDragAOA = 12.0f;
 
     /** How fast drag responds to changes in throttle/airbrake input (units/sec). */
     UPROPERTY(Replicated, BlueprintReadWrite, EditAnywhere, Category = "Camera Properties")
@@ -529,4 +523,8 @@ protected:
     /** Replicated animation data updated by the physics thread. */
     UPROPERTY(Replicated, BlueprintReadWrite, Category = "Animation", Transient)
     FJetAnimData JetAnimData;
+
+    /** Cached transform used for destruction/respawn logic. */
+    UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Destruction")
+    FTransform CachedPosition;
 };
