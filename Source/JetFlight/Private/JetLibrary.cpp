@@ -11,6 +11,18 @@
 #include "JetAnimationInstance.h"
 #include "ChaosWheeledVehicleMovementComponent.h"
 
+// DEBUG FUNCTIONS ------ //
+
+void AJetMovementCore::PrintError(FString ErrorText)
+{
+#if WITH_EDITOR
+    if (GEngine && EnableDebugMode)
+    {
+        GEngine->AddOnScreenDebugMessage(-1, 15.f, FColor::Red, ErrorText);
+    }
+#endif
+}
+
 // GET STATE OF THROTTLE INPUT ------ //
 
 float AJetMovementCore::GetJetCurrentThrottle() const {
@@ -78,11 +90,11 @@ float AJetMovementCore::GetJetAppliedLift() const {
 
 bool AJetMovementCore::IsJetFlying() const
 {
-    if (!ChaosRef) return false;
+    if (!ChaosWheeledVehicleComponent) return false;
 
-    if (ChaosRef->Wheels.Num() == 0) return false;
+    if (ChaosWheeledVehicleComponent->Wheels.Num() == 0) return false;
 
-    for (const UChaosVehicleWheel* Wheel : ChaosRef->Wheels)
+    for (const UChaosVehicleWheel* Wheel : ChaosWheeledVehicleComponent->Wheels)
     {
         if (Wheel && !Wheel->IsInAir())
         {

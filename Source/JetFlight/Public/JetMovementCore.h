@@ -173,10 +173,11 @@ public:
 
     FPhysicsJetAsync* PhysicsJetAsync = nullptr;
 
-    TObjectPtr<UChaosWheeledVehicleMovementComponent> ChaosRef;
+    TObjectPtr<UChaosWheeledVehicleMovementComponent> ChaosWheeledVehicleComponent;
+
     TArray<TSubclassOf<UChaosVehicleWheel>> DefaultWheelClasses;
 
-    USkeletalMeshComponent* JetMesh = GetMesh();
+    USkeletalMeshComponent* JetMesh = nullptr;
     TWeakObjectPtr<UJetAnimationInstance> JetAnimationInstance;
 
     // ... (Inputs) ...
@@ -436,6 +437,9 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
+    void SendDataToPhysicsThread();
+    void ReceiveDataFromPhysicsThread();
+
 private:
     float AppliedLift = 0;
     bool bIsFlightWheelsEnabled = false;
@@ -525,6 +529,7 @@ protected:
     /** Replicated animation data updated by the physics thread. */
     UPROPERTY(Replicated, BlueprintReadWrite, Category = "Animation", Transient)
     FJetAnimData JetAnimData;
+};
 
     /** Cached transform used for destruction/respawn logic. */
     UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Destruction")
