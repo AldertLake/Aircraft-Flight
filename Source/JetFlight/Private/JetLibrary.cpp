@@ -80,8 +80,8 @@ float AJetMovementCore::GetJetAngleOfAttack() const {
 }
 
 FVector AJetMovementCore::GetJetVelocity() const {
-    const FVector speed = JetMesh->GetComponentVelocity();
-    return speed;
+    if (!JetMesh) return FVector::ZeroVector;
+    return JetMesh->GetComponentVelocity();
 }
 
 float AJetMovementCore::GetJetAppliedLift() const {
