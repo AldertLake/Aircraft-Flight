@@ -226,6 +226,7 @@ void AJetMovementCore::SendDataToPhysicsThread() {
         AsyncInput->MaxYawRate = MaxYawRate;
         AsyncInput->RateResponse = RateResponse;
         AsyncInput->MaxAngularAccel = MaxAngularAccel;
+        AsyncInput->TorqueControlMethod = TorqueControlMethod;
         AsyncInput->ShouldRunPhysics = bIsEngineOn;
 
         // SEND FLAP MODE CONFIGURATION
@@ -495,7 +496,8 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
             AsyncInput->MaxRollRate,
             AsyncInput->MaxYawRate,
             AsyncInput->RateResponse,
-            AsyncInput->MaxAngularAccel
+            AsyncInput->MaxAngularAccel,
+            AsyncInput->TorqueControlMethod
         );
         /*
         if (!TorqueForce.IsZero() && !TorqueForce.ContainsNaN())
@@ -559,7 +561,8 @@ FVector FPhysicsJetAsync::CalculateTorques_Internal(
     float MaxRollRate,
     float MaxYawRate,
     float RateResponse,
-    float MaxAngularAccel
+    float MaxAngularAccel,
+    ETorqueControlMethod TorqueControlMethod
 )
 {
     // 1. Get Local Angular Velocity
@@ -571,30 +574,44 @@ FVector FPhysicsJetAsync::CalculateTorques_Internal(
         LocalAngularVel = Chaos::FVec3(0.0f);
     }
 
-    // 2. Calculate Desired Angular Velocity (Rate-Based Control)
-    const float RollRateRad = FMath::DegreesToRadians(MaxRollRate) * Roll * RollInt;
-    const float PitchRateRad = FMath::DegreesToRadians(MaxPitchRate) * Pitch * PitchInt;
-    const float YawRateRad = FMath::DegreesToRadians(MaxYawRate) * Yaw * YawInt;
-    const Chaos::FVec3 DesiredRate(RollRateRad, PitchRateRad, YawRateRad);
-
-    const float InputMag = FMath::Max3(FMath::Abs(Roll), FMath::Abs(Pitch), FMath::Abs(Yaw));
-    const bool bHasInput = InputMag > 0.05f;
-
     Chaos::FVec3 LocalAccel = Chaos::FVec3(0.0f);
-    if (bHasInput)
+    if (TorqueControlMethod == ETorqueControlMethod::SimpleTorque)
     {
-        // 3. Rate Error -> Acceleration
-        LocalAccel = (DesiredRate - LocalAngularVel) * RateResponse;
+        // Simple torque: acceleration directly from input
+        LocalAccel = Chaos::FVec3(
+            Roll * RollInt,
+            Pitch * PitchInt,
+            Yaw * YawInt
+        );
+    }
+    else
+    {
+        // Advanced torque: rate-based control
+        const float RollRateRad = FMath::DegreesToRadians(MaxRollRate) * Roll * RollInt;
+        const float PitchRateRad = FMath::DegreesToRadians(MaxPitchRate) * Pitch * PitchInt;
+        const float YawRateRad = FMath::DegreesToRadians(MaxYawRate) * Yaw * YawInt;
+        const Chaos::FVec3 DesiredRate(RollRateRad, PitchRateRad, YawRateRad);
+
+        const float InputMag = FMath::Max3(FMath::Abs(Roll), FMath::Abs(Pitch), FMath::Abs(Yaw));
+        const bool bHasInput = InputMag > 0.05f;
+
+        if (bHasInput)
+        {
+            LocalAccel = (DesiredRate - LocalAngularVel) * RateResponse;
+        }
     }
 
     // 4. Apply Damping (Stabilization)
     LocalAccel -= LocalAngularVel * DF;
 
-    // 5. Clamp Angular Acceleration for Arcade Stability
-    const float MaxAccelRad = FMath::DegreesToRadians(MaxAngularAccel);
-    LocalAccel.X = FMath::Clamp(LocalAccel.X, -MaxAccelRad, MaxAccelRad);
-    LocalAccel.Y = FMath::Clamp(LocalAccel.Y, -MaxAccelRad, MaxAccelRad);
-    LocalAccel.Z = FMath::Clamp(LocalAccel.Z, -MaxAccelRad, MaxAccelRad);
+    if (TorqueControlMethod == ETorqueControlMethod::AdvancedTorque)
+    {
+        // 5. Clamp Angular Acceleration for Arcade Stability
+        const float MaxAccelRad = FMath::DegreesToRadians(MaxAngularAccel);
+        LocalAccel.X = FMath::Clamp(LocalAccel.X, -MaxAccelRad, MaxAccelRad);
+        LocalAccel.Y = FMath::Clamp(LocalAccel.Y, -MaxAccelRad, MaxAccelRad);
+        LocalAccel.Z = FMath::Clamp(LocalAccel.Z, -MaxAccelRad, MaxAccelRad);
+    }
 
     // 6. Calculate Torque: Tau = I * Alpha
     Chaos::FVec3 LocalTorque = LocalAccel * I;

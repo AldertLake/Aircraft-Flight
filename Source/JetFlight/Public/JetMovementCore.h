@@ -6,6 +6,13 @@
 #include "Chaos/SimCallbackObject.h"
 #include "JetMovementCore.generated.h"
 
+UENUM(BlueprintType)
+enum class ETorqueControlMethod : uint8
+{
+    SimpleTorque UMETA(DisplayName = "Simple Torque"),
+    AdvancedTorque UMETA(DisplayName = "Advanced Torque"),
+};
+
 // ----------------------------------------------------------------------------------
 //                            ASYNC PHYSICS INPUT/OUTPUT
 // ----------------------------------------------------------------------------------
@@ -34,6 +41,7 @@ struct FJetAsyncInput : public Chaos::FSimCallbackInput
     float MaxYawRate;
     float RateResponse;
     float MaxAngularAccel;
+    ETorqueControlMethod TorqueControlMethod = ETorqueControlMethod::SimpleTorque;
     bool ShouldRunPhysics;
 
     FRichCurve LiftCurve;
@@ -64,6 +72,7 @@ struct FJetAsyncInput : public Chaos::FSimCallbackInput
         MaxYawRate = 0.0f;
         RateResponse = 0.0f;
         MaxAngularAccel = 0.0f;
+        TorqueControlMethod = ETorqueControlMethod::SimpleTorque;
         ShouldRunPhysics = false;
 
         LiftCurve.Reset();
@@ -129,7 +138,8 @@ public:
         float MaxRollRate,
         float MaxYawRate,
         float RateResponse,
-        float MaxAngularAccel
+        float MaxAngularAccel,
+        ETorqueControlMethod TorqueControlMethod
     );
 };
 
@@ -319,24 +329,28 @@ protected:
     UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties")
     float DampingFactor = 0.5f;
 
+    /** Select between simple torque and rate-based torque control. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties")
+    ETorqueControlMethod TorqueControlMethod = ETorqueControlMethod::SimpleTorque;
+
     /** Maximum pitch rate in deg/sec at full input. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties", meta = (ClampMin = "0.0", UIMin = "0.0"))
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties", meta = (EditCondition = "TorqueControlMethod == ETorqueControlMethod::AdvancedTorque", EditConditionHides, ClampMin = "0.0", UIMin = "0.0"))
     float MaxPitchRate = 120.0f;
 
     /** Maximum roll rate in deg/sec at full input. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties", meta = (ClampMin = "0.0", UIMin = "0.0"))
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties", meta = (EditCondition = "TorqueControlMethod == ETorqueControlMethod::AdvancedTorque", EditConditionHides, ClampMin = "0.0", UIMin = "0.0"))
     float MaxRollRate = 180.0f;
 
     /** Maximum yaw rate in deg/sec at full input. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties", meta = (ClampMin = "0.0", UIMin = "0.0"))
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties", meta = (EditCondition = "TorqueControlMethod == ETorqueControlMethod::AdvancedTorque", EditConditionHides, ClampMin = "0.0", UIMin = "0.0"))
     float MaxYawRate = 90.0f;
 
     /** How quickly the controller reaches the desired angular rate. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties", meta = (ClampMin = "0.0", UIMin = "0.0"))
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties", meta = (EditCondition = "TorqueControlMethod == ETorqueControlMethod::AdvancedTorque", EditConditionHides, ClampMin = "0.0", UIMin = "0.0"))
     float RateResponse = 6.0f;
 
     /** Clamp on angular acceleration (deg/sec^2) for arcade stability. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties", meta = (ClampMin = "0.0", UIMin = "0.0"))
+    UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Mesh|Torque Properties", meta = (EditCondition = "TorqueControlMethod == ETorqueControlMethod::AdvancedTorque", EditConditionHides, ClampMin = "0.0", UIMin = "0.0"))
     float MaxAngularAccel = 720.0f;
 
     /** Enable rotation scaling based on speed/altitude/throttle. */
@@ -480,7 +494,6 @@ protected:
     UPROPERTY(Replicated, BlueprintReadWrite, Category = "Animation", Transient)
     FJetAnimData JetAnimData;
 };
-
 
     /** Cached transform used for destruction/respawn logic. */
     UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Destruction")
