@@ -360,8 +360,8 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         const float TurnRateRad = FVector2D(LocalAngularVel.Y, LocalAngularVel.Z).Size();
         const float CentripetalAccel = Speed * TurnRateRad;
         const float TargetG = 1.0f + (CentripetalAccel / 980.0f);
-        SmoothedGForce = FMath::FInterpTo(SmoothedGForce, TargetG, DeltaTime, 6.0f);
-        AsyncOutput.AppliedGForce = FMath::Clamp(SmoothedGForce, 0.0f, 12.0f);
+        //SmoothedGForce = FMath::FInterpTo(SmoothedGForce, TargetG, DeltaTime, 6.0f);
+        AsyncOutput.AppliedGForce = FMath::Clamp(TargetG, 0.0f, 12.0f);
     }
     PreviousVelocity = JetVelocity;
 
@@ -414,13 +414,6 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         float ThrustVal = CalculateThrust_Internal(AsyncInput->ThrustPower, Mass);
         FVector ThrustForce = JetForwardVector * ThrustVal * ThrottleInput;
 
-        /*
-        if (!ThrustForce.ContainsNaN())
-        {
-            RigidParticle->AddForce(Chaos::FVec3(ThrustForce));
-        }
-        */
-
         if (ThrustForce.SizeSquared() > UE_SMALL_NUMBER && !ThrustForce.ContainsNaN())
         {
             RigidParticle->AddForce(ThrustForce, true);
@@ -435,18 +428,6 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         AsyncOutput.AppliedLift = LiftForceResult;
 
         FVector LiftForce = JetUpVector * LiftForceResult;
-
-        /*
-        if (!LiftForce.ContainsNaN())
-        {
-            RigidParticle->AddForce(Chaos::FVec3(LiftForce));
-        }
-
-        if (LiftForce.SizeSquared() > UE_SMALL_NUMBER && !LiftForce.ContainsNaN())
-        {
-            RigidParticle->AddForce(LiftForce, true);
-        }
-        */
 
         // C. DRAG (V^2 Air Resistance)
         float BaseDrag = FMath::Lerp(AsyncInput->MinDragCoefficient, AsyncInput->MaxDragCoefficient, ThrottleInput);
@@ -464,12 +445,7 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
 
         float SpeedScaled = Speed * 0.01f;
         FVector DragForce = JetVelocity * -1.0f * SpeedScaled * SmoothedDragCoeff;
-        /*
-        if (!DragForce.ContainsNaN())
-        {
-            RigidParticle->AddForce(Chaos::FVec3(DragForce));
-        }
-        */
+
         if (DragForce.SizeSquared() > UE_SMALL_NUMBER && !DragForce.ContainsNaN())
         {
             RigidParticle->AddForce(DragForce, true);
