@@ -334,7 +334,10 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
             AsyncInput->MaxDragCoefficient,
             AsyncInput->ThrottleInput
         );
-        SmoothedDragCoeff = BaseDrag;
+        if (!FMath::IsFinite(SmoothedDragCoeff) || SmoothedDragCoeff <= 0.0f)
+        {
+            SmoothedDragCoeff = BaseDrag;
+        }
         PreviousVelocity = RigidParticle->GetV();
     }
 
@@ -363,22 +366,25 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
     float Speed = JetVelocity.Size();
 
     // --- G-FORCE CALCULATION (ARCADE) ---
-    const FVector LocalAngularVel = JetRotation.UnrotateVector(RigidParticle->GetW());
-    const float TurnRateRad = FVector2D(LocalAngularVel.Y, LocalAngularVel.Z).Size();
-    const float CentripetalAccel = Speed * TurnRateRad;
-    const float TargetG = 1.0f + (CentripetalAccel / 980.0f);
-    if (DeltaTime > 1e-6f)
+    const bool bHasValidDt = DeltaTime > UE_SMALL_NUMBER;
+    FVector Accel = FVector::ZeroVector;
+    if (bHasValidDt)
     {
-        SmoothedGForce = FMath::FInterpTo(SmoothedGForce, TargetG, DeltaTime, 6.0f);
+        Accel = (JetVelocity - PreviousVelocity) / DeltaTime;
     }
-    else
-    {
-        SmoothedGForce = TargetG;
-    }
-    SmoothedGForce = FMath::Clamp(SmoothedGForce, 0.0f, 12.0f);
+
+    const FVector Gravity = FVector(0.0f, 0.0f, -980.0f);
+    const FVector ProperAccel = Accel - Gravity;
+    const float LoadFactor = FVector::DotProduct(ProperAccel, JetUpVector) / 980.0f;
+    const float TargetG = LoadFactor;
+    SmoothedGForce = bHasValidDt ? FMath::FInterpTo(SmoothedGForce, TargetG, DeltaTime, 6.0f) : TargetG;
+    SmoothedGForce = FMath::Clamp(SmoothedGForce, -3.0f, 12.0f);
     AsyncOutput.AppliedGForce = SmoothedGForce;
+
+    const FVector LateralProperAccel = ProperAccel - (FVector::DotProduct(ProperAccel, JetForwardVector) * JetForwardVector);
+    const float LateralProperAccelMag = LateralProperAccel.Size();
+    const float TurnRateRad = (Speed > 1.0f) ? (LateralProperAccelMag / Speed) : 0.0f;
     AsyncOutput.TurnRateDeg = FMath::RadiansToDegrees(TurnRateRad);
-    PreviousVelocity = JetVelocity;
 
 
     // --------------------------------------------------------------------------
@@ -397,19 +403,15 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         {
             FVector LocalVelocity = JetRotation.UnrotateVector(JetVelocity);
 
-            // Calculate Grip Factor
-            // Intensity 0.0  -> 0 / 10 = 0.0 Retention (Rail/Arcade)
-            // Intensity 10.0 -> 10 / 20 = 0.5 Retention (Hybrid)
-            // Intensity High -> ~1.0 Retention (Drift)
-            float SlipRetention = SideSlipIntensity / (SideSlipIntensity + 10.0f);
-            float SlipResponse = FMath::GetMappedRangeValueClamped(
+            const float NormalizedSlip = SideSlipIntensity / (SideSlipIntensity + 5.0f);
+            const float SlipResponse = FMath::GetMappedRangeValueClamped(
                 FVector2D(0.0f, 10.0f),
-                FVector2D(12.0f, 4.0f),
+                FVector2D(14.0f, 3.0f),
                 SideSlipIntensity
             );
 
-            // Apply Retention to Y component (Side) with response smoothing
-            const float TargetSide = LocalVelocity.Y * SlipRetention;
+            // Apply grip to side component (higher intensity = more drift).
+            const float TargetSide = LocalVelocity.Y * NormalizedSlip;
             LocalVelocity.Y = FMath::FInterpTo(LocalVelocity.Y, TargetSide, DeltaTime, SlipResponse);
 
             FVector CorrectedVelocity = JetRotation.RotateVector(LocalVelocity);
@@ -430,6 +432,7 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         // 2. FORCES (Thrust, Lift, Drag)
         // Now using the Corrected Velocity to ensure stability.
         // -----------------------------------------------------------------
+        PreviousVelocity = JetVelocity;
 
         // A. THRUST (Newton: F = ma)
         float ThrustVal = CalculateThrust_Internal(AsyncInput->ThrustPower, Mass);
@@ -441,10 +444,10 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         }
 
         // B. LIFT (Aerodynamics)
-        const float AOA = CalculateAOA_Internal(RawVelocity, JetForwardVector, JetUpVector);
+        const float AOA = CalculateAOA_Internal(JetVelocity, JetForwardVector, JetUpVector);
         AsyncOutput.AOA = AOA;
         const float AbsAOA = FMath::Abs(AOA);
-        if (StallAOA > 0.0f && Speed > 50.0f)
+        if (StallAOA > 0.0f && Speed > 1.0f)
         {
             AsyncOutput.bIsStalling = AbsAOA >= StallAOA;
             AsyncOutput.StallAlpha = FMath::Clamp((AbsAOA - StallAOA) / StallAOA, 0.0f, 1.0f);
@@ -458,7 +461,7 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         const float MaxLiftForce = Mass * AsyncInput->MaxLiftAcceleration * 100.0f;
         float LiftForceResult = CalculateLift_Internal(MaxLiftForce, Speed, AsyncInput->LiftMultiplier, AsyncInput->LiftCurve, AOA);
         AsyncOutput.AppliedLift = LiftForceResult;
-        const FVector LocalVelocityForSlip = JetRotation.UnrotateVector(RawVelocity);
+        const FVector LocalVelocityForSlip = JetRotation.UnrotateVector(JetVelocity);
         AsyncOutput.SlipAngleDeg = FMath::RadiansToDegrees(FMath::Atan2(LocalVelocityForSlip.Y, LocalVelocityForSlip.X));
 
         FVector LiftForce = JetUpVector * LiftForceResult;
@@ -471,15 +474,16 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         const float AirBrakeInput = FMath::Clamp(FMath::Abs(AsyncInput->AirBrakeInput), 0.0f, 1.0f);
         const float AirBrakeDrag = AirBrakeInput * AsyncInput->AirBrakeIntensity;
 
-        // Induced Drag (turning energy bleed) scaled off G-load.
-        const float EffectiveG = FMath::Max<float>(0.0f, SmoothedGForce - 1.0f);
-        const float BleedDrag = EffectiveG * AsyncInput->InducedDragMultiplier * BaseDrag;
+        // Induced Drag (turning energy bleed) scaled off turn rate to avoid random spikes.
+        const float TurnRateDeg = AsyncOutput.TurnRateDeg;
+        const float TurnRateScale = FMath::Clamp(TurnRateDeg / 90.0f, 0.0f, 2.0f);
+        const float BleedDrag = TurnRateScale * AsyncInput->InducedDragMultiplier * BaseDrag;
 
         const float TotalTargetDrag = FMath::Max<float>(0.0f, BaseDrag + AirBrakeDrag + BleedDrag);
 
         const float DragInterpSpeed = FMath::Max<float>(0.0f, AsyncInput->DragInterpolationSpeed);
         SmoothedDragCoeff = (DragInterpSpeed > 0.0f)
-            ? FMath::FInterpTo(SmoothedDragCoeff, TotalTargetDrag, DeltaTime, DragInterpSpeed)
+            ? FMath::FInterpConstantTo(SmoothedDragCoeff, TotalTargetDrag, DeltaTime, DragInterpSpeed)
             : TotalTargetDrag;
 
         const float SpeedScaled = Speed * 0.01f;
