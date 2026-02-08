@@ -205,12 +205,12 @@ void AJetMovementCore::SendDataToPhysicsThread() {
     if (auto AsyncInput = PhysicsJetAsync->GetProducerInputData_External())
     {
         // SEND PLAYER INPUT
-        AsyncInput->ThrottleInput = Throttle;
+        AsyncInput->ThrottleInput = FMath::Clamp(Throttle, 0.0f, 1.0f);
         AsyncInput->YawInput = YawInput;
         AsyncInput->RollInput = RollInput;
         AsyncInput->PitchInput = PitchInput;
         AsyncInput->DampingFactor = DampingFactor;
-        AsyncInput->AirBrakeInput = BrakeInput;
+        AsyncInput->AirBrakeInput = FMath::Clamp(FMath::Abs(BrakeInput), 0.0f, 1.0f);
 
         // SEND CONFIGURATION
         AsyncInput->ThrustPower = ThrustPower;
@@ -346,7 +346,7 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
     const bool bShouldRunPhysics = AsyncInput->ShouldRunPhysics;
 
     // Inputs
-    const float ThrottleInput = AsyncInput->ThrottleInput;
+    const float ThrottleInput = FMath::Clamp(AsyncInput->ThrottleInput, 0.0f, 1.0f);
     const float YawInput = AsyncInput->YawInput;
     const float RollInput = AsyncInput->RollInput;
     const float PitchInput = AsyncInput->PitchInput;
@@ -363,21 +363,21 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
     float Speed = JetVelocity.Size();
 
     // --- G-FORCE CALCULATION (ARCADE) ---
-    float TurnRateRad = 0.0f;
+    const FVector LocalAngularVel = JetRotation.UnrotateVector(RigidParticle->GetW());
+    const float TurnRateRad = FVector2D(LocalAngularVel.Y, LocalAngularVel.Z).Size();
+    const float CentripetalAccel = Speed * TurnRateRad;
+    const float TargetG = 1.0f + (CentripetalAccel / 980.0f);
     if (DeltaTime > 1e-6f)
     {
-        const FVector LocalAngularVel = JetRotation.UnrotateVector(RigidParticle->GetW());
-        TurnRateRad = FVector2D(LocalAngularVel.Y, LocalAngularVel.Z).Size();
-        const float CentripetalAccel = Speed * TurnRateRad;
-        const float TargetG = 1.0f + (CentripetalAccel / 980.0f);
         SmoothedGForce = FMath::FInterpTo(SmoothedGForce, TargetG, DeltaTime, 6.0f);
-        AsyncOutput.AppliedGForce = FMath::Clamp(TargetG, 0.0f, 12.0f);
-        AsyncOutput.TurnRateDeg = FMath::RadiansToDegrees(TurnRateRad);
     }
     else
     {
-        AsyncOutput.TurnRateDeg = 0.0f;
+        SmoothedGForce = TargetG;
     }
+    SmoothedGForce = FMath::Clamp(SmoothedGForce, 0.0f, 12.0f);
+    AsyncOutput.AppliedGForce = SmoothedGForce;
+    AsyncOutput.TurnRateDeg = FMath::RadiansToDegrees(TurnRateRad);
     PreviousVelocity = JetVelocity;
 
 
@@ -464,18 +464,23 @@ void FPhysicsJetAsync::OnPreSimulate_Internal()
         FVector LiftForce = JetUpVector * LiftForceResult;
 
         // C. DRAG (V^2 Air Resistance)
-        float BaseDrag = FMath::Lerp(AsyncInput->MinDragCoefficient, AsyncInput->MaxDragCoefficient, ThrottleInput);
-        BaseDrag = FMath::Max<float>(0.0f, BaseDrag);
-        const float AirBrakeDrag = FMath::Clamp(AsyncInput->AirBrakeInput, 0.0f, 1.0f) * AsyncInput->AirBrakeIntensity;
+        const float BaseDrag = FMath::Max<float>(
+            0.0f,
+            FMath::Lerp(AsyncInput->MinDragCoefficient, AsyncInput->MaxDragCoefficient, ThrottleInput)
+        );
+        const float AirBrakeInput = FMath::Clamp(FMath::Abs(AsyncInput->AirBrakeInput), 0.0f, 1.0f);
+        const float AirBrakeDrag = AirBrakeInput * AsyncInput->AirBrakeIntensity;
 
-        // Induced Drag (turning energy bleed)
-        const float EffectiveG = FMath::Max<float>(0.0f, (Speed * TurnRateRad) / 980.0f - 1.0f);
-        const float BleedDrag = EffectiveG * AsyncInput->InducedDragMultiplier;
+        // Induced Drag (turning energy bleed) scaled off G-load.
+        const float EffectiveG = FMath::Max<float>(0.0f, SmoothedGForce - 1.0f);
+        const float BleedDrag = EffectiveG * AsyncInput->InducedDragMultiplier * BaseDrag;
 
         const float TotalTargetDrag = FMath::Max<float>(0.0f, BaseDrag + AirBrakeDrag + BleedDrag);
 
         const float DragInterpSpeed = FMath::Max<float>(0.0f, AsyncInput->DragInterpolationSpeed);
-        SmoothedDragCoeff = FMath::FInterpConstantTo(SmoothedDragCoeff, TotalTargetDrag, DeltaTime, DragInterpSpeed);
+        SmoothedDragCoeff = (DragInterpSpeed > 0.0f)
+            ? FMath::FInterpTo(SmoothedDragCoeff, TotalTargetDrag, DeltaTime, DragInterpSpeed)
+            : TotalTargetDrag;
 
         const float SpeedScaled = Speed * 0.01f;
         FVector DragForce = JetVelocity * -1.0f * SpeedScaled * SmoothedDragCoeff;
