@@ -1,18 +1,34 @@
-// Copyright Epic Games, Inc. All Rights Reserved.
+// -----------------------------------------------------
+// Copyright   (c) 2025 AldertLake. All Rights Reserved.
+// GitHub:     https://github.com/AldertLake/
+// Discord:    https://discord.gg/QpPPfh6WVn
+// -----------------------------------------------------
 
 #include "AircraftFlightRuntime.h"
+#include "Controls/AircraftControlLawLifetime.h"
+#include "Controls/AircraftControlLawAudit.h"
+#include "UObject/CoreRedirects.h"
 
 #define LOCTEXT_NAMESPACE "FAircraftFlightRuntimeModule"
 
 void FAircraftFlightRuntimeModule::StartupModule()
 {
-	// This code will execute after your module is loaded into memory; the exact timing is specified in the .uplugin file per-module
+    // Preserve saved authoring references without retaining obsolete reflected APIs.
+    const FCoreRedirect ProfileRedirects[] = {
+        {ECoreRedirectFlags::Type_Class, TEXT("/Script/AircraftFlightRuntime.AircraftControlLawAsset"), TEXT("/Script/AircraftFlightRuntime.AircraftControlLawProfile")},
+        {ECoreRedirectFlags::Type_Property, TEXT("/Script/AircraftFlightRuntime.AircraftControlLawEntry.Asset"), TEXT("/Script/AircraftFlightRuntime.AircraftControlLawEntry.Profile")},
+        {ECoreRedirectFlags::Type_Property, TEXT("/Script/AircraftFlightRuntime.AircraftControlLawEntry.InlineLaw"), TEXT("/Script/AircraftFlightRuntime.AircraftControlLawEntry.ControlLaw")}
+    };
+    FCoreRedirects::AddRedirectList(ProfileRedirects, TEXT("AircraftFlightControlLawProfile"));
+#if WITH_DEV_AUTOMATION_TESTS
+    InstallAircraftControlLawAllocationAudit_GameThread();
+#endif
+    StartAircraftControlLawRetirement_GameThread();
 }
 
 void FAircraftFlightRuntimeModule::ShutdownModule()
 {
-	// This function may be called during shutdown to clean up your module.  For modules that support dynamic reloading,
-	// we call this function before unloading the module.
+    StopAircraftControlLawRetirement_GameThread();
 }
 
 #undef LOCTEXT_NAMESPACE

@@ -1,4 +1,8 @@
-// Some copyright should be here... will add it later..
+// -----------------------------------------------------
+// Copyright   (c) 2025 AldertLake. All Rights Reserved.
+// GitHub:     https://github.com/AldertLake/
+// Discord:    https://discord.gg/QpPPfh6WVn
+// -----------------------------------------------------
 
 using UnrealBuildTool;
 
@@ -9,13 +13,10 @@ public class AircraftFlightRuntime : ModuleRules
     {
         PCHUsage = ModuleRules.PCHUsageMode.UseExplicitOrSharedPCHs;
 
-        //PublicIncludePaths.AddRange(new string[] { });
-        //PrivateIncludePaths.AddRange(new string[] { });
 
-        PublicDependencyModuleNames.AddRange(new string[] { "Core", "AnimGraphRuntime", "PhysicsCore" });
-        PrivateDependencyModuleNames.AddRange(new string[] { "CoreUObject", "Engine", "Slate", "SlateCore" });
-        //DynamicallyLoadedModuleNames.AddRange(new string[] { });
-        PublicDependencyModuleNames.AddRange(new string[] { "Chaos", "ChaosCore", "ChaosVehicles", "ChaosVehiclesCore" });
-        PrivateDependencyModuleNames.AddRange(new string[] { "ChaosVehicles" });
+        PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "AnimGraphRuntime", "PhysicsCore" });
+        PrivateDependencyModuleNames.AddRange(new string[] { "NetCore", "Slate", "SlateCore" });
+        // Solver implementation is private; gameplay headers expose authoring/results only.
+        PrivateDependencyModuleNames.AddRange(new string[] { "Chaos", "ChaosCore", "ChaosVehicles", "ChaosVehiclesCore" });
     }
 }

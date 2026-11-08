@@ -1,0 +1,714 @@
+// -----------------------------------------------------
+// Copyright   (c) 2025 AldertLake. All Rights Reserved.
+// GitHub:     https://github.com/AldertLake/
+// Discord:    https://discord.gg/QpPPfh6WVn
+// -----------------------------------------------------
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "Common/AircraftDataTypes.h"
+#include "Configuration/FlightConfiguration.h"
+#include "UObject/ObjectMacros.h"
+#include "Animation/AnimationConfiguration.h"
+#include "LandingGear/AircraftGearSystem.h"
+#include "Diagnostics/AircraftDiagnosticTypes.h"
+#include "Diagnostics/AircraftTelemetry.h"
+#include "Controls/AircraftControlLawStatus.h"
+
+
+
+#include "AircraftComponent.generated.h"
+
+struct FAircraftPreparedControlLaws;
+struct FAircraftControlLawRuntime;
+struct FAircraftControlLawCommandState;
+struct FAircraftControlLawRecreationState;
+class UAircraftAnimationInstance;
+class UCanvas;
+class FDebugDisplayInfo;
+struct FPropertyChangedEvent;
+
+
+/** Complete consolidated aircraft systems output structure. Replicated to clients. */
+USTRUCT(BlueprintType)
+struct FAircraftSystemsOutput
+{
+    GENERATED_BODY()
+
+    void Reset()
+    {
+        FlightAeroOutput = FFlightAeroOutput{};
+        GearWheelsOutput.Reset();EngineOutputs.Reset();SurfaceOutputs.Reset();AeroDeviceOutputs.Reset();StationDiagnostics.Reset();SurfaceQueryDiagnostics={};ControlSystemOutput={};ControlLawStatus={};MassBalanceOutput={};DamageOutput={};OverspeedOutput={};NumericalFault=EAircraftNumericalFault::None;
+        SimulationEpoch=SimulationStep=AppliedConfigurationRevision=0;PublishedFieldMask=0;SimulationTimeSeconds=OutputAgeSeconds=0;
+    }
+
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft Safety") FAircraftOverspeedOutput OverspeedOutput;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft Safety") EAircraftNumericalFault NumericalFault=EAircraftNumericalFault::None;
+    /** Flight aerodynamic and atmospheric telemetry output from the simulation. */
+    UPROPERTY(BlueprintReadOnly, Category = "Flight Aero Output", meta = (DisplayName = "Flight Aero Output"))
+    FFlightAeroOutput FlightAeroOutput;
+
+    /** Prepared wheel transforms and scalar telemetry for built-in or custom Animation Blueprints. */
+    UPROPERTY(BlueprintReadOnly, Category = "Gear Wheels Output", meta = (DisplayName = "Gear Wheels Output"))
+    TArray<FGearWheelOutput> GearWheelsOutput;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft Telemetry") TArray<FAircraftEngineOutput> EngineOutputs;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft Telemetry") TArray<FAircraftSurfaceOutput> SurfaceOutputs;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft Telemetry") TArray<FAircraftAeroDeviceOutput> AeroDeviceOutputs;
+    /** Detailed local-only station records, filled only for opt-in diagnostic publications. */
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft Diagnostics") TArray<FAircraftStationOutput> StationDiagnostics;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft Diagnostics") FAircraftSurfaceQueryDiagnostics SurfaceQueryDiagnostics;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft Telemetry") FAircraftControlSystemOutput ControlSystemOutput;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") FAircraftControlLawStatus ControlLawStatus;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft Telemetry") FAircraftMassBalanceOutput MassBalanceOutput;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft Damage") FAircraftDamageOutput DamageOutput;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft Telemetry") int64 SimulationEpoch = 0;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft Telemetry") int64 SimulationStep = 0;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft Telemetry") int64 AppliedConfigurationRevision = 0;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft Telemetry") int32 PublishedFieldMask = 0;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft Telemetry") double SimulationTimeSeconds = 0;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft Telemetry") float OutputAgeSeconds = 0;
+
+    /** Bounded cockpit/visual replication. Local diagnostic-only state is intentionally excluded. */
+    bool NetSerialize(FArchive& Ar, UPackageMap* Map, bool& bOutSuccess);
+
+};
+
+template<> struct TStructOpsTypeTraits<FAircraftSystemsOutput> : TStructOpsTypeTraitsBase2<FAircraftSystemsOutput>
+{
+    enum { WithNetSerializer = true };
+};
+
+class FAircraftPhysicsAsync;
+struct FAircraftRootBodyPolicy;
+struct FAircraftPhysicsConfig;
+struct FAircraftDamageLedger;
+struct FAircraftFuelLedger;
+struct FAircraftTrimLedger;
+enum class EAircraftFuelOperation : uint8;
+struct FAircraftGearConstraintStorage;
+
+UCLASS()
+class AIRCRAFTFLIGHTRUNTIME_API UAircraftComponent : public UActorComponent
+{
+    GENERATED_BODY()
+
+public:
+
+    /** Authority-owned weather offset, added to authored mean wind before spatial shear. Invalid values are rejected. */
+    UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Aircraft|Atmosphere")
+    bool SetEnvironmentWindOffsetWorldMps(FVector WindOffsetWorldMps);
+    UFUNCTION(BlueprintPure, Category="Aircraft|Atmosphere")
+    FVector GetEnvironmentWindOffsetWorldMps() const { return EnvironmentWindOffsetWorldMps; }
+
+    UAircraftComponent();
+    UAircraftComponent(FVTableHelper& Helper);
+    virtual ~UAircraftComponent() override;
+
+    /** Authority-only incremental normalized damage. Powertrain, fuel, station, and gear consumers are physical;
+     * control-surface damage remains gated until the actuator/control-law stage. */
+    UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Aircraft Damage")
+    EAircraftDamageReportResult ReportDamageAtBone(FName HitBoneName, float DamageAmount);
+
+    /** Explicit authoritative reset. Recreates the callback under a new epoch and restores visual state. */
+    UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Aircraft Damage")
+    bool ResetAircraftDamage();
+    /** Recreate flight simulation after a latched numerical fault, retaining fuel and damage. */
+    UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Aircraft Safety")
+    bool RecoverFlightSimulation();
+
+    /** Run and calculate physics directly inside the physics thread for highest accuracy and performance. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aircraft Physics Settings", meta = (DisplayName = "Enable Async Physics Thread", EditCondition = "false", DisplayPriority = "0"))
+	bool bEnablePhysicsThread = true; //It's always true & irelevant & unused, but I keep it here for future use.
+
+    /** Main aircraft flight configuration asset. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Flight Configuration Asset", meta = (DisplayName = "Flight Configuration Asset", DisplayPriority = "1"))
+    TObjectPtr<UFixedWingFlightConfig> FlightConfiguration;
+
+    UPROPERTY(Replicated, Transient)
+    FAircraftAnimRate AnimationRates;
+
+    /** Raw aircraft intent latched by authoritative setters and dispatched to physics. */
+    UPROPERTY(Replicated, BlueprintReadOnly, Category = "Aircraft Input")
+    FAircraftInput RawAircraftInput;
+
+    /** Latest accepted physics-reported controls, including achieved surface travel and processed ground commands. */
+    UPROPERTY(Replicated, BlueprintReadOnly, Category = "Aircraft Input")
+    FAircraftInput ResultAircraftInput;
+
+    /** Authoritative aircraft systems telemetry and gear wheel output. Replicated to clients. */
+    UPROPERTY(ReplicatedUsing=OnRep_AircraftSystemsOutput, BlueprintReadOnly, Category = "Flight Output", meta = (DisplayName = "Aircraft Systems Output"))
+    FAircraftSystemsOutput AircraftSystemsOutput;
+
+
+
+
+    /** Physics-thread filtering for steering and left/right hydraulic brake commands. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Vehicle Ground Mechanics", meta = (DisplayName = "Aircraft Gear Control", DisplayPriority = "6"))
+    FGearControlSettings GearControlSettings;
+
+
+    // ── LANDING GEAR SYSTEM ──────────────────────────────────────────────
+
+    /** Master enable for the landing gear wheel simulation system.
+     *  When false, JetFlight applies no wheel traces, suspension, friction, steering, or braking forces. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Landing Gear System", meta = (DisplayName = "Enable Gear System", DisplayPriority = "5"))
+    bool bEnableGearSystem = false;
+
+    /** Wheel setup array — maps wheel config to skeleton bones. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Landing Gear System", meta = (EditCondition = "bEnableGearSystem", DisplayName = "Wheel Configuration Setup"))
+    TArray<FAircraftWheelSetup> GearWheelSetups;
+
+    /** Explicit anti-roll links resolved from wheel bone names during gear initialization. Invalid links are skipped with diagnostics; unpaired wheels remain fully supported. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Landing Gear System", meta = (EditCondition = "bEnableGearSystem", DisplayName = "Anti-Roll Pairs"))
+    TArray<FAircraftAntiRollPair> GearAntiRollPairs;
+
+    /** Collision response for wheel suspension traces. */
+    UPROPERTY(EditDefaultsOnly, Category = "Landing Gear System", meta = (EditCondition = "bEnableGearSystem", DisplayName = "Wheel Trace Responses"))
+    FCollisionResponseContainer GearTraceCollisionResponses;
+
+
+
+    /** Enable built-in jet animation logic for this aircraft. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation Integration", meta = (DisplayName = "Enable Aircraft Animation", EditCondition = "bSendAnimationRatesToInstance", DisplayPriority = "8"))
+    bool bEnableAircraftAnimation = false;
+
+    /** Animation configuration asset used by the jet animation system. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation Integration", meta = (DisplayName = "Animation Configuration", EditCondition = "bSendAnimationRatesToInstance && bEnableAircraftAnimation", DisplayPriority = "9"))
+    TObjectPtr<UAircraftAnimConfig> AnimationConfiguration = nullptr;
+
+
+
+
+
+
+
+protected:
+
+    virtual void OnRegister() override;
+    virtual bool ShouldCreatePhysicsState() const override;
+    bool CanCreateGearSystem() const;
+    virtual void TickComponent(float DeltaTime, enum ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+    virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+    virtual void PreReplication(IRepChangedPropertyTracker& ChangedPropertyTracker) override;
+
+private:
+    UPROPERTY(Transient) FVector EnvironmentWindOffsetWorldMps=FVector::ZeroVector;
+
+    // Opaque GT-owned constraint storage; callback owns only its simulation state.
+    TUniquePtr<FAircraftGearConstraintStorage> GearConstraints;
+    TUniquePtr<FAircraftRootBodyPolicy> RootBodyPolicy;
+#if WITH_DEV_AUTOMATION_TESTS
+    friend class FAircraftSleepPolicyLifecycleTest;
+    bool bRejectCallbackRegistrationForTest=false;
+#endif
+
+    friend class FAircraftGearAnimationOutputTest;
+#if WITH_DEV_AUTOMATION_TESTS
+    friend class FAircraftGearAnimationMetadataTest;
+#endif
+    friend class FAircraftDiagnosticModelTest;
+    friend class FAircraftLifecycleSolverTest;
+    friend class FAircraftInputSpawnTest;
+    friend class FAircraftEngineBroadcastTest;
+    friend class FAircraftEngineBroadcastStartupTest;
+    friend class FAircraftAirbrakeAnimationTest;
+    friend class FAircraftAirbrakeCallbackTest;
+    friend class FAircraftAugmentationDetentTest;
+    friend class FAircraftDeviceCallbackLoadsTest;
+    friend class FAircraftFlapAnimationTest;
+    friend class FAircraftFlapCallbackTest;
+    friend class FAircraftFuelRecreationTest;
+    friend class FAircraftGroundControlInputTest;
+    friend class FAircraftInputAPITest;
+    friend class FAircraftSolverWorkloadTest;
+    friend class FAircraftFuelAPITest;
+    friend class FAircraftLifecycleMeshTest;
+    friend class FAircraftAuthorityOwnershipTest;
+    friend class FAircraftSurfaceDamageReportTest;
+    friend class FAircraftTelemetryNetworkTest;
+    friend class FAircraftUnassignedDefaultTest;
+    friend class FAircraftExplicitConfigurationTest;
+    friend class FAircraftNamedLawComponentTest;
+    friend class FAircraftBuiltInCheckpointComponentTest;
+    friend class FAircraftNativeLawLifetimeTest;
+    friend class FAircraftNamedLawNetworkTest;
+    friend class UAircraftAIController;
+    friend struct FAircraftAITestAccess;
+
+    virtual void OnCreatePhysicsState() override;
+    virtual void OnDestroyPhysicsState() override;
+
+    void SendDataToPhysicsThread();
+    void ReceiveDataFromPhysicsThread();
+    void InitializeGearWheelsOutput();
+    TArray<FGearWheelOutput> CalculateGearWheelsOutput();
+    void ClearGearWheelsOutput();
+    UFUNCTION() void OnRep_AircraftSystemsOutput();
+
+    // Cached mesh pointer to avoid repeated casting every frame.
+    mutable TWeakObjectPtr<USkeletalMeshComponent> CachedMesh = nullptr;
+
+    // Refference to the active physics thread required for simulation.
+    FAircraftPhysicsAsync* AircraftPhysicsAsync = nullptr;
+    TSharedPtr<FAircraftPhysicsConfig> CachedPhysicsConfiguration;
+    TSharedPtr<FAircraftPreparedControlLaws> CachedControlLaws;
+    TSharedPtr<FAircraftControlLawRuntime> ControlLawRuntime;
+    int64 LocalControlLawRequestSequence=0;
+    TSharedPtr<FAircraftControlLawCommandState> ControlLawCommands;
+    TSharedPtr<FAircraftControlLawRecreationState> ControlLawRecreation;
+    bool EnsureControlLawConfiguration_GameThread();
+    int32 ResolveControlLawEntry_GameThread(FName EntryName) const;
+    bool SetControlLawScalarForEntry_GameThread(FName EntryName,FName Channel,double Value);
+    bool SetControlLawSwitchForEntry_GameThread(FName EntryName,FName Channel,bool Value);
+    void ApplyControlLawPublication_GameThread(const FAircraftControlLawPublication& Publication,const FAircraftInput& AcceptedInput);
+    void RebindControlLawIntent_GameThread(const FAircraftPreparedControlLaws& Candidate);
+    void RejectControlLawOperation_GameThread();
+    void InitializeNewEngineControls_GameThread(const FAircraftPhysicsConfig& Config);
+    uint8 InitializedEngineControlCount = 0;
+    bool EnginePowerStateCommanded[AircraftInputLimits::MaxEngines]{};
+    bool EngineThrottleCommanded[AircraftInputLimits::MaxEngines]{};
+    TSharedPtr<FAircraftDamageLedger> DamageLedger;
+    TSharedPtr<FAircraftFuelLedger> FuelLedger;
+    TSharedPtr<FAircraftTrimLedger> TrimLedger;
+    FTrimCommandInput LastSubmittedTrim;
+    FTrimCommandInput PendingTrimAnalog;
+    bool PendingTrimAnalogAxes[3]{};
+    int32 LastObservedTrimRejection=0;
+    void FlushTrimAnalog_GameThread();
+    bool SubmitTrimCommand(EAircraftTrimAxis Axis,EAircraftTrimOperation Operation,float Value);
+    UFUNCTION(Server, Reliable) void Server_SubmitTrimCommand(EAircraftTrimAxis Axis,EAircraftTrimOperation Operation,float Value);
+    void CaptureFuelCheckpoint_GameThread();
+    bool QueueFuelOperation_GameThread(EAircraftFuelOperation Operation,int32 Index,float Value);
+    bool IsConfiguredFuelTank_GameThread(int32 Index) const;
+    uint64 ConfigurationRevision=0, AcknowledgedConfigurationRevision=0, SimulationEpoch=0, InputSequence=0, LastOutputStep=0;
+    double LastOutputReceiveWorldSeconds=0;
+    double LastNetworkPublicationWorldSeconds=-1.0;
+    int64 LastNetworkLossTransitionSequence=-1;
+    int64 LastNetworkLawTransitionSequence=-1,LastNetworkLawRequestSequence=-1;
+    EAircraftControlLawFault LastNetworkLawFault=EAircraftControlLawFault::None;
+    EAircraftControlLawFault LastNetworkLawRejection=EAircraftControlLawFault::None;
+    int64 LastClientObservedOutputStep=-1;
+
+    // Refference to aircraft animation instance
+    UPROPERTY() TObjectPtr<UAircraftAnimationInstance> AircraftAnimInstance = nullptr;
+
+    // Gear system output — received from physics thread
+    FGearResultOutput GearInternalOutput;
+
+    // Normalized once from the authored setup; reused by every fresh output snapshot.
+    TArray<FVector> GearAnimationSuspensionAxes;
+
+    /** Authority-owned signal supplied by a custom support/gear implementation. */
+    bool bExternalGroundContact = false;
+
+#if !UE_BUILD_SHIPPING
+    /** Accumulated game-thread time since the last periodic diagnostic snapshot. */
+    float DiagnosticSnapshotElapsedSeconds = 0.0f;
+
+    void UpdateDiagnosticSnapshotLogging(float DeltaTime);
+#endif
+
+public:
+#if !UE_BUILD_SHIPPING
+    /** Builds a shared non-rendering diagnostic telemetry snapshot model. */
+    FAircraftDiagnosticModel BuildDiagnosticModel() const;
+
+    /** Builds formatted diagnostic snapshot string for logging or debug dump. */
+    FString BuildDiagnosticSnapshot() const;
+#endif
+    /** Returns true if the gear system is enabled and has wheel setups. */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Gear System")
+    bool IsGearSystemEnabled() const { return bEnableGearSystem && GearWheelSetups.Num() > 0; }
+
+    /** Returns the current gear system output (from physics thread). */
+    const FGearResultOutput& GetGearOutput() const { return GearInternalOutput; }
+
+    /** Returns the configured wheel setups. */
+    const TArray<FAircraftWheelSetup>& GetGearWheelSetups() const { return GearWheelSetups; }
+
+    /** Supplies ground support from a custom raycast/gear system when JetFlight gear is disabled. Authority only. */
+    UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Jet Flight Plugin|State")
+    void SetExternalGroundContact(bool bInGroundContact);
+
+
+
+
+
+
+
+public:
+    UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Jet Flight Plugin|Mesh")
+    USkeletalMeshComponent* GetMesh() const;
+    virtual USkeletalMeshComponent* GetMesh_Implementation() const;
+
+    /** Sets the target mesh component directly. */
+    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Mesh")
+    void SetMesh(USkeletalMeshComponent* InMesh)
+    {
+        CachedMesh = InMesh;
+        if (InMesh)
+        {
+            InMesh->bLocalSpaceKinematics = true;
+        }
+    }
+
+
+
+
+
+
+protected:
+
+
+    /** Sets the active flight configuration asset and syncs the resolved config to the physics thread. */
+    UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|State")
+    void SetFlightConfiguration(UFixedWingFlightConfig* NewConfiguration);
+
+
+
+
+    bool RebuildPhysicsConfiguration_GameThread(FText& OutError);
+public:
+    /** Raw flight commands before physics processing. */
+    UFUNCTION(BlueprintPure, Category="Aircraft Input", meta=(DisplayName="Get Flight Control Input"))
+    const FFlightControlInput& GetFlightControlInput() const { return RawAircraftInput.FlightControlInput; }
+
+    /** Copies all eight raw engine command slots, including pending commands before configuration.
+     * RawAircraftInput.EnginesNumber identifies installed engines. Game-thread access; allocates the returned array. */
+    UFUNCTION(BlueprintPure, Category="Aircraft Input", meta=(DisplayName="Get Engine Command Input"))
+    TArray<FEngineCommandInput> GetEngineCommandInput() const
+    {
+        TArray<FEngineCommandInput> Commands;
+        Commands.Append(RawAircraftInput.EngineCommandInput, UE_ARRAY_COUNT(RawAircraftInput.EngineCommandInput));
+        return Commands;
+    }
+
+    /** Raw held fuel switch state before physics processing. */
+    UFUNCTION(BlueprintPure, Category="Aircraft Input", meta=(DisplayName="Get Fuel Command Input"))
+    const FFuelCommandInput& GetFuelCommandInput() const { return RawAircraftInput.FuelCommandInput; }
+
+    /** Raw steering, brakes, parking brake and gear retraction before physics processing. */
+    UFUNCTION(BlueprintPure, Category="Aircraft Input", meta=(DisplayName="Get Ground Control Input"))
+    const FGroundControlInput& GetGroundControlInput() const { return RawAircraftInput.GroundControlInput; }
+
+    /** Engine telemetry in authored Engines array order; detached entries retain their index. */
+    UFUNCTION(BlueprintPure, Category="Aircraft Telemetry")
+    const TArray<FAircraftEngineOutput>& GetEngineOutputs() const { return AircraftSystemsOutput.EngineOutputs; }
+    /** Reads one published engine by array index; invalid indices return false and clear OutEngine. */
+    UFUNCTION(BlueprintPure, Category="Aircraft Telemetry")
+    bool GetEngineOutput(int32 EngineIndex, FAircraftEngineOutput& OutEngine) const;
+protected:
+    UFUNCTION(BlueprintPure, Category="Aircraft Telemetry")
+    const TArray<FAircraftSurfaceOutput>& GetSurfaceOutputs() const { return AircraftSystemsOutput.SurfaceOutputs; }
+    UFUNCTION(BlueprintPure, Category="Aircraft Telemetry")
+    const TArray<FAircraftAeroDeviceOutput>& GetAeroDeviceOutputs() const { return AircraftSystemsOutput.AeroDeviceOutputs; }
+    UFUNCTION(BlueprintPure, Category="Aircraft Telemetry")
+    const FAircraftMassBalanceOutput& GetMassBalanceOutput() const { return AircraftSystemsOutput.MassBalanceOutput; }
+
+
+
+    /** Returns the aircraft flight configuration asset. */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    UFixedWingFlightConfig* GetFlightConfiguration() const { return FlightConfiguration; }
+
+
+public:
+    /** Returns the flight aerodynamic telemetry output structure. */
+    UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|Flight Output", meta = (DisplayName = "Get Flight Aerodynamic Output"))
+    const FFlightAeroOutput& GetFlightAeroOutput() const { return AircraftSystemsOutput.FlightAeroOutput; }
+
+public:
+
+    /**
+     * Applies to Turbofan, Turbojet, Turboprop and PistonProp engines.
+     * Signed power lever [-1,1]: zero is idle; negative values request reverse only on configured reverse-capable hardware, subject to interlocks.
+     * Index selects one engine slot, or -2 for all installed engines; -1 is invalid. Broadcast requires a validated configuration.
+     */
+    UFUNCTION(BlueprintCallable, Category="Flight Control|Engines")
+    void SetThrottleInput(float Throttle, int32 Index);
+
+    /**
+     * Applies to Turbofan and Turbojet engines with bHasAfterburner enabled; Turboprop and PistonProp engines ignore this demand.
+     * Continuous reheat demand [0,1], subject to throttle, core-speed, fuel, nozzle and reverse interlocks.
+     * Index selects one engine slot, or -2 for all installed engines; -1 is invalid. Broadcast requires a validated configuration.
+     */
+    UFUNCTION(BlueprintCallable, Category="Flight Control|Engines")
+    void SetEngineAfterburner(float Afterburner, int32 Index);
+
+    /**
+     * Applies to Turbofan, Turbojet, Turboprop and PistonProp engines.
+     * Independently commands the starter, ignition and fuel cutoff; physical startup and starter-disengagement interlocks still apply.
+     * Index selects one engine slot, or -2 for all installed engines; -1 is invalid. Broadcast requires a validated configuration.
+     */
+    UFUNCTION(BlueprintCallable, Category="Flight Control|Engines")
+    void SetEnginePowerState(bool bStarter, bool bIgnition, bool bCutoff, int32 Index);
+
+    /**
+     * Applies to any engine type (Turbofan, Turbojet, Turboprop or PistonProp) with nonzero mounted vector limits.
+     * Mount-local pitch/yaw requests [-1,1] scale by MaximumVectorPitchRadians/MaximumVectorYawRadians; zero limits give no deflection.
+     * Arcade body-forward thrust alignment bypasses vectoring. Index selects one engine slot, or -2 for all installed engines; -1 is invalid. Broadcast requires a validated configuration.
+     */
+    UFUNCTION(BlueprintCallable, Category="Flight Control|Engines")
+    void SetThrustVector(float Pitch, float Yaw, int32 Index);
+
+    /**
+     * Applies only to PistonProp engines; Turbofan, Turbojet and Turboprop engines ignore mixture.
+     * Mixture lever [0,1]; zero cuts combustion.
+     * Index selects one engine slot, or -2 for all installed engines; -1 is invalid. Broadcast requires a validated configuration.
+     */
+    UFUNCTION(BlueprintCallable, Category="Flight Control|Engines")
+    void SetEngineMixture(float Mixture, int32 Index);
+
+    /**
+     * Applies to Turboprop and PistonProp engines; Turbofan and Turbojet engines ignore propeller commands.
+     * Sets RPM [0,1] of rated RPM, manual pitch [-1,1] across forward stops, and feather together.
+     * The configured governor/manual/fixed-pitch mode selects the applicable lever; feather takes priority over reverse and normal pitch control.
+     * Index selects one engine slot, or -2 for all installed engines; -1 is invalid. Broadcast requires a validated configuration.
+     */
+    UFUNCTION(BlueprintCallable, Category="Flight Control|Engines")
+    void SetPropellerControl(int32 Index, float TargetRPM, float ManualPitch, bool bFeather = false);
+
+    /**
+     * Applies to Turboprop and PistonProp engines with a constant-speed governor (ConstantSpeed or bConstantSpeedPropeller).
+     * Governor demand [0,1] of rated RPM; manual/fixed-pitch propellers without a governor and jet engines ignore it.
+     * Leaves manual pitch and feather unchanged. Index selects one engine slot, or -2 for all installed engines; -1 is invalid. Broadcast requires a validated configuration.
+     */
+    UFUNCTION(BlueprintCallable, Category="Flight Control|Engines")
+    void SetPropellerRPM(float TargetRPM, int32 Index);
+
+    /**
+     * Applies to Turboprop and PistonProp engines in ManualVariable mode with the constant-speed governor disabled.
+     * Manual pitch [-1,1] maps across authored forward stops; constant-speed/fixed-pitch propellers and jet engines ignore it.
+     * Leaves RPM and feather unchanged. Index selects one engine slot, or -2 for all installed engines; -1 is invalid. Broadcast requires a validated configuration.
+     */
+    UFUNCTION(BlueprintCallable, Category="Flight Control|Engines")
+    void SetPropellerPitch(float ManualPitch, int32 Index);
+
+    /**
+     * Applies to Turboprop and PistonProp engines using their authored feather pitch and pitch slew; Turbofan and Turbojet engines ignore it.
+     * Feather takes priority over reverse and normal governor/manual pitch control; leaves RPM and manual pitch requests unchanged.
+     * Index selects one engine slot, or -2 for all installed engines; -1 is invalid. Broadcast requires a validated configuration.
+     */
+    UFUNCTION(BlueprintCallable, Category="Flight Control|Engines")
+    void SetPropellerFeather(bool bFeather, int32 Index);
+
+    /** Enables or disables one authored fuel-transfer edge (0..31). */
+    /** Sets attached-tank fuel mass in kg, clamped to capacity. */
+    UFUNCTION(BlueprintCallable, Category="Aircraft|Fuel") void SetFuelTankMass(int32 Index,float Mass);
+    /** Sets every attached tank to a capacity fraction, clamped to [0,1]. */
+    UFUNCTION(BlueprintCallable, Category="Aircraft|Fuel") void RefuelAllTanks(float Level=1.0f);
+    /** Removes this slot's fuel and attachment; hardware and mesh changes are separate. */
+    UFUNCTION(BlueprintCallable, Category="Aircraft|Fuel") void JettisonFuelTank(int32 Index);
+    /** Attaches an absent tank empty. Does not repair damage or empty an attached tank. */
+    UFUNCTION(BlueprintCallable, Category="Aircraft|Fuel") void AttachFuelTank(int32 Index);
+    UFUNCTION(BlueprintCallable, Category="Aircraft|Fuel") void SetTankFeedValve(int32 TankIndex,bool bOpen);
+    UFUNCTION(BlueprintCallable, Category="Aircraft|Fuel") void SetCrossfeedValve(bool bOpen);
+    /** Controls one authored directed route; never creates plumbing. */
+    UFUNCTION(BlueprintCallable, Category="Aircraft|Fuel") void SetFuelTransfer(int32 SourceTankIndex,int32 DestTankIndex,bool bActive);
+    UFUNCTION(BlueprintCallable, Category="Aircraft|Fuel") void SetFuelDump(bool bDumping);
+
+    /** Sets pitch axis [-1.0 to 1.0]. +1 pulls the nose up. */
+    UFUNCTION(BlueprintCallable, Category = "Flight Control", meta = (DisplayName = "Set Pitch Input"))
+    void SetPitchInput(float Pitch);
+
+    UFUNCTION(BlueprintCallable, Category="Aircraft|Trim") bool SetTrimPosition(EAircraftTrimAxis Axis,float Position);
+    UFUNCTION(BlueprintCallable, Category="Aircraft|Trim") bool SetTrimRate(EAircraftTrimAxis Axis,float Rate);
+    UFUNCTION(BlueprintCallable, Category="Aircraft|Trim") bool AdjustTrim(EAircraftTrimAxis Axis,float Delta);
+    UFUNCTION(BlueprintCallable, Category="Aircraft|Trim") bool StepTrim(EAircraftTrimAxis Axis,float Direction);
+    UFUNCTION(BlueprintCallable, Category="Aircraft|Trim") bool ResetTrim(EAircraftTrimAxis Axis);
+    UFUNCTION(BlueprintCallable, Category="Aircraft|Trim") void StopAllTrimInputs();
+    UFUNCTION(BlueprintCallable, Category="Aircraft|Trim") bool SetPitchTrimInput(float Position) { return SetTrimPosition(EAircraftTrimAxis::Pitch,Position); }
+    UFUNCTION(BlueprintCallable, Category="Aircraft|Trim") bool SetRollTrimInput(float Position) { return SetTrimPosition(EAircraftTrimAxis::Roll,Position); }
+    UFUNCTION(BlueprintCallable, Category="Aircraft|Trim") bool SetRudderTrimInput(float Position) { return SetTrimPosition(EAircraftTrimAxis::Rudder,Position); }
+    UFUNCTION(BlueprintPure, Category="Aircraft|Trim") const FTrimCommandInput& GetTrimCommandInput() const { return RawAircraftInput.FlightControlInput.Trim; }
+    /** Client return means submitted; authoritative queue rejection is reported separately. */
+    UPROPERTY(Replicated, BlueprintReadOnly, Category="Aircraft|Trim") int32 TrimTransportRejectedOperations=0;
+
+
+    /** Sets roll axis [-1.0 to 1.0]. +1 drops the right wing down. */
+    UFUNCTION(BlueprintCallable, Category = "Flight Control", meta = (DisplayName = "Set Roll Input"))
+    void SetRollInput(float Roll);
+
+    /** Sets yaw axis [-1.0 to 1.0]. +1 yaws the nose to the right. */
+    UFUNCTION(BlueprintCallable, Category = "Flight Control", meta = (DisplayName = "Set Yaw Input"))
+    void SetYawInput(float Yaw);
+
+    /** Requests a prepared named entry. Client true means submitted; PT activation may reject it. */
+    UFUNCTION(BlueprintCallable, Category="Aircraft|Control Law") bool SetControlLaw(FName EntryName);
+    /** Clears the override and explicitly requests the current default, including fault recovery. */
+    UFUNCTION(BlueprintCallable, Category="Aircraft|Control Law") bool ClearControlLawOverride();
+    UFUNCTION(BlueprintPure, Category="Aircraft|Control Law") FName GetActiveControlLaw() const { return AircraftSystemsOutput.ControlLawStatus.ActiveEntry; }
+    UFUNCTION(BlueprintPure, Category="Aircraft|Control Law") const FAircraftControlLawStatus& GetControlLawStatus() const { return AircraftSystemsOutput.ControlLawStatus; }
+    /** Targets the requested entry, or the default when no override is requested. Held per entry. */
+    UFUNCTION(BlueprintCallable, Category="Aircraft|Control Law") bool SetControlLawScalar(FName Channel,double Value);
+    UFUNCTION(BlueprintCallable, Category="Aircraft|Control Law") bool SetControlLawSwitch(FName Channel,bool Value);
+    /** Authority-only rebake of the assigned aircraft and law configuration. */
+    UFUNCTION(BlueprintCallable, Category="Aircraft|Control Law") bool RebuildControlLawConfiguration(FText& OutError);
+    /** Named pilot intent; None means the default entry. Does not claim activation succeeded. */
+    UPROPERTY(Replicated, BlueprintReadOnly, Category="Aircraft|Control Law") FName RequestedControlLaw;
+    /** Authority validation failures. Activation failures are in GetControlLawStatus. */
+    UPROPERTY(Replicated, BlueprintReadOnly, Category="Aircraft|Control Law") int32 ControlLawRejectedOperations=0;
+
+    /** Sets toe-brake request [0.0 to 1.0] for the selected side (Left, Right, or Both). */
+    UFUNCTION(BlueprintCallable, Category = "Flight Control", meta = (DisplayName = "Set Wheel Brake Input"))
+    void SetWheelBrakeInput(float Brake, EGearBrakeSide Side = EGearBrakeSide::Both);
+
+    /** Sets the latched parking brake. Parking requests full pressure on both brake circuits. */
+    UFUNCTION(BlueprintCallable, Category = "Flight Control", meta = (DisplayName = "Set Parking Brake Input"))
+    void SetParkingBrakeInput(bool bEnabled);
+
+    /** Sets flap deployment [0.0 to 1.0]. 0 is retracted, 1 is fully extended. */
+    UFUNCTION(BlueprintCallable, Category = "Surfaces Control", meta = (DisplayName = "Set Flap Input"))
+    void SetFlapInput(float Flap);
+
+    /** Sets speed/air brake [0.0 to 1.0]. 0 is stowed, 1 is fully deployed. */
+    UFUNCTION(BlueprintCallable, Category = "Surfaces Control", meta = (DisplayName = "Set Air Brake Input"))
+    void SetAirBrakeInput(float AirBrake);
+
+    /** Controls landing gear. True = UP (retracted), False = DOWN (deployed). */
+    UFUNCTION(BlueprintCallable, Category = "Systems Control", meta = (DisplayName = "Set Gear Retraction"))
+    void SetGearRetraction(bool bRetracted);
+
+    /** Sets ground steering [-1.0 to 1.0]. +1 steers right. Separate from rudder. */
+    UFUNCTION(BlueprintCallable, Category = "Systems Control", meta = (DisplayName = "Set Steering Input"))
+    void SetSteeringInput(float Steering);
+
+protected:
+
+    // INPUT SERVER RPCs (INPUT IS FULLY REPLICATED)
+    UFUNCTION(Server, Unreliable) void Server_SetThrottleInput(float Throttle, int32 Index);
+    UFUNCTION(Server, Reliable) void Server_SetEngineAfterburner(float Afterburner, int32 Index);
+    UFUNCTION(Server, Reliable) void Server_SetEnginePowerState(bool bStarter, bool bIgnition, bool bCutoff, int32 Index);
+    UFUNCTION(Server, Reliable) void Server_SetThrustVector(float Pitch, float Yaw, int32 Index);
+    UFUNCTION(Server, Reliable) void Server_SetEngineMixture(float Mixture, int32 Index);
+    UFUNCTION(Server, Reliable) void Server_SetPropellerControl(int32 Index, float TargetRPM, float ManualPitch, bool bFeather);
+    UFUNCTION(Server, Reliable) void Server_SetPropellerRPM(float TargetRPM, int32 Index);
+    UFUNCTION(Server, Reliable) void Server_SetPropellerPitch(float ManualPitch, int32 Index);
+    UFUNCTION(Server, Reliable) void Server_SetPropellerFeather(bool bFeather, int32 Index);
+    UFUNCTION(Server, Reliable) void Server_SetFuelTankMass(int32 Index,float Mass);
+    UFUNCTION(Server, Reliable) void Server_RefuelAllTanks(float Level);
+    UFUNCTION(Server, Reliable) void Server_JettisonFuelTank(int32 Index);
+    UFUNCTION(Server, Reliable) void Server_AttachFuelTank(int32 Index);
+    UFUNCTION(Server, Reliable) void Server_SetTankFeedValve(int32 TankIndex,bool bOpen);
+    UFUNCTION(Server, Reliable) void Server_SetCrossfeedValve(bool bOpen);
+    UFUNCTION(Server, Reliable) void Server_SetFuelTransfer(int32 SourceTankIndex,int32 DestTankIndex,bool bActive);
+    UFUNCTION(Server, Reliable) void Server_SetFuelDump(bool bDumping);
+    UFUNCTION(Server, Unreliable) void Server_SetPitchInput(float Pitch);
+    UFUNCTION(Server, Unreliable) void Server_SetRollInput(float Roll);
+    UFUNCTION(Server, Unreliable) void Server_SetYawInput(float Yaw);
+    UFUNCTION(Server, Reliable) void Server_SetControlLaw(FName EntryName,int64 ClientSequence=0);
+    UFUNCTION(Server, Reliable) void Server_ClearControlLawOverride(int64 ClientSequence=0);
+    UFUNCTION(Client, Reliable) void Client_ConfirmControlLawIntent(FName AcceptedEntry,int64 ClientSequence);
+    UFUNCTION(Server, Reliable) void Server_SetControlLawScalar(FName EntryName,FName Channel,double Value);
+    UFUNCTION(Server, Reliable) void Server_SetControlLawSwitch(FName EntryName,FName Channel,bool Value);
+    UFUNCTION(Server, Unreliable) void Server_SetWheelBrakeInput(float Brake, EGearBrakeSide Side);
+    UFUNCTION(Server, Reliable) void Server_SetParkingBrakeInput(bool bEnabled);
+    UFUNCTION(Server, Reliable) void Server_SetFlapInput(float Flap);
+    UFUNCTION(Server, Reliable) void Server_SetAirBrakeInput(float AirBrake);
+    UFUNCTION(Server, Reliable) void Server_SetGearRetraction(bool bRetracted);
+    UFUNCTION(Server, Unreliable) void Server_SetSteeringInput(float Steering);
+
+
+public:
+    // JET LIBRARY - AIRCRAFT ANIMATION
+
+    /** Returns the aircraft animation instance. */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Animation")
+    UAircraftAnimationInstance* GetAircraftAnimationInstance() const { return AircraftAnimInstance; }
+
+    /* Return the current animation rates used in the anime instance.*/
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Animation")
+    FAircraftAnimRate GetAircraftAnimationRates() const { return AnimationRates; }
+
+    /** Returns every configured wheel result in setup/index order. */
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Gear Animation",
+        meta = (DisplayName = "Get Gear Wheels Output"))
+    const TArray<FGearWheelOutput>& GetGearWheelsOutput() const
+    {
+        return AircraftSystemsOutput.GearWheelsOutput;
+    }
+
+
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    UAircraftAnimConfig* GetAircraftAnimationConfiguration() const { return AnimationConfiguration; }
+
+    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    bool IsAircraftAnimationEnabled() const { return bEnableAircraftAnimation; }
+
+
+
+
+
+
+    /** Handles aircraft rates interpolation logic. */
+    void HandleAircraftAnimationRates(float DeltaSeconds);
+
+    /** Compatibility alias. */
+    FORCEINLINE void HandleAicraftAnimationRates(float DeltaSeconds) { HandleAircraftAnimationRates(DeltaSeconds); }
+
+    /** Prints an error message to the console. */
+    void PrintError(FString ErrorText);
+
+    /** Delegate handle for tracking skeletal mesh physics state recreations (e.g. in editor Simulate mode). */
+    FDelegateHandle MeshOnPhysicsStateChangeHandle;
+
+
+
+    /** Callback invoked when the target mesh recreates its physics state. */
+    void OnMeshPhysicsCreated();
+
+    public:
+
+
+
+    /** Enables non-shipping HUD diagnostics, detailed telemetry requests, 3D gear traces, and optional logging. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aircraft Debug", meta = (DisplayName = "Enable Debug Mode"))
+    bool bEnableDebugMode = true;
+
+    /** Shows the flight dynamics, pilot inputs, systems, and status window. UI only; does not filter logs. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aircraft Debug|Windows",
+        meta = (DisplayName = "Show Flight System Debug", EditCondition = "bEnableDebugMode"))
+    bool bShowFlightSystemDebug = true;
+
+    /** Shows the gear overview and per-wheel window. UI only; does not filter logs or 3D traces. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aircraft Debug|Windows",
+        meta = (DisplayName = "Show Gear System Debug", EditCondition = "bEnableDebugMode"))
+    bool bShowGearSystemDebug = true;
+
+    /** Shows the simulated mesh world motion and rigid-body mass window. UI only; does not filter logs. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aircraft Debug|Windows",
+        meta = (DisplayName = "Show Simulated Body Debug", EditCondition = "bEnableDebugMode"))
+    bool bShowSimulatedBodyDebug = true;
+
+    /** Shows applied controls, mass, damage, surfaces, and stations. UI only; does not filter logs. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aircraft Debug|Windows",
+        meta = (DisplayName = "Show Applied State Debug", EditCondition = "bEnableDebugMode"))
+    bool bShowAppliedStateDebug = true;
+
+    /** Shows per-engine shaft, fuel, thermal, oil, propeller, reverser and status telemetry. UI only; does not filter logs. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aircraft Debug|Windows",
+        meta = (DisplayName = "Show Engine Debug", EditCondition = "bEnableDebugMode"))
+    bool bShowEngineDebug = true;
+
+    /** Writes every diagnostic section to the Output Log, regardless of window visibility. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aircraft Debug|Logging",
+        meta = (DisplayName = "Log Diagnostic Snapshots", EditCondition = "bEnableDebugMode"))
+    bool bLogDiagnosticSnapshots = false;
+
+    /** Time between diagnostic snapshots. Logging is evaluated on the game thread, never per physics substep. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aircraft Debug|Logging",
+        meta = (DisplayName = "Diagnostic Snapshot Interval", Units = "s", ClampMin = "0.1", UIMin = "0.1",
+            EditCondition = "bEnableDebugMode && bLogDiagnosticSnapshots"))
+    float DiagnosticSnapshotInterval = 1.0f;
+
+    /** Draws 3D visual debug lines, contact points, and wheel shapes when bEnableDebugMode is true. */
+    void DrawGearDebugTraces();
+
+#if !UE_BUILD_SHIPPING
+    virtual void DisplayDebug(UCanvas* Canvas, const FDebugDisplayInfo& DebugDisplay, float& YL, float& YPos);
+#endif
+
+};

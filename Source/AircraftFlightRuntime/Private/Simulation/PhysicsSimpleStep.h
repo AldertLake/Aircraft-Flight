@@ -1,0 +1,105 @@
+// -----------------------------------------------------
+// Copyright   (c) 2025 AldertLake. All Rights Reserved.
+// GitHub:     https://github.com/AldertLake/
+// Discord:    https://discord.gg/QpPPfh6WVn
+// -----------------------------------------------------
+
+#pragma once
+#include "Simulation/AircraftPhysicsTypes.h"
+struct FAircraftSimpleStepScratch
+{
+    float sPitch{};
+    float sRoll{};
+    float sYaw{};
+    FQuat Q{};
+    FVector Pos_cm{};
+    FVector Vel_cm{};
+    FVector WorldOmega{};
+    float Mass_kg{};
+    FVector Fwd{};
+    FVector Right{};
+    FVector Up{};
+    FVector LocalOmega{};
+    FVector Vel_ms{};
+    FVector LocalVel{};
+    FVector GroundVel_ms{};
+    float Airspeed{};
+    float GroundSpeed{};
+    bool bMoving{};
+    float Alt_m{};
+    float GeopotentialAlt_m{};
+    float AGL_m{};
+    bool bGroundSampleValid{};
+    float Rho{};
+    float SoS{};
+    float TrueMach{};
+    float Mach{};
+    float q{};
+    float qS{};
+    float qS_chord{};
+    float qS_span{};
+    float AoA_rad{};
+    float AoA_deg{};
+    float Beta_rad{};
+    FAircraftAirData AirData{};
+    FAircraftAtmosphereField AtmosphereField{};
+    float Thrust_N{};
+    FVector ThrustForce_UE{};
+    float EffectiveStallAoA{};
+    float EffectiveStallFullDrop{};
+    float StallFactor{};
+    bool bIsStalled{};
+    float FlapDeltaCL{};
+    float Lift_N{};
+    FVector LiftForce_UE{};
+    float Drag_N{};
+    FVector DragForce_UE{};
+    FVector SideForce_UE{};
+    FVector GravForce_UE{};
+    FVector AeroThrust_N{};
+    float SpeedFactor{};
+    float PAuth{};
+    float RAuth{};
+    float YAuth{};
+    float kMaxEffectiveGain{};
+    float SafePitchGain{};
+    float SafeRollGain{};
+    float Ixx_UE{};
+    float Iyy_UE{};
+    float Izz_UE{};
+    float DesiredPitch{};
+    float DesiredRoll{};
+    float DesiredYaw{};
+    float TVBlend{};
+    float TVAngle{};
+    float TVPitch{};
+    float TVYaw_ang{};
+    float TVPitchTq{};
+    float TVYawTq{};
+    FVector CtrlTorque_Local{};
+    float YawDamperZ{};
+    float inv2V{};
+    FVector AeroDampTorque_Local{};
+    float TrimAoA_rad{};
+    FVector StabTorque_Local{};
+    float kMaxStabAoA{};
+    float kMaxStabBeta{};
+    float StabAoA_rad{};
+    float StabBeta_rad{};
+    float kAssistGain{};
+    float kCoordGain{};
+    FVector AssistTorque_Local{};
+    FVector AirbrakeFlapTorque_Local{};
+    FVector StallTorque_Local{};
+    FVector TotalTorque_World{};
+    FVector AeroOnly_UE{};
+    FVector TotalForce_UE{};
+    float InPitch{};
+    float InRoll{};
+    float InYaw{};
+    float InFlap{};
+    float InAirbrake{};
+    float EffectiveGravityMagnitude_SI{};
+    float GroundYawDamperScale{};
+    bool bGearDown{};
+};

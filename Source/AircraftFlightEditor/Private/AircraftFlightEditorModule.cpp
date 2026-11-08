@@ -1,8 +1,8 @@
-// ---------------------------------------------------
-// Copyright (c) 2025 AldertLake. All Rights Reserved.
-// GitHub:   https://github.com/AldertLake/
-// Support:  https://ko-fi.com/aldertlake
-// ---------------------------------------------------
+// -----------------------------------------------------
+// Copyright   (c) 2025 AldertLake. All Rights Reserved.
+// GitHub:     https://github.com/AldertLake/
+// Discord:    https://discord.gg/QpPPfh6WVn
+// -----------------------------------------------------
 
 #include "AircraftFlightEditorModule.h"
 #include "AircraftAssetTools.h"
@@ -11,7 +11,9 @@
 #include "Styling/SlateStyleRegistry.h"
 #include "Styling/SlateStyle.h"
 #include "Misc/Paths.h"
-#include "AnimationConfiguration.h"
+#include "Animation/AnimationConfiguration.h"
+#include "Propulsion/AircraftEngineConfig.h"
+#include "Configuration/FlightConfiguration.h"
 
 IMPLEMENT_MODULE(FAircraftFlightEditor, AircraftFlightEditor)
 
@@ -26,6 +28,9 @@ void FAircraftFlightEditor::StartupModule()
     // Register Jet Anim Config under built-in Animation category
     RegisterCustomAsset(FText::FromString("Jet Animation Config"), FColor(0, 162, 232), UAircraftAnimConfig::StaticClass(), "JetAnimConfig16.svg", "JetAnimConfig64.svg", EAssetTypeCategories::Animation);
 
+    RegisterCustomAsset(FText::FromString("Aircraft Engine Config"),FColor(240,140,40),UAircraftEngineConfig::StaticClass(),TEXT(""),TEXT(""),AircraftFlightCategory);
+    RegisterCustomAsset(FText::FromString("Fixed Wing Flight Config"),FColor(70,160,220),UFixedWingFlightConfig::StaticClass(),TEXT(""),TEXT(""),AircraftFlightCategory);
+
     FSlateStyleRegistry::RegisterSlateStyle(*StyleSet.Get());
 }
 
@@ -36,6 +41,8 @@ void FAircraftFlightEditor::RegisterCustomAsset(FText AssetName, FColor AssetCol
     TSharedRef<IAssetTypeActions> Action = MakeShared<FGenericDataAssetActions>(AssetName, AssetColor, AssetClass, Category);
     AssetTools.RegisterAssetTypeActions(Action);
     CreatedAssetTypeActions.Add(Action);
+
+    if(IconFileName.IsEmpty() || ThumbFileName.IsEmpty())return;
 
     FString ResourceDir = FPaths::ProjectPluginsDir() / TEXT("JetFlight/Resources");
     FString ClassName = AssetClass->GetName();

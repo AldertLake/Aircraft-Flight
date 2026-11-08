@@ -77,6 +77,9 @@ DerivedDataCache/*
 !*.bat
 
 AGENTS.md
-Content/
 ChaosVehiclesPlugin/
 .agents/
+MD/
+*.md
+Source/AircraftFlightRuntime/Private/Tests/
+Source/AircraftFlightEditor/Private/Tests/
