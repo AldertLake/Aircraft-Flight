@@ -9,6 +9,72 @@
 #include "Controls/AircraftControlTypes.h"
 #include "AircraftBuiltInControlLaws.generated.h"
 
+/** Built-in law family flags exposed read-only for GT guidance/autopilot consumers. */
+struct FAircraftBuiltInControlPolicy
+{
+    bool bDirectSurface = false;
+    bool bArcadeRate = true;
+    bool bSpeedReference = false;
+};
+
+/** Maps a built-in control-law variant to its fixed equation policy. */
+inline constexpr FAircraftBuiltInControlPolicy GetAircraftBuiltInControlPolicy(EAircraftControlLaw Law)
+{
+    return {
+        Law == EAircraftControlLaw::Direct,
+        Law == EAircraftControlLaw::SimpleRateDemand,
+        Law == EAircraftControlLaw::CStarU
+    };
+}
+
+/** GT-readable subset of an accepted built-in control law's tuning parameters. */
+struct FAircraftBuiltInLawTuning
+{
+    FAircraftBuiltInControlPolicy Policy;
+    bool bEnableAlphaProtection = false;
+    bool bGLoadControlReduction = true;
+    float AlphaMaximumRadians = 0.44f;
+    float PositiveGLimit = 9.f;
+    float NegativeGLimit = -3.f;
+    float MaxPitchRate = 60.f;
+    float MaxRollRate = 308.f;
+    float MaxYawRate = 28.f;
+    float ReferenceAuthoritySpeed = 200.f;
+    float MinControllableAirspeed = 20.f;
+    float GLoadAuthorityReductionOnset = 7.5f;
+    float GLoadAuthorityMinFraction = 0.15f;
+    float CStarCrossoverSpeedMps = 120.f;
+    float CStarUSpeedGainPerMps = 0.01f;
+    float TrimCalibratedAirspeedMps = 120.f;
+    float TrimNormalLoadG = 1.f;
+    float PitchInputExponent = 1.5f;
+    float RollInputExponent = 1.f;
+    float YawInputExponent = 1.5f;
+    float GroundContactReleaseSeconds = 0.15f;
+    FAircraftCurveHandle PitchAuthorityCurve;
+    FAircraftCurveHandle RollAuthorityCurve;
+    FAircraftCurveHandle YawAuthorityCurve;
+};
+
+/** Immutable GT observation of the physics-accepted built-in control-law revision. */
+struct FAircraftBuiltInLawObservation
+{
+    uint64 Revision = 0;
+    FName EntryName;
+    FGuid ProviderId;
+    FAircraftBuiltInLawTuning Tuning;
+    TSharedPtr<const FAircraftCurveTablePoolPhysics> Tables;
+
+    float EvaluateAuthorityCurve(int32 Axis, float TrueAirspeedMps, float Fallback = 0.f) const
+    {
+        const FAircraftCurveHandle Handle =
+            Axis == 0 ? Tuning.RollAuthorityCurve : (Axis == 1 ? Tuning.PitchAuthorityCurve : Tuning.YawAuthorityCurve);
+        return (Handle.IsValid() && Tables)
+            ? EvaluateAircraftCurve(*Tables, Handle, TrueAirspeedMps, Fallback)
+            : Fallback;
+    }
+};
+
 /** Controller tuning only. Actuators and aerodynamic derivatives remain aircraft-owned. */
 USTRUCT(BlueprintType)
 struct AIRCRAFTFLIGHTRUNTIME_API FAircraftBuiltInLawSettings

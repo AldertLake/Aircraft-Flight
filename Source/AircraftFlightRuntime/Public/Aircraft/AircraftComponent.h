@@ -25,6 +25,7 @@ struct FAircraftPreparedControlLaws;
 struct FAircraftControlLawRuntime;
 struct FAircraftControlLawCommandState;
 struct FAircraftControlLawRecreationState;
+struct FAircraftBuiltInLawObservation;
 class UAircraftAnimationInstance;
 class UCanvas;
 class FDebugDisplayInfo;
@@ -235,8 +236,6 @@ private:
     friend class FAircraftBuiltInCheckpointComponentTest;
     friend class FAircraftNativeLawLifetimeTest;
     friend class FAircraftNamedLawNetworkTest;
-    friend class UAircraftAIController;
-    friend struct FAircraftAITestAccess;
 
     virtual void OnCreatePhysicsState() override;
     virtual void OnDestroyPhysicsState() override;
@@ -547,6 +546,12 @@ public:
     UFUNCTION(BlueprintCallable, Category="Aircraft|Control Law") bool SetControlLawSwitch(FName Channel,bool Value);
     /** Authority-only rebake of the assigned aircraft and law configuration. */
     UFUNCTION(BlueprintCallable, Category="Aircraft|Control Law") bool RebuildControlLawConfiguration(FText& OutError);
+    /** Reads the physics-accepted built-in control-law tuning and authority curve tables on GT.
+     * Returns false if telemetry/revision is unavailable or the active entry is a custom non-built-in provider. */
+    bool GetPublishedBuiltInControlLawObservation(
+        FAircraftBuiltInLawObservation& OutObservation, FString* OutUnavailableReason = nullptr) const;
+    /** Reads the currently prepared default control-law identity on GT without exposing evaluator pointers or payloads. */
+    bool GetPreparedControlLawIdentity(int64& OutRevision, FName& OutDefaultEntry, FGuid& OutDefaultProviderId) const;
     /** Named pilot intent; None means the default entry. Does not claim activation succeeded. */
     UPROPERTY(Replicated, BlueprintReadOnly, Category="Aircraft|Control Law") FName RequestedControlLaw;
     /** Authority validation failures. Activation failures are in GetControlLawStatus. */

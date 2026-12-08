@@ -5,6 +5,8 @@
 // -----------------------------------------------------
 
 #include "Aircraft/AircraftComponent.h"
+#include "Controls/AircraftBuiltInControlLaw.h"
+#include "Controls/AircraftBuiltInControlLaws.h"
 #include "Controls/AircraftControlLawRuntime.h"
 #include "UObject/CoreNet.h"
 
@@ -180,6 +182,115 @@ bool UAircraftComponent::RebuildControlLawConfiguration(FText& OutError)
     if(GetOwner() && !GetOwner()->HasAuthority())
     {OutError=FText::FromString(TEXT("Control-law configuration rebuild requires authority."));return false;}
     return RebuildPhysicsConfiguration_GameThread(OutError);
+}
+
+bool UAircraftComponent::GetPublishedBuiltInControlLawObservation(
+    FAircraftBuiltInLawObservation& OutObservation, FString* OutUnavailableReason) const
+{
+    check(IsInGameThread());
+    const FAircraftControlLawStatus& LawStatus = AircraftSystemsOutput.ControlLawStatus;
+    TSharedPtr<const FAircraftControlLawRevisionMetadata> SourceOwner;
+    if (CachedControlLaws && CachedControlLaws->Bank.Revision == uint64(LawStatus.Revision))
+    {
+        SourceOwner = CachedControlLaws;
+    }
+    if (!SourceOwner && ControlLawRuntime)
+    {
+        for (const TSharedPtr<FAircraftControlLawRevisionMetadata>& R : ControlLawRuntime->Sources)
+        {
+            if (R && R->Bank.Revision == uint64(LawStatus.Revision))
+            {
+                SourceOwner = R;
+                break;
+            }
+        }
+    }
+    const FAircraftControlLawRevisionMetadata* Source = SourceOwner.Get();
+    if (!LawStatus.bPrepared || !Source || !CachedControlLaws ||
+        Source->Bank.LayoutFingerprint != CachedControlLaws->Bank.LayoutFingerprint)
+    {
+        if (OutUnavailableReason)
+        {
+            *OutUnavailableReason = TEXT("Waiting for an exact prepared native control-law observation.");
+        }
+        return false;
+    }
+    const int32 Slot = Source->Metadata.IndexOfByPredicate(
+        [&](const FAircraftControlLawEntryMetadata& E) { return E.Name == LawStatus.ActiveEntry; });
+    if (Slot < 0 || Slot >= Source->Bank.Count || Slot >= CachedControlLaws->Bindings.Count)
+    {
+        if (OutUnavailableReason)
+        {
+            *OutUnavailableReason = TEXT("Native active control-law identity is unavailable.");
+        }
+        return false;
+    }
+    const FAircraftControlLawBakedEntry& Entry = Source->Bank.Entries[Slot];
+    if (OutObservation.Revision == Source->Bank.Revision &&
+        OutObservation.EntryName == LawStatus.ActiveEntry &&
+        OutObservation.ProviderId == Entry.Descriptor.ProviderId &&
+        OutObservation.Tables.Get() == &Source->Tables)
+    {
+        return true;
+    }
+    FAircraftBuiltInLawConfig Native;
+    if (!ReadAircraftBuiltInLawConfig_Internal(CachedControlLaws->Bindings.Entries[Slot], Entry, Native))
+    {
+        if (OutUnavailableReason)
+        {
+            *OutUnavailableReason = TEXT("The selected custom law has no built-in AI stick adapter; use its native autopilot/setpoint interface or select a supported law.");
+        }
+        return false;
+    }
+    const FAircraftControlPhysicsConfig& C = Native.Controls;
+    OutObservation.Revision = Source->Bank.Revision;
+    OutObservation.EntryName = LawStatus.ActiveEntry;
+    OutObservation.ProviderId = Entry.Descriptor.ProviderId;
+    OutObservation.Tuning.Policy = C.NativePolicy;
+    OutObservation.Tuning.bEnableAlphaProtection = C.bEnableAlphaProtection;
+    OutObservation.Tuning.bGLoadControlReduction = C.bGLoadControlReduction;
+    OutObservation.Tuning.AlphaMaximumRadians = C.AlphaMaximumRadians;
+    OutObservation.Tuning.PositiveGLimit = C.PositiveGLimit;
+    OutObservation.Tuning.NegativeGLimit = C.NegativeGLimit;
+    OutObservation.Tuning.MaxPitchRate = C.MaxPitchRate;
+    OutObservation.Tuning.MaxRollRate = C.MaxRollRate;
+    OutObservation.Tuning.MaxYawRate = C.MaxYawRate;
+    OutObservation.Tuning.ReferenceAuthoritySpeed = C.ReferenceAuthoritySpeed;
+    OutObservation.Tuning.MinControllableAirspeed = C.MinControllableAirspeed;
+    OutObservation.Tuning.GLoadAuthorityReductionOnset = C.GLoadAuthorityReductionOnset;
+    OutObservation.Tuning.GLoadAuthorityMinFraction = C.GLoadAuthorityMinFraction;
+    OutObservation.Tuning.CStarCrossoverSpeedMps = C.CStarCrossoverSpeedMps;
+    OutObservation.Tuning.CStarUSpeedGainPerMps = C.CStarUSpeedGainPerMps;
+    OutObservation.Tuning.TrimCalibratedAirspeedMps = C.TrimCalibratedAirspeedMps;
+    OutObservation.Tuning.TrimNormalLoadG = C.TrimNormalLoadG;
+    OutObservation.Tuning.PitchInputExponent = C.PitchInputExponent;
+    OutObservation.Tuning.RollInputExponent = C.RollInputExponent;
+    OutObservation.Tuning.YawInputExponent = C.YawInputExponent;
+    OutObservation.Tuning.GroundContactReleaseSeconds = C.GroundContactReleaseSeconds;
+    OutObservation.Tuning.PitchAuthorityCurve = C.PitchAuthorityCurve;
+    OutObservation.Tuning.RollAuthorityCurve = C.RollAuthorityCurve;
+    OutObservation.Tuning.YawAuthorityCurve = C.YawAuthorityCurve;
+    OutObservation.Tables = TSharedPtr<const FAircraftCurveTablePoolPhysics>(SourceOwner, &SourceOwner->Tables);
+    return true;
+}
+
+bool UAircraftComponent::GetPreparedControlLawIdentity(
+    int64& OutRevision, FName& OutDefaultEntry, FGuid& OutDefaultProviderId) const
+{
+    check(IsInGameThread());
+    if (!CachedControlLaws)
+    {
+        return false;
+    }
+    const FAircraftControlLawBankSnapshot& Bank = CachedControlLaws->Bank;
+    if (!CachedControlLaws->Metadata.IsValidIndex(Bank.DefaultSlot) || Bank.DefaultSlot >= Bank.Count)
+    {
+        return false;
+    }
+    OutRevision = int64(Bank.Revision);
+    OutDefaultEntry = CachedControlLaws->Metadata[Bank.DefaultSlot].Name;
+    OutDefaultProviderId = Bank.Entries[Bank.DefaultSlot].Descriptor.ProviderId;
+    return true;
 }
 
 void UAircraftComponent::ApplyControlLawPublication_GameThread(const FAircraftControlLawPublication& P,const FAircraftInput& Accepted)

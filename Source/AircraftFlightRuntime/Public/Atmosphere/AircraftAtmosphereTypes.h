@@ -116,3 +116,7 @@ struct FAircraftAtmosphereSettings
     int32 Seed = 1;
 };
 
+/** Computes compressible calibrated airspeed (m/s) from static pressure (Pa), speed of sound (m/s) and true airspeed (m/s). */
+AIRCRAFTFLIGHTRUNTIME_API double ComputeAircraftCalibratedAirspeed(
+    double StaticPressurePa, double SoundSpeedMps, double TrueAirspeedMps);
+

@@ -13,6 +13,7 @@
 #include "Propulsion/AircraftEngineNozzleTypes.h"
 #include "Damage/AircraftDamageTypes.h"
 #include "Controls/AircraftControlTypes.h"
+#include "Controls/AircraftBuiltInControlLaws.h"
 #include "Controls/AircraftControlLawAllocation.h"
 #include "Controls/AircraftTrimTransport.h"
 #include "Common/AircraftBakedTables.h"
@@ -145,15 +146,10 @@ struct FAircraftPilotTrimPhysics
     FAircraftPilotTrimPhysics& operator=(const FAircraftPilotTrimSettings& A)
     {for(int32 I=0;I<3;++I)Axis(I)=A.Axis(I);MinimumCASMps=A.MinimumCASMps;MaximumCASMps=A.MaximumCASMps;return *this;}
 };
-/** Fixed equation capabilities of a built-in provider, never extensible law identity. */
-struct FAircraftBuiltInControlPolicy
-{
-    bool bDirectSurface=false,bArcadeRate=true,bSpeedReference=false;
-};
 /** Legacy authoring/oracle adapter; authoritative native providers bake fixed policies. */
-inline FAircraftBuiltInControlPolicy AircraftBuiltInPolicyFromLegacy(EAircraftControlLaw Law)
+inline constexpr FAircraftBuiltInControlPolicy AircraftBuiltInPolicyFromLegacy(EAircraftControlLaw Law)
 {
-    return {Law==EAircraftControlLaw::Direct,Law==EAircraftControlLaw::SimpleRateDemand,Law==EAircraftControlLaw::CStarU};
+    return GetAircraftBuiltInControlPolicy(Law);
 }
 struct FAircraftControlPhysicsConfig : public FAircraftControlAllocationConfig
 {

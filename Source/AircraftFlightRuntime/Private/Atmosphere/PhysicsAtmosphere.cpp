@@ -5,6 +5,7 @@
 // -----------------------------------------------------
 
 #include "Atmosphere/PhysicsAtmosphere.h"
+#include "Atmosphere/AircraftAtmosphereTypes.h"
 #include "Simulation/PhysicsSceneQueries.h"
 
 #include "Configuration/AircraftConfigSnapshot.h"
@@ -390,4 +391,16 @@ void EvaluateSimpleAtmosphere_Internal(const FAircraftPhysicsConfig& C, float, F
     S.qS_span=S.qS*C.Geometry.Wingspan_m;
     S.AoA_rad=A.AlphaRadians; S.AoA_deg=FMath::RadiansToDegrees(S.AoA_rad);
     S.Beta_rad=A.BetaRadians;
+}
+
+double ComputeAircraftCalibratedAirspeed(double StaticPressurePa, double SoundSpeedMps, double TrueAirspeedMps)
+{
+    if (!FMath::IsFinite(StaticPressurePa) || StaticPressurePa <= 0.0 ||
+        !FMath::IsFinite(SoundSpeedMps) || SoundSpeedMps <= 0.0 ||
+        !FMath::IsFinite(TrueAirspeedMps) || TrueAirspeedMps < 0.0)
+    {
+        return 0.0;
+    }
+    return ComputeCalibratedAirspeed_Internal(
+        ComputePitotImpactPressure_Internal(StaticPressurePa, TrueAirspeedMps / SoundSpeedMps));
 }
