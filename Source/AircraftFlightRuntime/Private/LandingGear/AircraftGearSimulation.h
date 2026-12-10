@@ -76,7 +76,7 @@ public:
 
     /** Pre-solve preparation — call from FAircraftPhysicsAsync::OnPreSimulate_Internal().
      *  Traces, prepares suspension/steering and brake constraints, and applies unbraked forces. */
-    void Simulate(float DeltaTime, const FGearFBWCommand& Command,
+    void Simulate(float DeltaTime, const FAircraftGearCommand& Command,
                   Chaos::FPBDRigidParticleHandle* Handle, const FAircraftSceneQueryContext& Queries);
 
     /** Completes brake telemetry/spin after Chaos has solved this substep. */
@@ -91,7 +91,7 @@ public:
         float EffectiveGravityMagnitude, uint16 LostWheelMask, const float* WheelAuthority, int32 AuthorityCount);
 
     /** Fill output data for game thread consumption. */
-    void FillOutput(struct FGearPhysicsOutputPacket& Output) const;
+    void FillOutput(struct FAircraftGearPhysicsPacket& Output) const;
 
     // ── Accessors ───────────────────────────────────────────────────────
 
@@ -125,8 +125,8 @@ private:
     void PerformSuspensionTraces(const FAircraftSceneQueryContext& Queries, Chaos::FPBDRigidParticleHandle* Handle);
     void DisableSuspensionContact(int32 WheelIdx);
     void ApplySuspensionForces(float DeltaTime, Chaos::FPBDRigidParticleHandle* Handle);
-    void ProcessSteering(float DeltaTime, const FGearFBWCommand& Command);
-    void ApplyWheelFrictionForces(float DeltaTime, const FGearFBWCommand& Command, Chaos::FPBDRigidParticleHandle* Handle);
+    void ProcessSteering(float DeltaTime, const FAircraftGearCommand& Command);
+    void ApplyWheelFrictionForces(float DeltaTime, const FAircraftGearCommand& Command, Chaos::FPBDRigidParticleHandle* Handle);
 
     // ── Helpers ─────────────────────────────────────────────────────────
 

@@ -44,4 +44,4 @@ FVector SampleAtmosphericVelocityDifference_Internal(const FAircraftAtmosphereFi
 
 void EvaluateSimpleAtmosphere_Internal(const FAircraftPhysicsConfig& C,
     float Dt, FAircraftPhysicsState& State,
-    FAircraftSimpleStepScratch& S, FFlightAeroOutput& Out);
+    FAircraftSimpleStepScratch& S, FAircraftAirDataOutput& OutAirData, FAircraftAeroOutput& OutAero);

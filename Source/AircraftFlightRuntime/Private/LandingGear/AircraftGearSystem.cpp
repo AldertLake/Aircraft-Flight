@@ -536,7 +536,7 @@ void FAircraftGearSimulation::PrepareBrakeContacts_GameThread(Chaos::FPBDRigidsS
     });
 }
 
-void FAircraftGearSimulation::Simulate(float DeltaTime, const FGearFBWCommand& Command, Chaos::FPBDRigidParticleHandle* Handle, const FAircraftSceneQueryContext& Queries)
+void FAircraftGearSimulation::Simulate(float DeltaTime, const FAircraftGearCommand& Command, Chaos::FPBDRigidParticleHandle* Handle, const FAircraftSceneQueryContext& Queries)
 {
     for (auto& Wheel : WheelStates) Wheel.SuspensionReaction = {};
     // Leave refreshed contacts in the graph. Clear only wheels that did not
@@ -1031,7 +1031,7 @@ void FAircraftGearSimulation::ApplySuspensionForces(float DeltaTime, Chaos::FPBD
     }
 }
 
-void FAircraftGearSimulation::ProcessSteering(float DeltaTime, const FGearFBWCommand& Command)
+void FAircraftGearSimulation::ProcessSteering(float DeltaTime, const FAircraftGearCommand& Command)
 {
     const float SteeringCommand = AircraftGearMath::FiniteClamp(Command.SteeringCommand, -1.0f, 1.0f, 0.0f);
 
@@ -1099,7 +1099,7 @@ void FAircraftGearSimulation::ProcessSteering(float DeltaTime, const FGearFBWCom
     }
 }
 
-void FAircraftGearSimulation::ApplyWheelFrictionForces(float DeltaTime, const FGearFBWCommand& Command, Chaos::FPBDRigidParticleHandle* Handle)
+void FAircraftGearSimulation::ApplyWheelFrictionForces(float DeltaTime, const FAircraftGearCommand& Command, Chaos::FPBDRigidParticleHandle* Handle)
 {
     int32 SurvivingWheels=0;for(int32 I=0;I<WheelConfigs.Num();++I)SurvivingWheels+=bWheelLost[I]?0:1;
     const float VehicleMassPerWheel = FMath::IsFinite(LastParticleMass) ?
@@ -1422,7 +1422,7 @@ void FAircraftGearSimulation::ApplyWheelFrictionForces(float DeltaTime, const FG
     }
 }
 
-void FAircraftGearSimulation::FillOutput(FGearPhysicsOutputPacket& Output) const
+void FAircraftGearSimulation::FillOutput(FAircraftGearPhysicsPacket& Output) const
 {
     int32 NumWheels = WheelConfigs.Num();
     Output.Reset();
@@ -1431,6 +1431,7 @@ void FAircraftGearSimulation::FillOutput(FGearPhysicsOutputPacket& Output) const
     Output.bSprungLoadEquilibriumValid=bSprungLoadEquilibriumValid;
 
     Output.bAnyWheelOnGround = false;
+    Output.WheelContactMask = 0;
     Output.GroundSupportRatio = 0.0f;
     Output.NumWheelsOnGround = 0;
     Output.AppliedSteeringCommand = LastSteeringCommand;
@@ -1447,24 +1448,25 @@ void FAircraftGearSimulation::FillOutput(FGearPhysicsOutputPacket& Output) const
     {
         const FGearWheelRuntimeState& State = WheelStates[i];
         const FAircraftWheelPhysicsConfig& Config = WheelConfigs[i];
-        FWheelResultOutput& OutWheel = Output.Wheels[i];
+        FAircraftWheelPhysicsPacket& OutWheel = Output.Wheels[i];
         if(bWheelLost[i]){OutWheel={};continue;}
 
         OutWheel.bInContact = State.bInContact;
-        OutWheel.SteeringAngle = State.SteeringAngle;
-        OutWheel.SteeringTargetAngle = State.SteeringTargetAngle;
+        OutWheel.SteeringAngleDegrees = State.SteeringAngle;
+        OutWheel.SteeringTargetAngleDegrees = State.SteeringTargetAngle;
         OutWheel.SteeringSpeedScale = State.SteeringSpeedScale;
-        OutWheel.RotationAngleDegrees = State.RotationAngleDegrees;
+        OutWheel.SpinAngleDegrees = State.RotationAngleDegrees;
         OutWheel.AngularVelocityRadPerSecond = State.AngularVelocityRadPerSecond;
-        OutWheel.SuspensionOffset = State.SmoothedSuspensionOffset;
-        OutWheel.WheelRadius = Config.WheelRadius;
-        OutWheel.SpringForce = State.SpringForce;
-        OutWheel.WheelLoadForce = State.WheelLoadForce;
-        OutWheel.SlipAngle = State.SlipAngle;
+        OutWheel.SuspensionOffsetCm = State.SmoothedSuspensionOffset;
+        OutWheel.SmoothedSuspensionOffsetCm = State.SmoothedSuspensionOffset;
+        OutWheel.WheelRadiusCm = Config.WheelRadius;
+        OutWheel.SpringForceN = State.SpringForce;
+        OutWheel.WheelLoadForceN = State.WheelLoadForce;
+        OutWheel.SlipAngleDegrees = State.SlipAngle;
         OutWheel.bIsSlipping = State.bIsSlipping;
-        OutWheel.SlipMagnitude = State.SlipMagnitude;
+        OutWheel.SlipMagnitudePercent = State.SlipMagnitude;
         OutWheel.bIsSkidding = State.bIsSkidding;
-        OutWheel.SkidMagnitude = State.SkidMagnitude;
+        OutWheel.SkidMagnitudeDegrees = State.SkidMagnitude;
         OutWheel.SkidNormal = State.bInContact && !State.WorldVelocity.ContainsNaN() ?
             State.WorldVelocity.GetSafeNormal() : FVector::ZeroVector;
         OutWheel.AppliedBrakeTorqueNm = State.AppliedBrakeTorqueNm;
@@ -1487,6 +1489,7 @@ void FAircraftGearSimulation::FillOutput(FGearPhysicsOutputPacket& Output) const
         if (State.bInContact)
         {
             Output.bAnyWheelOnGround = true;
+            Output.WheelContactMask |= uint16(1u << i);
             Output.NumWheelsOnGround++;
 
             // Penetration recovery can keep suspension support alive, but it is not

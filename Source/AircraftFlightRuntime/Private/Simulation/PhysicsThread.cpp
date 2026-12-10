@@ -284,9 +284,9 @@ void FAircraftPhysicsAsync::OnPreSimulate_Internal()
         FQuat(RigidParticle->RotationOfMass()).ContainsNaN() || !FQuat(RigidParticle->RotationOfMass()).IsNormalized() || !FMath::IsFinite(RigidParticle->M()) || !(RigidParticle->M()>0) || !FMath::IsFinite(RigidParticle->InvM()))
     {
         if(ActiveConfiguration.Revision==0 && AsyncInput && AsyncInput->bHasConfiguration &&
-            (!ControlLawHost || ControlLawHost->GetBank().Revision==AsyncInput->FlightConfiguration_Internal.Revision) &&
-            CanInstallAircraftConfiguration_Internal(SimulationEpoch,AsyncInput->SimulationEpoch,ActiveConfiguration,AsyncInput->FlightConfiguration_Internal))
-            ActiveConfiguration=AsyncInput->FlightConfiguration_Internal; // Snapshot only: no domain/mass mutations on an invalid body.
+            (!ControlLawHost || ControlLawHost->GetBank().Revision==AsyncInput->FlightConfiguration.Revision) &&
+            CanInstallAircraftConfiguration_Internal(SimulationEpoch,AsyncInput->SimulationEpoch,ActiveConfiguration,AsyncInput->FlightConfiguration))
+            ActiveConfiguration=AsyncInput->FlightConfiguration; // Snapshot only: no domain/mass mutations on an invalid body.
         AsyncOutput.SimulationEpoch=SimulationEpoch;AsyncOutput.AppliedConfigurationRevision=ActiveConfiguration.Revision;
         AsyncOutput.SimulationStep=++SimulationStep;SimulationTimeSeconds+=Dt;AsyncOutput.SimulationTimeSeconds=SimulationTimeSeconds;
         BodyActivation.Failure=EAircraftActivationFailure::InvalidBody;
@@ -320,15 +320,15 @@ void FAircraftPhysicsAsync::OnPreSimulate_Internal()
         {
             LastInputSequence=AsyncInput->InputSequence;
             LastInputTimeSeconds=SimulationTimeSeconds;
-            LastControls=AsyncInput->RawAircraftInput_Internal;
-            if(ControlLawHost && AsyncInput->ControlLawRevision_Internal==ActiveConfiguration.Revision &&
-                AsyncInput->ControlLawLayout_Internal==ControlLawHost->GetBank().LayoutFingerprint &&
-                ControlLawHost->SetSetpoints(AsyncInput->ControlLawSetpoints_Internal))
-                LastControlLawRequest=AsyncInput->ControlLawRequest_Internal;
-            LastTrimCommands=AsyncInput->TrimCommands_Internal;
-            LastGroundControls=AsyncInput->GearControlSettings_Internal;
-            LastGearCommand=AsyncInput->GearFBWCommand;
-            LastEnvironment=AsyncInput->Environment_Internal;
+            LastControls=AsyncInput->RawInput;
+            if(ControlLawHost && AsyncInput->ControlLawRevision==ActiveConfiguration.Revision &&
+                AsyncInput->ControlLawLayout==ControlLawHost->GetBank().LayoutFingerprint &&
+                ControlLawHost->SetSetpoints(AsyncInput->ControlLawSetpoints))
+                LastControlLawRequest=AsyncInput->ControlLawRequest;
+            LastTrimCommands=AsyncInput->TrimCommands;
+            LastGroundControls=AsyncInput->GearControlSettings;
+            LastGearCommand=AsyncInput->GearCommand;
+            LastEnvironment=AsyncInput->Environment;
             LastRequestedTelemetryMask=AsyncInput->RequestedTelemetryMask;
             bLastGearEnabled=AsyncInput->bGearSystemEnabled;
             bLastExternalGroundContact=AsyncInput->bExternalGroundContact;
@@ -374,11 +374,11 @@ void FAircraftPhysicsAsync::OnPreSimulate_Internal()
     if(ComputeMassProperties_Internal(ActiveConfiguration,State.Damage,State.Fuel,PendingMass))
         ApplyMassProperties_Internal(*RigidParticle,ActiveConfiguration,PendingMass,State.Mass,false,Dt);
 
-    if(AsyncInput && AsyncInput->Events_Internal.Damage.Count)
+    if(AsyncInput && AsyncInput->Events.Damage.Count)
     {
         FAircraftDamageState Candidate;
         AsyncOutput.DamageReceipt=PrepareAircraftDamage_Internal(ActiveConfiguration.Damage,State.Damage,
-            AsyncInput->Events_Internal.Damage,AsyncInput->SimulationEpoch,SimulationEpoch,ActiveConfiguration.Revision,Candidate);
+            AsyncInput->Events.Damage,AsyncInput->SimulationEpoch,SimulationEpoch,ActiveConfiguration.Revision,Candidate);
         if(AsyncOutput.DamageReceipt.Result==EAircraftDamageTransactionResult::Prepared)
         {
             bool bDiscreteMassLoss=false;
@@ -400,7 +400,7 @@ void FAircraftPhysicsAsync::OnPreSimulate_Internal()
                     if(bMassValid && (!bDiscreteMassLoss || ApplyMassProperties_Internal(*RigidParticle,ActiveConfiguration,
                         CandidateMass,State.Mass,true,Dt)))
                     {
-                        Candidate.AcknowledgedSequence=AsyncInput->Events_Internal.Damage.Sequence;
+                        Candidate.AcknowledgedSequence=AsyncInput->Events.Damage.Sequence;
                         State.Fuel=CandidateFuel;State.Damage=Candidate;
                         AsyncOutput.DamageReceipt.Result=EAircraftDamageTransactionResult::Applied;
                     }
@@ -410,42 +410,43 @@ void FAircraftPhysicsAsync::OnPreSimulate_Internal()
             else AsyncOutput.DamageReceipt.Result=EAircraftDamageTransactionResult::Unsupported;
         }
     }
-    if(AsyncInput && AsyncInput->FuelCommands_Internal.Count)
-        ApplyFuelCommands_Internal(ActiveConfiguration,State.Damage,AsyncInput->FuelCommands_Internal,
+    if(AsyncInput && AsyncInput->FuelCommands.Count)
+        ApplyFuelCommands_Internal(ActiveConfiguration,State.Damage,AsyncInput->FuelCommands,
             AsyncInput->SimulationEpoch,SimulationEpoch,State.Fuel,State.Mass,RigidParticle);
     SpecificForceHistory.RebaseVelocity(FVector(RigidParticle->GetV()) * JetPhysics::kCmToM);
     AsyncOutput.AppliedDamage=State.Damage;
     AsyncOutput.AcknowledgedDamageSequence=State.Damage.AcknowledgedSequence;
     const FAircraftInput& P = LastControls;
-    FFlightAeroOutput& Out = AsyncOutput.AircraftSystemsOutput_Internal.FlightAeroOutput;
-    FAircraftInput& CtrlOut = AsyncOutput.ResultAircraftInput;
+    FAircraftAirDataOutput& AirOut = AsyncOutput.FlightPacket.AirData;
+    FAircraftAeroOutput& AeroOut = AsyncOutput.FlightPacket.Aero;
+    FAircraftInput& CtrlOut = AsyncOutput.ResultInput;
 
     // ── 1.  INPUTS ────────────────────────────────────────────────────────────
 
-    const float InPitch = AircraftGearMath::FiniteClamp(P.FlightControlInput.PitchInput, -1.f, 1.f, 0.f);
-    const float InRoll = AircraftGearMath::FiniteClamp(P.FlightControlInput.RollInput, -1.f, 1.f, 0.f);
-    const float InYaw = AircraftGearMath::FiniteClamp(P.FlightControlInput.YawInput, -1.f, 1.f, 0.f);
-    float InFlap = AircraftGearMath::FiniteClamp(P.FlightControlInput.FlapInput, 0.f, 1.f, 0.f);
-    float InAirbrake = AircraftGearMath::FiniteClamp(P.FlightControlInput.AirBrakeInput, 0.f, 1.f, 0.f);
+    const float InPitch = AircraftGearMath::FiniteClamp(P.Flight.Pitch, -1.f, 1.f, 0.f);
+    const float InRoll = AircraftGearMath::FiniteClamp(P.Flight.Roll, -1.f, 1.f, 0.f);
+    const float InYaw = AircraftGearMath::FiniteClamp(P.Flight.Yaw, -1.f, 1.f, 0.f);
+    float InFlap = AircraftGearMath::FiniteClamp(P.Flight.Flaps, 0.f, 1.f, 0.f);
+    float InAirbrake = AircraftGearMath::FiniteClamp(P.Flight.AirBrake, 0.f, 1.f, 0.f);
 
-    const bool bGearDown = !P.GroundControlInput.bGearRetractionInput;   // lever false = gear DOWN
+    const bool bGearDown = !P.Gear.bGearRetracted;   // lever false = gear DOWN
 
     // Raw replicated intent is processed only here, inside the authoritative
     // callback. Applied state therefore advances once per real Chaos substep.
     const FGearControlSettings& GroundControl = LastGroundControls;
-    const float RawSteering = AircraftGearMath::FiniteClamp(P.GroundControlInput.SteeringInput, -1.0f, 1.0f, 0.0f);
+    const float RawSteering = AircraftGearMath::FiniteClamp(P.Gear.Steering, -1.0f, 1.0f, 0.0f);
     // Shape intent immediately. ProcessSteering owns the only physical actuator slew.
     AppliedSteeringCommand = AircraftGearMath::SignedPower(
         RawSteering, GroundControl.SteeringResponseExponent);
 
     const float RawLeftBrake = AircraftGearMath::FiniteClamp(
-        P.GroundControlInput.LeftChannelBrake, 0.0f, 1.0f, 0.0f);
+        P.Gear.LeftBrake, 0.0f, 1.0f, 0.0f);
     const float RawRightBrake = AircraftGearMath::FiniteClamp(
-        P.GroundControlInput.RightChannelBrake, 0.0f, 1.0f, 0.0f);
+        P.Gear.RightBrake, 0.0f, 1.0f, 0.0f);
     const float TargetLeftBrake = AircraftGearMath::BrakePressureTarget(
-        RawLeftBrake, P.GroundControlInput.bParkingBrakeEngaged);
+        RawLeftBrake, P.Gear.bParkingBrake);
     const float TargetRightBrake = AircraftGearMath::BrakePressureTarget(
-        RawRightBrake, P.GroundControlInput.bParkingBrakeEngaged);
+        RawRightBrake, P.Gear.bParkingBrake);
     AppliedLeftBrakePressure = AircraftGearMath::RateLimitUnsignedInput(
         AppliedLeftBrakePressure, TargetLeftBrake, Dt,
         GroundControl.WheelBrakeApplicationRate, GroundControl.WheelBrakeReleaseRate);
@@ -454,17 +455,16 @@ void FAircraftPhysicsAsync::OnPreSimulate_Internal()
         GroundControl.WheelBrakeApplicationRate, GroundControl.WheelBrakeReleaseRate);
 
     CtrlOut=P;
-    CtrlOut.EnginesNumber=C.EngineCount;
-    CtrlOut.FlightControlInput.PitchInput = InPitch;
-    CtrlOut.FlightControlInput.RollInput = InRoll;
-    CtrlOut.FlightControlInput.YawInput = InYaw;
-    CtrlOut.FlightControlInput.FlapInput = InFlap;
-    CtrlOut.FlightControlInput.AirBrakeInput = InAirbrake;
-    CtrlOut.GroundControlInput.bGearRetractionInput = P.GroundControlInput.bGearRetractionInput;
-    CtrlOut.GroundControlInput.SteeringInput = AppliedSteeringCommand;
-    CtrlOut.GroundControlInput.LeftChannelBrake = AppliedLeftBrakePressure;
-    CtrlOut.GroundControlInput.RightChannelBrake = AppliedRightBrakePressure;
-    CtrlOut.GroundControlInput.bParkingBrakeEngaged = P.GroundControlInput.bParkingBrakeEngaged;
+    CtrlOut.Flight.Pitch = InPitch;
+    CtrlOut.Flight.Roll = InRoll;
+    CtrlOut.Flight.Yaw = InYaw;
+    CtrlOut.Flight.Flaps = InFlap;
+    CtrlOut.Flight.AirBrake = InAirbrake;
+    CtrlOut.Gear.bGearRetracted = P.Gear.bGearRetracted;
+    CtrlOut.Gear.Steering = AppliedSteeringCommand;
+    CtrlOut.Gear.LeftBrake = AppliedLeftBrakePressure;
+    CtrlOut.Gear.RightBrake = AppliedRightBrakePressure;
+    CtrlOut.Gear.bParkingBrake = P.Gear.bParkingBrake;
 
     // ── LANDING GEAR WHEEL SIMULATION ─────────────────────────────────────
     const bool bGearSystemActive = bLastGearEnabled && GearSimulation.IsValid();
@@ -483,18 +483,18 @@ void FAircraftPhysicsAsync::OnPreSimulate_Internal()
             EffectiveGravityMagnitude_SI,LostWheelMask,GearAuthority,AircraftLimits::MaxGearWheels);
         if (GetSolver())
         {
-            FGearFBWCommand GearFBWCommand = LastGearCommand;
-            GearFBWCommand.bGearDownCommand = AircraftGearMath::ShouldSimulateGearForces(
-                bGearSystemActive, GearFBWCommand.bGearDownCommand);
-            GearFBWCommand.EffectiveGravityMagnitude = EffectiveGravityMagnitude_SI;
-            GearFBWCommand.SteeringCommand = AppliedSteeringCommand;
-            GearFBWCommand.LeftBrakeCommand = AppliedLeftBrakePressure;
-            GearFBWCommand.RightBrakeCommand = AppliedRightBrakePressure;
-            GearFBWCommand.bParkingBrakeCommand = P.GroundControlInput.bParkingBrakeEngaged;
-            GearSimulation->Simulate(Dt, GearFBWCommand, RigidParticle, {static_cast<Chaos::FPBDRigidsSolver*>(GetSolver()), RigidParticle});
+            FAircraftGearCommand GearCmd = LastGearCommand;
+            GearCmd.bGearDownCommand = AircraftGearMath::ShouldSimulateGearForces(
+                bGearSystemActive, GearCmd.bGearDownCommand);
+            GearCmd.EffectiveGravityMagnitude = EffectiveGravityMagnitude_SI;
+            GearCmd.SteeringCommand = AppliedSteeringCommand;
+            GearCmd.LeftBrakeCommand = AppliedLeftBrakePressure;
+            GearCmd.RightBrakeCommand = AppliedRightBrakePressure;
+            GearCmd.bParkingBrakeCommand = P.Gear.bParkingBrake;
+            GearSimulation->Simulate(Dt, GearCmd, RigidParticle, {static_cast<Chaos::FPBDRigidsSolver*>(GetSolver()), RigidParticle});
             bPendingGearSolve = true;
             // Contact/support state is available now for this substep's controls.
-            GearSimulation->FillOutput(AsyncOutput.GearResultOutput_Internal);
+            GearSimulation->FillOutput(AsyncOutput.GearPacket);
         }
     }
 
@@ -504,11 +504,11 @@ void FAircraftPhysicsAsync::OnPreSimulate_Internal()
         FallbackContactGraceSeconds, FallbackGroundContactGraceRemaining);
     const AircraftGearMath::FGroundSupportState GroundSupport =
         AircraftGearMath::CombineWheelAndHullSupport(bGearSystemActive,
-            AsyncOutput.GearResultOutput_Internal.bAnyWheelOnGround,
-            AsyncOutput.GearResultOutput_Internal.GroundSupportRatio,
+            AsyncOutput.GearPacket.bAnyWheelOnGround,
+            AsyncOutput.GearPacket.GroundSupportRatio,
             bFallbackGroundContact);
     const bool bHasGroundContact = GroundSupport.bHasGroundContact;
-    Out.bHasGroundContact = bHasGroundContact;
+    AeroOut.bHasGroundContact = bHasGroundContact;
     const float GroundSupportRatio = GroundSupport.SupportRatio;
     const float TargetYawDamperScale =
         AircraftGearMath::FlightYawControllerScale(GroundSupportRatio);
@@ -588,7 +588,7 @@ void FAircraftPhysicsAsync::OnPreSimulate_Internal()
     {RejectFlightStep_Internal(EAircraftNumericalFault::AirData,Dt);return;}
     FAircraftForceMoment OverspeedLoads;
     StepOverspeed_Internal(Step,C,S.AirData,State,OverspeedLoads);
-    if(!FMath::IsFinite(State.Overspeed.LimitRatio) || !FMath::IsFinite(State.Overspeed.BuffetAmplitude))
+    if(!FMath::IsFinite(State.Safety.LimitRatio) || !FMath::IsFinite(State.Safety.BuffetAmplitude))
     {RejectFlightStep_Internal(EAircraftNumericalFault::AirData,Dt);return;}
     S.Vel_ms=S.AirData.RelativeVelocityWorldMps;
     S.LocalVel=S.Q.UnrotateVector(S.Vel_ms);
@@ -603,7 +603,7 @@ void FAircraftPhysicsAsync::OnPreSimulate_Internal()
         State.LastNormalLoadG = static_cast<float>(FVector::DotProduct(
             CompletedStepSpecificForceWorldMps2, S.Up) / JetPhysics::kGravity_SI);
 
-    EvaluateSimpleAtmosphere_Internal(C, Dt, State, S, Out);
+    EvaluateSimpleAtmosphere_Internal(C, Dt, State, S, AirOut, AeroOut);
 
     // ── 5. CONTROL SENSORS / FCS / ACTUATORS ─────────────────────────────────
     // Feedback is causal: normal load and propulsion asymmetry are the completed
@@ -628,7 +628,7 @@ void FAircraftPhysicsAsync::OnPreSimulate_Internal()
     }
 #endif
     StepPilotTrim_Internal(Step.DtSeconds,C.Controls,LastTrimCommands,State.PilotTrim);
-    CtrlOut.FlightControlInput.Trim=State.PilotTrim.Accepted;
+    CtrlOut.Flight.Trim=State.PilotTrim.Accepted;
     if(ControlLawHost)
     {
         FAircraftControlLawSampleContext Samples;
@@ -642,24 +642,24 @@ void FAircraftPhysicsAsync::OnPreSimulate_Internal()
         if(!StepAircraftControlLaw_Internal(*ControlLawHost,LawInput,LastControlLawRequest,C,P,State,
             ControlResult,LawCommands,ControlDiagnostics))
         {RejectFlightStep_Internal(EAircraftNumericalFault::FlightLoads,Dt);return;}
-        InFlap=LawCommands.FlightControlInput.FlapInput;InAirbrake=LawCommands.FlightControlInput.AirBrakeInput;
+        InFlap=LawCommands.Flight.Flaps;InAirbrake=LawCommands.Flight.AirBrake;
         for(uint8 I=0;I<C.EngineCount;++I)
         {
-            CtrlOut.EngineCommandInput[I].Throttle=LawCommands.EngineCommandInput[I].Throttle;
-            CtrlOut.EngineCommandInput[I].ThrustVectorPitch=LawCommands.EngineCommandInput[I].ThrustVectorPitch;
-            CtrlOut.EngineCommandInput[I].ThrustVectorYaw=LawCommands.EngineCommandInput[I].ThrustVectorYaw;
+            CtrlOut.Engines[I].Throttle=LawCommands.Engines[I].Throttle;
+            CtrlOut.Engines[I].ThrustVectorPitch=LawCommands.Engines[I].ThrustVectorPitch;
+            CtrlOut.Engines[I].ThrustVectorYaw=LawCommands.Engines[I].ThrustVectorYaw;
         }
     }
 #if WITH_DEV_AUTOMATION_TESTS
-    else StepFlightControls_Internal(Step,C,CtrlOut.FlightControlInput,Body,ControlSensors,State.Damage,State,ControlResult,ControlDiagnostics);
+    else StepFlightControls_Internal(Step,C,CtrlOut.Flight,Body,ControlSensors,State.Damage,State,ControlResult,ControlDiagnostics);
 #else
     else {RejectFlightStep_Internal(EAircraftNumericalFault::FlightLoads,Dt);return;}
 #endif
     // Every device advances once, after provider ownership resolution.
     S.InFlap=StepFlapActuator_Internal(Step,C,InFlap,State);
-    CtrlOut.FlightControlInput.FlapInput=S.InFlap;
+    CtrlOut.Flight.Flaps=S.InFlap;
     S.InAirbrake=C.Aerodynamics.DevicesCount==0?StepAirbrakeActuator_Internal(Step,C,InAirbrake,State):0.f;
-    CtrlOut.FlightControlInput.AirBrakeInput=S.InAirbrake;
+    CtrlOut.Flight.AirBrake=S.InAirbrake;
     if(!ControlResult.bUseArcadeLoads)
         StepActuators_Internal(Step,C,Body,S.AtmosphereField,S.AirData,State.Damage,
             ControlResult.SurfaceCommands,State,ControlResult.Surfaces);
@@ -667,7 +667,7 @@ void FAircraftPhysicsAsync::OnPreSimulate_Internal()
     if(C.Aerodynamics.DevicesCount>0)
     {
         S.InAirbrake=StepAeroDevices_Internal(Step,C,InAirbrake,float(State.ControllerCommand.X),State,ControlResult.Surfaces);
-        CtrlOut.FlightControlInput.AirBrakeInput=S.InAirbrake;
+        CtrlOut.Flight.AirBrake=S.InAirbrake;
     }
     ControlResult.Surfaces.bGearDown=S.bGearDown;
 
@@ -675,12 +675,12 @@ void FAircraftPhysicsAsync::OnPreSimulate_Internal()
 
     FAircraftEngineCommands EngineCommands;
     const FAircraftInput LawResolved=CtrlOut;
-    ResolveEngineCommands_Internal(C, CtrlOut.EngineCommandInput, EngineCommands);
+    ResolveEngineCommands_Internal(C, CtrlOut.Engines, EngineCommands);
     ApplyEngineAutothrottle_Internal(ControlResult.AutothrottleMinimum,State,EngineCommands);
     for (uint8 I = 0; I < C.EngineCount; ++I)
     {
-        auto& Applied = CtrlOut.EngineCommandInput[I];
-        Applied = LawResolved.EngineCommandInput[I].Sanitized();
+        auto& Applied = CtrlOut.Engines[I];
+        Applied = LawResolved.Engines[I].Sanitized();
         Applied.Throttle = EngineCommands.Engines[I].Throttle;
     }
     const FAircraftPropulsionEnvironment PropulsionEnvironment{bHasGroundContact};
@@ -689,7 +689,7 @@ void FAircraftPhysicsAsync::OnPreSimulate_Internal()
     for(uint8 I=0;I<FuelDemand.Count;++I)if(!FMath::IsFinite(FuelDemand.RequestedKgPerSecond[I]))
     {RejectFlightStep_Internal(EAircraftNumericalFault::FlightLoads,Dt);return;}
     FAircraftFuelAllocation FuelAllocation;
-    AllocateFuel_Internal(Step, C, P.FuelCommandInput, FuelDemand, State.Damage, State.Fuel, FuelAllocation);
+    AllocateFuel_Internal(Step, C, P.Fuel, FuelDemand, State.Damage, State.Fuel, FuelAllocation);
     FAircraftForceMoment PropulsionLoads;
     FAircraftPropwashField Propwash;
     FAircraftPropulsionDiagnostics* PropulsionDiagnostics=nullptr;
@@ -700,7 +700,7 @@ void FAircraftPhysicsAsync::OnPreSimulate_Internal()
     State.LastPropwash=Propwash;
     float ActualFuelFlow[AircraftLimits::MaxEngines]{};
     for(uint8 I=0;I<C.EngineCount;++I)ActualFuelFlow[I]=State.Engines[I].FuelFlowKgPerSecond;
-    CommitFuel_Internal(Step, C, P.FuelCommandInput, FuelAllocation, ActualFuelFlow, State.Damage, State.Fuel);
+    CommitFuel_Internal(Step, C, P.Fuel, FuelAllocation, ActualFuelFlow, State.Damage, State.Fuel);
 
     S.ThrustForce_UE=AircraftPhysicsMath::ForceFRDToWorldChaos_Internal(S.Q,PropulsionLoads.ForceBodyN);
     S.Thrust_N=FVector::DotProduct(PropulsionLoads.ForceBodyN,FVector::ForwardVector);
@@ -718,7 +718,7 @@ void FAircraftPhysicsAsync::OnPreSimulate_Internal()
     FAircraftForceMoment LumpedDeviceLoads;
     if(C.Execution.bLumpedAero)
     {
-        EvaluateLumpedAerodynamics_Internal(C, Dt, State, S, Out);
+        EvaluateLumpedAerodynamics_Internal(C, Dt, State, S, AirOut, AeroOut);
         if(!ControlResult.bUseArcadeLoads)
             EvaluateLumpedPhysicalControlLoads_Internal(C,S.AirData,ControlResult.Surfaces,PhysicalControlLoads);
         FAircraftAeroDeviceEffects DeviceEffects;
@@ -755,10 +755,10 @@ void FAircraftPhysicsAsync::OnPreSimulate_Internal()
 
     const FVector SpecificForceWorldMps2 = bMeasuredSpecificForce ?
         CompletedStepSpecificForceWorldMps2 : S.AeroThrust_N / S.Mass_kg;
-    Out.GForce_Axial = static_cast<float>(FVector::DotProduct(SpecificForceWorldMps2, S.Up) / JetPhysics::kGravity_SI);
-    Out.GForce_Lateral = static_cast<float>(FVector::DotProduct(SpecificForceWorldMps2, S.Right) / JetPhysics::kGravity_SI);
-    Out.GForce_Longitudinal = static_cast<float>(FVector::DotProduct(SpecificForceWorldMps2, S.Fwd) / JetPhysics::kGravity_SI);
-    Out.GForce_Total = static_cast<float>(SpecificForceWorldMps2.Size() / JetPhysics::kGravity_SI);
+    AeroOut.GForceAxial = static_cast<float>(FVector::DotProduct(SpecificForceWorldMps2, S.Up) / JetPhysics::kGravity_SI);
+    AeroOut.GForceLateral = static_cast<float>(FVector::DotProduct(SpecificForceWorldMps2, S.Right) / JetPhysics::kGravity_SI);
+    AeroOut.GForceLongitudinal = static_cast<float>(FVector::DotProduct(SpecificForceWorldMps2, S.Fwd) / JetPhysics::kGravity_SI);
+    AeroOut.GForceTotal = static_cast<float>(SpecificForceWorldMps2.Size() / JetPhysics::kGravity_SI);
 
     if(C.Execution.bLumpedAero)
     {
@@ -766,7 +766,7 @@ void FAircraftPhysicsAsync::OnPreSimulate_Internal()
             FVector(C.MassBalance.MomentOfInertia_Roll,C.MassBalance.MomentOfInertia_Pitch,C.MassBalance.MomentOfInertia_Yaw);
         S.Ixx_UE=AppliedI.X*JetPhysics::kMoItoUE;S.Iyy_UE=AppliedI.Y*JetPhysics::kMoItoUE;S.Izz_UE=AppliedI.Z*JetPhysics::kMoItoUE;
         S.RAuth=1.f;S.CtrlTorque_Local=FVector::ZeroVector;
-        EvaluateSimpleAeroMoments_Internal(C, Dt, State, S, Out, ControlResult.bUseArcadeLoads);
+        EvaluateSimpleAeroMoments_Internal(C, Dt, State, S, AirOut, AeroOut, ControlResult.bUseArcadeLoads);
     }
 
     // ── 19. TOTAL TORQUE → WORLD SPACE ───────────────────────────────────────
@@ -827,12 +827,13 @@ void FAircraftPhysicsAsync::OnPreSimulate_Internal()
         BalanceTrace.bPending=true;
     }
 #endif
-    State.LastNormalLoadG=Out.GForce_Axial;
+    State.LastNormalLoadG=AeroOut.GForceAxial;
 
     // ── 22. OUTPUT ────────────────────────────────────────────────────────────
 
-    auto& Packet=AsyncOutput.AircraftSystemsOutput_Internal;
-    Packet.Overspeed=State.Overspeed;
+    auto& Packet=AsyncOutput.FlightPacket;
+    Packet.Safety=State.Safety;
+    Packet.Safety.NumericalFault=LatchedNumericalFault;
     bool bLawEvent=false;
     if(ControlLawHost)
     {
@@ -867,6 +868,9 @@ void FAircraftPhysicsAsync::OnPreSimulate_Internal()
     Packet.MassBalance.TotalMassKg=UpdatedMass.bValid?UpdatedMass.MassKg:State.Mass.Applied.MassKg;
     Packet.MassBalance.SimulatedMassKg=S.Mass_kg;
     Packet.MassBalance.FuelMassKg=TotalFuelMass_Internal(C.MassBalance,State.Fuel);
+    Packet.MassBalance.TankCount=FMath::Min<uint8>(C.MassBalance.TanksCount,AircraftLimits::MaxTanks);
+    for(uint8 I=0;I<Packet.MassBalance.TankCount;++I)
+        Packet.MassBalance.TankFuelKg[I]=State.Fuel.Tanks[I].bAttached?float(State.Fuel.Tanks[I].FuelKg):0.f;
     Packet.MassBalance.CenterOfMassDatum_m=State.Mass.Applied.COMDatumM;
     Packet.MassBalance.CenterOfMassLocal_cm=FVector(RigidParticle->CenterOfMass());
     Packet.MassBalance.PrincipalInertia_kgm2=FVector(RigidParticle->I()) / JetPhysics::kMoItoUE;
@@ -878,32 +882,32 @@ void FAircraftPhysicsAsync::OnPreSimulate_Internal()
     Packet.MassBalance.DetachedFuelKg=State.Fuel.TotalDetachedFuelKg;
     Packet.MassBalance.bMassApplicationFault=State.Mass.bFault;
     AsyncOutput.bValid=true;
-    Out.TrueAirspeedMps = S.AirData.TAS;
-    Out.EquivalentAirspeedMps = S.AirData.EAS;
-    Out.CalibratedAirspeedMps = S.AirData.CAS;
-    Out.GroundSpeedMps = S.AirData.GroundSpeed;
-    Out.CurrentMach = S.TrueMach;
-    Out.DynPressure = S.q;
-    Out.AirDensity = S.Rho;
-    Out.StaticPressurePa = S.AirData.PressurePa;
-    Out.StaticTemperatureK = S.AirData.TemperatureK;
-    Out.SpeedOfSoundMps = S.AirData.SoundSpeed;
-    Out.AoA_Degrees = S.AoA_deg;
-    Out.SideslipAngle_Degrees = FMath::RadiansToDegrees(S.Beta_rad);
-    Out.Altitude_m = S.Alt_m;
-    Out.GeopotentialAltitudeM = S.GeopotentialAlt_m;
-    Out.HeightAboveSurfaceM=S.AirData.AGLM;
-    Out.SurfaceHeightLowerBoundM=S.AirData.SurfaceHeightLowerBoundM;
-    Out.SurfaceReference=S.AirData.SurfaceReference;
-    Out.WindVelocityWorldMps=S.AtmosphereField.BaseVelocityWorldMps;
-    Out.bAtmosphereOutOfRange = S.AirData.Has(EAircraftAirDataField::OutOfRange);
+    AirOut.TrueAirspeedMps = S.AirData.TAS;
+    AirOut.EquivalentAirspeedMps = S.AirData.EAS;
+    AirOut.CalibratedAirspeedMps = S.AirData.CAS;
+    AirOut.GroundSpeedMps = S.AirData.GroundSpeed;
+    AirOut.Mach = S.TrueMach;
+    AirOut.DynamicPressurePa = S.q;
+    AirOut.AirDensityKgM3 = S.Rho;
+    AirOut.StaticPressurePa = S.AirData.PressurePa;
+    AirOut.StaticTemperatureK = S.AirData.TemperatureK;
+    AirOut.SpeedOfSoundMps = S.AirData.SoundSpeed;
+    AirOut.AltitudeM = S.Alt_m;
+    AirOut.GeopotentialAltitudeM = S.GeopotentialAlt_m;
+    AirOut.HeightAboveSurfaceM=S.AirData.AGLM;
+    AirOut.SurfaceHeightLowerBoundM=S.AirData.SurfaceHeightLowerBoundM;
+    AirOut.SurfaceReference=S.AirData.SurfaceReference;
+    AirOut.WindVelocityWorldMps=S.AtmosphereField.BaseVelocityWorldMps;
+    AirOut.bAtmosphereOutOfRange = S.AirData.Has(EAircraftAirDataField::OutOfRange);
+    AeroOut.AoADegrees = S.AoA_deg;
+    AeroOut.SideslipDegrees = FMath::RadiansToDegrees(S.Beta_rad);
     // Lumped stall state also drives forces/buffet: qualify publication only.
     // Station intensity was qualified against each station's local flow.
     const bool bStallFlowValid=!C.Execution.bLumpedAero||HasMeaningfulStallFlow_Internal(S.q);
-    Out.bIsStalled = bStallFlowValid&&S.bIsStalled;
-    Out.StallIntensity = bStallFlowValid?State.StallIntensity:0.f;
-    Out.BodyYawRateDegreesPerSecond = FMath::RadiansToDegrees(S.LocalOmega.Z);
-    Out.GroundYawDamperScale = S.GroundYawDamperScale;
+    AeroOut.bIsStalled = bStallFlowValid&&S.bIsStalled;
+    AeroOut.StallIntensity = bStallFlowValid?State.StallIntensity:0.f;
+    AeroOut.BodyYawRateDegPerSec = FMath::RadiansToDegrees(S.LocalOmega.Z);
+    AeroOut.GroundYawDamperScale = S.GroundYawDamperScale;
 
     Packet.Damage.bValid=C.Damage.bSupportSurfacesDamage;
     Packet.Damage.SimulationEpoch=SimulationEpoch;Packet.Damage.ConfigurationRevision=C.Revision;
@@ -1003,7 +1007,7 @@ void FAircraftPhysicsAsync::OnPostSolve_Internal()
 #endif
     if (bPendingGearSolve && GearSimulation)
     {
-        GearSimulation->FillOutput(PendingOutput.GearResultOutput_Internal);
+        GearSimulation->FillOutput(PendingOutput.GearPacket);
     }
     if (bPendingPublication) PublishPendingOutput_Internal();
     bPendingGearSolve = bPendingPublication = false;
@@ -1051,25 +1055,25 @@ void FAircraftPhysicsAsync::PublishPendingOutput_Internal()
     if(PendingOutput.bHasGroundBalance)Destination.GroundBalance=PendingOutput.GroundBalance;
 #endif
     Destination.ControlLawPublication=PendingOutput.ControlLawPublication;
-    Destination.ResultAircraftInput = PendingOutput.ResultAircraftInput;
-    Destination.AircraftSystemsOutput_Internal = PendingOutput.AircraftSystemsOutput_Internal;
-    Destination.GearResultOutput_Internal = PendingOutput.GearResultOutput_Internal;
+    Destination.ResultInput = PendingOutput.ResultInput;
+    Destination.FlightPacket = PendingOutput.FlightPacket;
+    Destination.GearPacket = PendingOutput.GearPacket;
     FinalizeOutputData_Internal();
 }
 
 bool FAircraftPhysicsAsync::InstallConfiguration_Internal(const FAircraftAsyncInput& Input)
 {
-    if(!Input.bHasConfiguration || !CanInstallAircraftConfiguration_Internal(SimulationEpoch,Input.SimulationEpoch,ActiveConfiguration,Input.FlightConfiguration_Internal))return false;
+    if(!Input.bHasConfiguration || !CanInstallAircraftConfiguration_Internal(SimulationEpoch,Input.SimulationEpoch,ActiveConfiguration,Input.FlightConfiguration))return false;
     if(ControlLawHost)
     {
-        const uint64 Revision=Input.FlightConfiguration_Internal.Revision;
+        const uint64 Revision=Input.FlightConfiguration.Revision;
         if(ControlLawHost->GetBank().Revision!=Revision &&
-            (!Input.bHasControlLawBank || Input.ControlLawBank_Internal.Revision!=Revision))return false;
-        if(Input.bHasControlLawBank && Input.ControlLawBank_Internal.Revision!=Revision)return false;
+            (!Input.bHasControlLawBank || Input.ControlLawBank.Revision!=Revision))return false;
+        if(Input.bHasControlLawBank && Input.ControlLawBank.Revision!=Revision)return false;
         if(ControlLawHost->GetBank().Revision!=Revision)
         {
-            if(!bHasControlLawObservation || !RigidParticle || Input.ControlLawRevision_Internal!=Revision ||
-                Input.ControlLawLayout_Internal!=Input.ControlLawBank_Internal.LayoutFingerprint)return false;
+            if(!bHasControlLawObservation || !RigidParticle || Input.ControlLawRevision!=Revision ||
+                Input.ControlLawLayout!=Input.ControlLawBank.LayoutFingerprint)return false;
             auto Observation=LastControlLawObservation;
             const double Now=double(GetSimTime_Internal())+double(GetDeltaTime_Internal());
             const double Age=FMath::Max(0.0,Now-Observation.SimulationTimeSeconds);
@@ -1083,13 +1087,13 @@ bool FAircraftPhysicsAsync::InstallConfiguration_Internal(const FAircraftAsyncIn
             Observation.AngularVelocityFRDRadPerSecond=AircraftPhysicsMath::AxialUEToFRD_Internal(
                 Observation.BodyToWorldUE.UnrotateVector(FVector(RigidParticle->GetW())));
             Observation.MassKg=RigidParticle->M();
-            const auto& Raw=Input.RawAircraftInput_Internal;
-            Observation.PilotAxes=FVector(Raw.FlightControlInput.RollInput,Raw.FlightControlInput.PitchInput,Raw.FlightControlInput.YawInput);
-            Observation.PilotFlaps=Raw.FlightControlInput.FlapInput;Observation.PilotAirbrake=Raw.FlightControlInput.AirBrakeInput;
+            const auto& Raw=Input.RawInput;
+            Observation.PilotAxes=FVector(Raw.Flight.Roll,Raw.Flight.Pitch,Raw.Flight.Yaw);
+            Observation.PilotFlaps=Raw.Flight.Flaps;Observation.PilotAirbrake=Raw.Flight.AirBrake;
             Observation.ShapedPilotAxes=FVector(
-                ShapeInput_Internal(float(Observation.PilotAxes.X),Input.FlightConfiguration_Internal.Controls.RollInputExponent),
-                ShapeInput_Internal(float(Observation.PilotAxes.Y),Input.FlightConfiguration_Internal.Controls.PitchInputExponent),
-                ShapeInput_Internal(float(Observation.PilotAxes.Z),Input.FlightConfiguration_Internal.Controls.YawInputExponent));
+                ShapeInput_Internal(float(Observation.PilotAxes.X),Input.FlightConfiguration.Controls.RollInputExponent),
+                ShapeInput_Internal(float(Observation.PilotAxes.Y),Input.FlightConfiguration.Controls.PitchInputExponent),
+                ShapeInput_Internal(float(Observation.PilotAxes.Z),Input.FlightConfiguration.Controls.YawInputExponent));
             Observation.AchievedVirtualControl=State.AchievedVirtualControl;
             Observation.AllocationTrackingReference=State.AllocationTrackingReference;Observation.ActuatorAuthorityLoss=State.ActuatorAuthorityLoss;
             Observation.PreviousAutomaticTrimPitchRadians=State.AutoTrimPitchRadians;
@@ -1108,26 +1112,26 @@ bool FAircraftPhysicsAsync::InstallConfiguration_Internal(const FAircraftAsyncIn
                 Observation.Engines[I].NetThrustN=State.Engines[I].NetThrustN;
                 Observation.Engines[I].Status=State.Engines[I].StatusFlags;
                 for(int32 J=0;J<3;++J)Observation.Engines[I].SpoolRadiansPerSecond[J]=State.Engines[I].SpoolRadiansPerSecond[J];
-                Observation.Engines[I].PilotThrottle=Raw.EngineCommandInput[I].Throttle;
-                Observation.Engines[I].PilotVectorPitch=Raw.EngineCommandInput[I].ThrustVectorPitch;
-                Observation.Engines[I].PilotVectorYaw=Raw.EngineCommandInput[I].ThrustVectorYaw;
+                Observation.Engines[I].PilotThrottle=Raw.Engines[I].Throttle;
+                Observation.Engines[I].PilotVectorPitch=Raw.Engines[I].ThrustVectorPitch;
+                Observation.Engines[I].PilotVectorYaw=Raw.Engines[I].ThrustVectorYaw;
             }
-            if(!ControlLawHost->TryInstallBank(Input.ControlLawBank_Internal,Observation,
-                &Input.FlightConfiguration_Internal.Tables,true,&Input.ControlLawRequest_Internal,
-                &Input.ControlLawSetpoints_Internal))return false;
+            if(!ControlLawHost->TryInstallBank(Input.ControlLawBank,Observation,
+                &Input.FlightConfiguration.Tables,true,&Input.ControlLawRequest,
+                &Input.ControlLawSetpoints))return false;
         }
     }
     const bool bFirstInstall=ActiveConfiguration.Revision==0;
     if(bFirstInstall && ControlLawPhysicalRestore.bValid &&
-        !ValidateAircraftControlLawPhysicalCheckpoint(ControlLawPhysicalRestore,Input.FlightConfiguration_Internal))return false;
-    ActiveConfiguration=Input.FlightConfiguration_Internal;
+        !ValidateAircraftControlLawPhysicalCheckpoint(ControlLawPhysicalRestore,Input.FlightConfiguration))return false;
+    ActiveConfiguration=Input.FlightConfiguration;
     WingGroundCache.Reset();
     if(bFirstInstall)
     {
         // Native Chaos must integrate omega x (I omega) for the installed full tensor.
         // Rotor gyro/reaction in propulsion is a separate physical load, not this rigid-body term.
         if(RigidParticle)RigidParticle->SetGyroscopicTorqueEnabled(true);
-        const auto& TrimRestore=Input.TrimRestore_Internal;
+        const auto& TrimRestore=Input.TrimRestore;
         if(TrimRestore.bValid&&TrimRestore.LayoutHash==ActiveConfiguration.Controls.TrimLayoutHash)
         {State.PilotTrim=TrimRestore.State;State.AutoTrimPitchRadians=TrimRestore.AutoPitchRadians;}
 #if WITH_DEV_AUTOMATION_TESTS
@@ -1135,7 +1139,7 @@ bool FAircraftPhysicsAsync::InstallConfiguration_Internal(const FAircraftAsyncIn
 #endif
         State.bControlInitialized=true;
         InitializeMassBalance_Internal(ActiveConfiguration.MassBalance,State);
-        const auto& Restore=Input.FuelRestore_Internal;
+        const auto& Restore=Input.FuelRestore;
         const bool bRestore=Restore.bValid && Restore.LayoutHash==ActiveConfiguration.MassBalance.FuelLayoutHash;
         if(bRestore)State.Fuel=Restore.Fuel;
         InitializePropulsion_Internal(ActiveConfiguration,State);
@@ -1233,7 +1237,7 @@ void FAircraftPhysicsAsync::RejectFlightStep_Internal(EAircraftNumericalFault Fa
         BodyActivation.Merge(GravityActivation);
     }
 
-    PendingOutput.AircraftSystemsOutput_Internal.Reset();PendingOutput.GearResultOutput_Internal.Reset();PendingOutput.ResultAircraftInput={};
+    PendingOutput.FlightPacket.Reset();PendingOutput.GearPacket.Reset();PendingOutput.ResultInput={};
     PendingOutput.bValid=false;PendingOutput.NumericalFault=LatchedNumericalFault;
     PendingOutput.AppliedDamage=State.Damage;PendingOutput.AcknowledgedDamageSequence=State.Damage.AcknowledgedSequence;
     PendingOutput.PublishedFieldMask=AircraftTelemetryFields::Flight|AircraftTelemetryFields::Event;

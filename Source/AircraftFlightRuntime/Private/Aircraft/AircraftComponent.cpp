@@ -93,13 +93,13 @@ void UAircraftComponent::InitializeGearWheelsOutput()
     }
 
     const int32 NumWheels = GearWheelSetups.Num();
-    AircraftSystemsOutput.GearWheelsOutput.SetNum(NumWheels);
+    AircraftSystemsOutput.Gear.Wheels.SetNum(NumWheels);
     GearAnimationSuspensionAxes.SetNum(NumWheels);
 
     for (int32 WheelIndex = 0; WheelIndex < NumWheels; ++WheelIndex)
     {
         const FAircraftWheelSetup& Setup = GearWheelSetups[WheelIndex];
-        FGearWheelOutput& Result = AircraftSystemsOutput.GearWheelsOutput[WheelIndex];
+        FAircraftWheelOutput& Result = AircraftSystemsOutput.Gear.Wheels[WheelIndex];
         Result.WheelIndex = WheelIndex;
         Result.BoneName = Setup.BoneName;
         Result.WheelRadiusCm = FMath::IsFinite(Setup.WheelConfig.WheelRadius) ?
@@ -119,84 +119,82 @@ void UAircraftComponent::InitializeGearWheelsOutput()
     }
 }
 
-TArray<FGearWheelOutput> UAircraftComponent::CalculateGearWheelsOutput()
+void UAircraftComponent::ClearGearWheelsOutput()
+{
+    AircraftSystemsOutput.Gear.Reset();
+    LocalDiagnostics.Gear.Reset();
+    GearAnimationSuspensionAxes.Reset();
+}
+
+void UAircraftComponent::ApplyGearPhysicsPacket_GameThread(const FAircraftGearPhysicsPacket& G)
 {
     if (!IsGearSystemEnabled())
     {
         ClearGearWheelsOutput();
-        return {};
+        return;
     }
 
-    const int32 NumWheels = GearWheelSetups.Num();
-    if (GearAnimationSuspensionAxes.Num() != NumWheels)
+    const int32 NumSetups = GearWheelSetups.Num();
+    if (GearAnimationSuspensionAxes.Num() != NumSetups) InitializeGearWheelsOutput();
+    auto& DestGear = AircraftSystemsOutput.Gear;
+    DestGear.bAnyWheelOnGround = G.bAnyWheelOnGround;
+    DestGear.NumWheelsOnGround = G.NumWheelsOnGround;
+    DestGear.WheelContactMask = int32(G.WheelContactMask);
+    DestGear.GroundSupportRatio = G.GroundSupportRatio;
+    DestGear.AppliedSteeringCommand = G.AppliedSteeringCommand;
+    DestGear.AppliedLeftBrakePressure = G.AppliedLeftBrakePressure;
+    DestGear.AppliedRightBrakePressure = G.AppliedRightBrakePressure;
+    DestGear.bParkingBrakeCommand = G.bParkingBrakeCommand;
+    DestGear.EffectiveGravityMagnitude = G.EffectiveGravityMagnitude;
+    DestGear.Wheels.SetNum(NumSetups);
+    LocalDiagnostics.Gear.bSprungLoadEquilibriumValid = G.bSprungLoadEquilibriumValid;
+    const uint8 TraceCount = FMath::Min<uint8>(G.WheelCount, AircraftLimits::MaxGearWheels);
+    LocalDiagnostics.Gear.WheelTraces.SetNum(TraceCount);
+    for (int32 WheelIndex = 0; WheelIndex < NumSetups; ++WheelIndex)
     {
-        InitializeGearWheelsOutput();
-    }
-
-    TArray<FGearWheelOutput> OutWheels;
-    OutWheels.SetNum(NumWheels);
-
-    for (int32 WheelIndex = 0; WheelIndex < NumWheels; ++WheelIndex)
-    {
-        FGearWheelOutput& Result = OutWheels[WheelIndex];
+        FAircraftWheelOutput& Result = DestGear.Wheels[WheelIndex];
         const FAircraftWheelSetup& Setup = GearWheelSetups[WheelIndex];
         Result.WheelIndex = WheelIndex;
         Result.BoneName = Setup.BoneName;
-        Result.WheelRadiusCm = FMath::IsFinite(Setup.WheelConfig.WheelRadius) ?
-            FMath::Max(0.0f, Setup.WheelConfig.WheelRadius) : 0.0f;
+        Result.WheelRadiusCm = FMath::IsFinite(Setup.WheelConfig.WheelRadius) ? FMath::Max(0.0f, Setup.WheelConfig.WheelRadius) : 0.0f;
         Result.ResetDynamicState();
         Result.SpindleAxis = NormalizeAircraftSpindleAxis(Setup.SpindleAxis);
-
-        if (!GearInternalOutput.Wheels.IsValidIndex(WheelIndex))
-        {
-            continue;
-        }
-
-        const FWheelResultOutput& WheelOutput = GearInternalOutput.Wheels[WheelIndex];
+        if (WheelIndex >= int32(TraceCount)) continue;
+        const FAircraftWheelPhysicsPacket& W = G.Wheels[WheelIndex];
         const FAircraftWheelConfig& Config = Setup.WheelConfig;
-        const float SuspensionOffsetCm = FMath::IsFinite(WheelOutput.SuspensionOffset) ?
-            WheelOutput.SuspensionOffset : 0.0f;
-        const float SpinDegrees = FMath::IsFinite(WheelOutput.RotationAngleDegrees) ?
-            WheelOutput.RotationAngleDegrees : 0.0f;
-        const float SteeringDegrees = FMath::IsFinite(WheelOutput.SteeringAngle) ?
-            WheelOutput.SteeringAngle : 0.0f;
-
+        const float SuspensionOffsetCm = FMath::IsFinite(W.SuspensionOffsetCm) ? W.SuspensionOffsetCm : 0.0f;
         Result.bIsValid = true;
-        Result.SpinAngleDegrees = SpinDegrees;
-        Result.SteeringAngleDegrees = SteeringDegrees;
+        Result.SpinAngleDegrees = FMath::IsFinite(W.SpinAngleDegrees) ? W.SpinAngleDegrees : 0.0f;
+        Result.SteeringAngleDegrees = FMath::IsFinite(W.SteeringAngleDegrees) ? W.SteeringAngleDegrees : 0.0f;
         Result.LocationOffset = -GearAnimationSuspensionAxes[WheelIndex] * SuspensionOffsetCm;
-        Result.WheelRPM = AircraftGearMath::AnimationWheelRPM(
-            WheelOutput.AngularVelocityRadPerSecond);
-        Result.SuspensionCompression = AircraftGearMath::SuspensionCompression(
-            SuspensionOffsetCm, Config.SuspensionMaxRaise, Config.SuspensionMaxDrop);
+        Result.WheelRPM = AircraftGearMath::AnimationWheelRPM(W.AngularVelocityRadPerSecond);
+        Result.SuspensionCompression = AircraftGearMath::SuspensionCompression(SuspensionOffsetCm, Config.SuspensionMaxRaise, Config.SuspensionMaxDrop);
         Result.SuspensionOffsetCm = SuspensionOffsetCm;
-        Result.WheelRadiusCm = FMath::IsFinite(WheelOutput.WheelRadius) &&
-            WheelOutput.WheelRadius > UE_SMALL_NUMBER ?
-            WheelOutput.WheelRadius : Result.WheelRadiusCm;
-        Result.SpringForceN = FMath::IsFinite(WheelOutput.SpringForce) ?
-            FMath::Max(0.0f, WheelOutput.SpringForce) : 0.0f;
-        Result.AppliedBrakeTorqueNm = FMath::IsFinite(WheelOutput.AppliedBrakeTorqueNm) ?
-            FMath::Max(0.0f, WheelOutput.AppliedBrakeTorqueNm) : 0.0f;
-        Result.SlipAngleDegrees = FMath::IsFinite(WheelOutput.SlipAngle) ?
-            WheelOutput.SlipAngle : 0.0f;
-        Result.SlipMagnitudePercent = FMath::IsFinite(WheelOutput.SlipMagnitude) ?
-            FMath::Max(0.0f, WheelOutput.SlipMagnitude) : 0.0f;
-        Result.SkidMagnitudeDegrees = FMath::IsFinite(WheelOutput.SkidMagnitude) ?
-            FMath::Max(0.0f, WheelOutput.SkidMagnitude) : 0.0f;
-        Result.bInContact = WheelOutput.bInContact;
-        Result.bIsLocked = WheelOutput.bIsLocked;
-        Result.bIsSlipping = WheelOutput.bIsSlipping;
-        Result.bIsSkidding = WheelOutput.bIsSkidding;
-        Result.bAntiSkidActive = WheelOutput.bAntiSkidActive;
+        if (FMath::IsFinite(W.WheelRadiusCm) && W.WheelRadiusCm > UE_SMALL_NUMBER) Result.WheelRadiusCm = W.WheelRadiusCm;
+        Result.SpringForceN = FMath::IsFinite(W.SpringForceN) ? FMath::Max(0.0f, W.SpringForceN) : 0.0f;
+        Result.WheelLoadForceN = FMath::IsFinite(W.WheelLoadForceN) ? FMath::Max(0.0f, W.WheelLoadForceN) : 0.0f;
+        Result.AppliedBrakeTorqueNm = FMath::IsFinite(W.AppliedBrakeTorqueNm) ? FMath::Max(0.0f, W.AppliedBrakeTorqueNm) : 0.0f;
+        Result.AppliedBrakePressure = FMath::IsFinite(W.AppliedBrakePressure) ? FMath::Clamp(W.AppliedBrakePressure, 0.0f, 1.0f) : 0.0f;
+        Result.SlipAngleDegrees = FMath::IsFinite(W.SlipAngleDegrees) ? W.SlipAngleDegrees : 0.0f;
+        Result.SlipMagnitudePercent = FMath::IsFinite(W.SlipMagnitudePercent) ? FMath::Max(0.0f, W.SlipMagnitudePercent) : 0.0f;
+        Result.SkidMagnitudeDegrees = FMath::IsFinite(W.SkidMagnitudeDegrees) ? FMath::Max(0.0f, W.SkidMagnitudeDegrees) : 0.0f;
+        Result.bInContact = W.bInContact;
+        Result.bIsLocked = W.bIsLocked;
+        Result.bIsSlipping = W.bIsSlipping;
+        Result.bIsSkidding = W.bIsSkidding;
+        Result.bAntiSkidActive = W.bAntiSkidActive;
+        FAircraftWheelTraceDiagnostic& Trace = LocalDiagnostics.Gear.WheelTraces[WheelIndex];
+        Trace.TraceStart = W.TraceStart;
+        Trace.TraceEnd = W.TraceEnd;
+        Trace.ContactPoint = W.ContactPoint;
+        Trace.HitLocation = W.HitLocation;
+        Trace.HitNormal = W.HitNormal;
+        Trace.SkidNormal = W.SkidNormal;
+        Trace.SteeringTargetAngleDegrees = W.SteeringTargetAngleDegrees;
+        Trace.SteeringSpeedScale = W.SteeringSpeedScale;
+        Trace.bBrakeFallbackActive = W.bBrakeFallbackActive;
+        Trace.bBrakeSolveFailed = W.bBrakeSolveFailed;
     }
-
-    return OutWheels;
-}
-
-void UAircraftComponent::ClearGearWheelsOutput()
-{
-    AircraftSystemsOutput.GearWheelsOutput.Reset();
-    GearAnimationSuspensionAxes.Reset();
 }
 
 USkeletalMeshComponent* UAircraftComponent::GetMesh_Implementation() const
@@ -275,18 +273,18 @@ bool UAircraftComponent::RebuildPhysicsConfiguration_GameThread(FText& OutError)
         if(bFuelLayoutChanged)
         {
             UE_LOG(LogTemp,Warning,TEXT("Fuel layout changed: resetting inventory and reseeding tank/route switches."));
-            RawAircraftInput.FuelCommandInput.TankFeedOpenMask = 0xFFFF;
+            RawAircraftInput.Fuel.TankFeedOpenMask = 0xFFFF;
         }
-        RawAircraftInput.FuelCommandInput.FuelTransferEnabledMask =
+        RawAircraftInput.Fuel.FuelTransferEnabledMask =
             MakeInitialFuelCommandInput_Internal(Candidate->MassBalance).FuelTransferEnabledMask;
     }
     if(!TrimLedger)TrimLedger=MakeShared<FAircraftTrimLedger>();
-    if(TrimLedger->bBound&&TrimLedger->LayoutHash!=Candidate->Controls.TrimLayoutHash)RawAircraftInput.FlightControlInput.Trim={};
+    if(TrimLedger->bBound&&TrimLedger->LayoutHash!=Candidate->Controls.TrimLayoutHash)RawAircraftInput.Flight.Trim={};
     TrimLedger->Bind(Candidate->Controls.TrimLayoutHash);
     RebindControlLawIntent_GameThread(*Laws);
     CachedPhysicsConfiguration=Candidate;CachedControlLaws=Laws;ConfigurationRevision=Candidate->Revision;
     if(ControlLawRuntime)ControlLawRuntime->Sources.Add(Laws);
-    RawAircraftInput.EnginesNumber = Candidate->EngineCount;
+    InstalledEngineCount = Candidate->EngineCount;
     if((bTopologyChanged||bLawLayoutChanged) && AircraftPhysicsAsync) RecreatePhysicsState();
     return true;
 }
@@ -370,21 +368,21 @@ void UAircraftComponent::SendDataToPhysicsThread()
         !AircraftPhysicsAsync || !CachedPhysicsConfiguration)return;
     auto* Input=AircraftPhysicsAsync->GetProducerInputData_External();
     if(!Input)return;
-    Input->TrimCommands_Internal={};Input->TrimRestore_Internal={};
-    if(TrimLedger){Input->TrimCommands_Internal=TrimLedger->Pending;if(AcknowledgedConfigurationRevision==0)Input->TrimRestore_Internal=TrimLedger->Checkpoint;}
-    Input->FuelCommands_Internal.Reset();Input->FuelRestore_Internal={};
+    Input->TrimCommands={};Input->TrimRestore={};
+    if(TrimLedger){Input->TrimCommands=TrimLedger->Pending;if(AcknowledgedConfigurationRevision==0)Input->TrimRestore=TrimLedger->Checkpoint;}
+    Input->FuelCommands.Reset();Input->FuelRestore={};
     if(FuelLedger)
     {
-        Input->FuelCommands_Internal=FuelLedger->Pending;
-        Input->FuelCommands_Internal.ConfigurationRevision=ConfigurationRevision;
-        if(AcknowledgedConfigurationRevision==0)Input->FuelRestore_Internal=FuelLedger->Checkpoint;
+        Input->FuelCommands=FuelLedger->Pending;
+        Input->FuelCommands.ConfigurationRevision=ConfigurationRevision;
+        if(AcknowledgedConfigurationRevision==0)Input->FuelRestore=FuelLedger->Checkpoint;
     }
 #if WITH_DEV_AUTOMATION_TESTS
     Input->bCaptureGroundBalance=CVarAircraftGroundTrace.GetValueOnGameThread()!=0;
 #endif
     Input->OverspeedAcknowledgedSequence=DamageLedger?DamageLedger->OverspeedSequence:0;
-    Input->Events_Internal.Reset();
-    if(DamageLedger) DamageLedger->Publish(Input->Events_Internal.Damage);
+    Input->Events.Reset();
+    if(DamageLedger) DamageLedger->Publish(Input->Events.Damage);
     Input->InputSequence=++InputSequence;Input->SimulationEpoch=SimulationEpoch;
     Input->RequestedTelemetryMask=AircraftTelemetryFields::BasicRequest |
         (bEnableDebugMode ? AircraftTelemetryFields::Diagnostics : 0u);
@@ -392,27 +390,27 @@ void UAircraftComponent::SendDataToPhysicsThread()
     Input->bHasControlLawBank=Input->bHasConfiguration && CachedControlLaws.IsValid();
     if(Input->bHasConfiguration)
     {
-        Input->FlightConfiguration_Internal=*CachedPhysicsConfiguration;
-        if(CachedControlLaws)Input->ControlLawBank_Internal=CachedControlLaws->Bank;
+        Input->FlightConfiguration=*CachedPhysicsConfiguration;
+        if(CachedControlLaws)Input->ControlLawBank=CachedControlLaws->Bank;
     }
-    RawAircraftInput.EnginesNumber = CachedPhysicsConfiguration->EngineCount;
-    Input->ControlLawRevision_Internal=ConfigurationRevision;
-    Input->ControlLawLayout_Internal=CachedControlLaws?CachedControlLaws->Bank.LayoutFingerprint:0;
-    Input->ControlLawRequest_Internal={};Input->ControlLawSetpoints_Internal={};
+    InstalledEngineCount = CachedPhysicsConfiguration->EngineCount;
+    Input->ControlLawRevision=ConfigurationRevision;
+    Input->ControlLawLayout=CachedControlLaws?CachedControlLaws->Bank.LayoutFingerprint:0;
+    Input->ControlLawRequest={};Input->ControlLawSetpoints={};
     if(ControlLawCommands)
     {
-        Input->ControlLawRequest_Internal.Sequence=ControlLawCommands->Sequence;
+        Input->ControlLawRequest.Sequence=ControlLawCommands->Sequence;
         const int32 Slot=ResolveControlLawEntry_GameThread(RequestedControlLaw);
-        Input->ControlLawRequest_Internal.Slot=RequestedControlLaw.IsNone() || Slot==INDEX_NONE?
+        Input->ControlLawRequest.Slot=RequestedControlLaw.IsNone() || Slot==INDEX_NONE?
             AircraftControlLawLimits::InvalidSlot:uint8(Slot);
-        Input->ControlLawSetpoints_Internal=ControlLawCommands->Setpoints;
+        Input->ControlLawSetpoints=ControlLawCommands->Setpoints;
     }
-    Input->RawAircraftInput_Internal=RawAircraftInput;
-    Input->Environment_Internal.WindOffsetWorldMps=EnvironmentWindOffsetWorldMps;
-    Input->GearControlSettings_Internal=GearControlSettings;
+    Input->RawInput=RawAircraftInput;
+    Input->Environment.WindOffsetWorldMps=EnvironmentWindOffsetWorldMps;
+    Input->GearControlSettings=GearControlSettings;
     Input->bExternalGroundContact=bExternalGroundContact;
     Input->bGearSystemEnabled=IsGearSystemEnabled();
-    Input->GearFBWCommand={};Input->GearFBWCommand.bGearDownCommand=!RawAircraftInput.GroundControlInput.bGearRetractionInput;
+    Input->GearCommand={};Input->GearCommand.bGearDownCommand=!RawAircraftInput.Gear.bGearRetracted;
 }
 
 void UAircraftComponent::ReceiveDataFromPhysicsThread()
@@ -427,6 +425,7 @@ void UAircraftComponent::ReceiveDataFromPhysicsThread()
         return;
     }
     uint32 DrainedFieldMask=0;
+    bool bReceivedValidGearPacket=false;
     while(auto Handle=AircraftPhysicsAsync->PopOutputData_External())
     {
         if(Handle->SimulationEpoch!=SimulationEpoch)continue;
@@ -453,54 +452,87 @@ void UAircraftComponent::ReceiveDataFromPhysicsThread()
 #endif
         if(!Handle->bValid)
         {
-            const auto PreviousFault=AircraftSystemsOutput.NumericalFault;
-            AircraftSystemsOutput.Reset();ResultAircraftInput={};GearInternalOutput.Reset();
-            AircraftSystemsOutput.NumericalFault=Handle->NumericalFault;
-            ApplyControlLawPublication_GameThread(Handle->ControlLawPublication,Handle->ResultAircraftInput);
+            const auto PreviousFault=AircraftSystemsOutput.Safety.NumericalFault;
+            AircraftSystemsOutput.Reset();LocalDiagnostics.Reset();
+            AircraftSystemsOutput.Safety.NumericalFault=Handle->NumericalFault;
+            ApplyControlLawPublication_GameThread(Handle->ControlLawPublication,Handle->ResultInput);
             AircraftSystemsOutput.SimulationEpoch=int64(Handle->SimulationEpoch);AircraftSystemsOutput.SimulationStep=int64(Handle->SimulationStep);
             AircraftSystemsOutput.PublishedFieldMask=int32(Handle->PublishedFieldMask);
             if(Handle->NumericalFault!=EAircraftNumericalFault::None && Handle->NumericalFault!=PreviousFault)
                 UE_LOG(LogTemp,Error,TEXT("AircraftFlight latched numerical fault stage=%d epoch=%llu step=%llu. Flight loads rejected; correct the cause and call RecoverFlightSimulation."),uint8(Handle->NumericalFault),Handle->SimulationEpoch,Handle->SimulationStep);
-            DrainedFieldMask=0;
+            DrainedFieldMask=0;bReceivedValidGearPacket=false;
             continue;
         }
-        ApplyControlLawPublication_GameThread(Handle->ControlLawPublication,Handle->ResultAircraftInput);
+        ApplyControlLawPublication_GameThread(Handle->ControlLawPublication,Handle->ResultInput);
         DrainedFieldMask|=Handle->PublishedFieldMask;
-        const auto& Packet=Handle->AircraftSystemsOutput_Internal;
+        const auto& Packet=Handle->FlightPacket;
         // Station records belong to a configuration topology. A new lumped
         // configuration has no station packet to overwrite old records.
         if((Handle->PublishedFieldMask&AircraftTelemetryFields::Configuration)!=0)
         {
-            AircraftSystemsOutput.StationDiagnostics.Reset();
-            AircraftSystemsOutput.SurfaceQueryDiagnostics={};
+            LocalDiagnostics.Stations.Reset();
+            LocalDiagnostics.SurfaceQueries={};
         }
         if((Handle->PublishedFieldMask&AircraftTelemetryFields::Flight)!=0)
         {
-            AircraftSystemsOutput.FlightAeroOutput=Packet.FlightAeroOutput;
-            AircraftSystemsOutput.OverspeedOutput=Packet.Overspeed;
-            AircraftSystemsOutput.NumericalFault=Handle->NumericalFault;
-            ResultAircraftInput=Handle->ResultAircraftInput;
-            AircraftSystemsOutput.ControlSystemOutput=Packet.Controls;
-            AircraftSystemsOutput.MassBalanceOutput=Packet.MassBalance;
+            AircraftSystemsOutput.Safety=Packet.Safety;
+            AircraftSystemsOutput.Safety.NumericalFault=Handle->NumericalFault;
+            AircraftSystemsOutput.AirData=Packet.AirData;
+            AircraftSystemsOutput.Aero=Packet.Aero;
+            AircraftSystemsOutput.ResultInput=Handle->ResultInput;
+            auto& DestCtrl=AircraftSystemsOutput.Controls;
+            const auto& SrcCtrl=Packet.Controls;
+            DestCtrl.Trim=SrcCtrl.Trim;
+            DestCtrl.bUsesArcadeLoads=SrcCtrl.bUsesArcadeLoads;
+            DestCtrl.VirtualDemand=SrcCtrl.VirtualDemand;
+            DestCtrl.AchievedVirtualControl=SrcCtrl.AchievedVirtualControl;
+            DestCtrl.TrackingIntegrator=SrcCtrl.TrackingIntegrator;
+            DestCtrl.MeasuredNormalLoadG=SrcCtrl.MeasuredNormalLoadG;
+            DestCtrl.MeasuredCStar=SrcCtrl.MeasuredCStar;
+            DestCtrl.DemandedCStar=SrcCtrl.DemandedCStar;
+            DestCtrl.GroundControlBlend=SrcCtrl.GroundControlBlend;
+            DestCtrl.CommandAgeSeconds=SrcCtrl.CommandAgeSeconds;
+            DestCtrl.StatusFlags=SrcCtrl.StatusFlags;
+            DestCtrl.FCSTickCount=SrcCtrl.FCSTickCount;
+            DestCtrl.LawTransitionCounter=SrcCtrl.LawTransitionCounter;
+            auto& DestMass=AircraftSystemsOutput.MassBalance;
+            const auto& SrcMass=Packet.MassBalance;
+            DestMass.ValidFields=SrcMass.ValidFields;
+            DestMass.TotalMassKg=SrcMass.TotalMassKg;
+            DestMass.SimulatedMassKg=SrcMass.SimulatedMassKg;
+            DestMass.FuelMassKg=SrcMass.FuelMassKg;
+            const uint8 TankCount=FMath::Min<uint8>(SrcMass.TankCount,AircraftLimits::MaxTanks);
+            DestMass.TankFuelKg.SetNum(TankCount);
+            for(uint8 I=0;I<TankCount;++I)DestMass.TankFuelKg[I]=SrcMass.TankFuelKg[I];
+            DestMass.CenterOfMassDatum_m=SrcMass.CenterOfMassDatum_m;
+            DestMass.CenterOfMassLocal_cm=SrcMass.CenterOfMassLocal_cm;
+            DestMass.PrincipalInertia_kgm2=SrcMass.PrincipalInertia_kgm2;
+            DestMass.InertiaOffDiagonal_kgm2=SrcMass.InertiaOffDiagonal_kgm2;
+            DestMass.PrincipalOrientation=SrcMass.PrincipalOrientation;
+            DestMass.EffectiveGravity_mps2=SrcMass.EffectiveGravity_mps2;
+            DestMass.TotalGravityLoad_N=SrcMass.TotalGravityLoad_N;
+            DestMass.LeakedFuelKg=SrcMass.LeakedFuelKg;
+            DestMass.DetachedFuelKg=SrcMass.DetachedFuelKg;
+            DestMass.bMassApplicationFault=SrcMass.bMassApplicationFault;
         }
         if((Handle->PublishedFieldMask&AircraftTelemetryFields::EngineSurface)!=0)
         {
-            AircraftSystemsOutput.EngineOutputs.SetNum(Packet.EngineCount);
-            for(uint8 I=0;I<Packet.EngineCount;++I)AircraftSystemsOutput.EngineOutputs[I]=Packet.Engines[I];
-            AircraftSystemsOutput.SurfaceOutputs.SetNum(Packet.SurfaceCount);
-            for(uint8 I=0;I<Packet.SurfaceCount;++I)AircraftSystemsOutput.SurfaceOutputs[I]=Packet.Surfaces[I];
-            AircraftSystemsOutput.AeroDeviceOutputs.SetNum(Packet.AeroDeviceCount);
-            for(uint8 I=0;I<Packet.AeroDeviceCount;++I)AircraftSystemsOutput.AeroDeviceOutputs[I]=Packet.AeroDevices[I];
+            AircraftSystemsOutput.Engines.SetNum(Packet.EngineCount);
+            for(uint8 I=0;I<Packet.EngineCount;++I)AircraftSystemsOutput.Engines[I]=Packet.Engines[I];
+            AircraftSystemsOutput.Controls.Surfaces.SetNum(Packet.SurfaceCount);
+            for(uint8 I=0;I<Packet.SurfaceCount;++I)AircraftSystemsOutput.Controls.Surfaces[I]=Packet.Surfaces[I];
+            AircraftSystemsOutput.AeroDevices.SetNum(Packet.AeroDeviceCount);
+            for(uint8 I=0;I<Packet.AeroDeviceCount;++I)AircraftSystemsOutput.AeroDevices[I]=Packet.AeroDevices[I];
         }
         if((Handle->PublishedFieldMask&AircraftTelemetryFields::Diagnostics)!=0)
         {
-            AircraftSystemsOutput.SurfaceQueryDiagnostics=Packet.SurfaceQueries;
+            LocalDiagnostics.SurfaceQueries=Packet.SurfaceQueries;
             const auto& Diag=Packet.AeroDiagnostics;
-            AircraftSystemsOutput.StationDiagnostics.SetNum(Diag.StationCount);
+            LocalDiagnostics.Stations.SetNum(Diag.StationCount);
             for(uint8 I=0;I<Diag.StationCount;++I)
             {
                 const auto& Source=Diag.Stations[I];
-                auto& Dest=AircraftSystemsOutput.StationDiagnostics[I];
+                auto& Dest=LocalDiagnostics.Stations[I];
                 Dest.StationId=Source.StationId;Dest.Damage=Source.Damage;
                 Dest.EffectiveAreaM2=Source.EffectiveAreaM2;
                 Dest.AlphaDegrees=FMath::RadiansToDegrees(Source.AlphaRadians);
@@ -510,7 +542,7 @@ void UAircraftComponent::ReceiveDataFromPhysicsThread()
                 Dest.ForceBodyN=Source.ForceBodyN;Dest.MomentBodyNm=Source.MomentBodyNm;
             }
         }
-        auto& PublicDamage=AircraftSystemsOutput.DamageOutput;
+        auto& PublicDamage=AircraftSystemsOutput.Damage;
         PublicDamage.bValid=Packet.Damage.bValid;
         PublicDamage.SeveredAeroStationMask=Packet.Damage.SeveredAeroStationMask;
         PublicDamage.LostControlSurfaceMask=Packet.Damage.LostControlSurfaceMask;
@@ -531,23 +563,15 @@ void UAircraftComponent::ReceiveDataFromPhysicsThread()
         AircraftSystemsOutput.SimulationTimeSeconds=Handle->SimulationTimeSeconds;
         LastOutputReceiveWorldSeconds=GetWorld()?GetWorld()->GetTimeSeconds():0;
         AircraftSystemsOutput.OutputAgeSeconds=0;
+        if(IsGearSystemEnabled())
         {
-            const auto& G=Handle->GearResultOutput_Internal;
-            GearInternalOutput.Wheels.SetNum(G.WheelCount);
-            for(uint8 I=0;I<G.WheelCount;++I)GearInternalOutput.Wheels[I]=G.Wheels[I];
-            GearInternalOutput.bAnyWheelOnGround=G.bAnyWheelOnGround;
-            GearInternalOutput.GroundSupportRatio=G.GroundSupportRatio;
-            GearInternalOutput.bSprungLoadEquilibriumValid=G.bSprungLoadEquilibriumValid;
-            GearInternalOutput.NumWheelsOnGround=G.NumWheelsOnGround;
-            GearInternalOutput.AppliedSteeringCommand=G.AppliedSteeringCommand;
-            GearInternalOutput.AppliedLeftBrakePressure=G.AppliedLeftBrakePressure;
-            GearInternalOutput.AppliedRightBrakePressure=G.AppliedRightBrakePressure;
-            GearInternalOutput.bParkingBrakeCommand=G.bParkingBrakeCommand;
-            GearInternalOutput.EffectiveGravityMagnitude=G.EffectiveGravityMagnitude;
+            ApplyGearPhysicsPacket_GameThread(Handle->GearPacket);
+            bReceivedValidGearPacket=true;
         }
     }
     if(DrainedFieldMask!=0)AircraftSystemsOutput.PublishedFieldMask=int32(DrainedFieldMask);
-    AircraftSystemsOutput.GearWheelsOutput=CalculateGearWheelsOutput();
+    if(!IsGearSystemEnabled())ClearGearWheelsOutput();
+    else if(!bReceivedValidGearPacket && AircraftSystemsOutput.Gear.Wheels.Num()!=GearWheelSetups.Num())InitializeGearWheelsOutput();
     if(const UWorld* World=GetWorld())AircraftSystemsOutput.OutputAgeSeconds=FMath::Max(0.f,float(World->GetTimeSeconds()-LastOutputReceiveWorldSeconds));
 }
 
@@ -569,7 +593,7 @@ bool UAircraftComponent::ResetAircraftDamage()
     if(CVarAircraftGroundTrace.GetValueOnGameThread()!=0)UE_LOG(LogJetFlightGroundTrace,Display,TEXT("GROUND_LIFECYCLE_V1 actor=%s reason=ResetAircraftDamage old_epoch=%llu"),*GetOwner()->GetPathName(),SimulationEpoch);
 #endif
     DamageLedger=MakeShared<FAircraftDamageLedger>();
-    AircraftSystemsOutput.DamageOutput={};
+    AircraftSystemsOutput.Damage={};
     if(IsRegistered()&&ShouldCreatePhysicsState())RecreatePhysicsState();
     else
     {
@@ -664,8 +688,8 @@ void UAircraftComponent::InitializeNewEngineControls_GameThread(const FAircraftP
     InitializeEngineControlInputs_Internal(Config, SpawnInputs, InitializedEngineControlCount);
     for (uint8 I = InitializedEngineControlCount; I < Config.EngineCount; ++I)
     {
-        auto& Engine = RawAircraftInput.EngineCommandInput[I];
-        const auto& Spawn = SpawnInputs.EngineCommandInput[I];
+        auto& Engine = RawAircraftInput.Engines[I];
+        const auto& Spawn = SpawnInputs.Engines[I];
         if (!EnginePowerStateCommanded[I])
         {
             Engine.bStarter = Spawn.bStarter;
@@ -675,7 +699,7 @@ void UAircraftComponent::InitializeNewEngineControls_GameThread(const FAircraftP
         if (!EngineThrottleCommanded[I]) Engine.Throttle = Spawn.Throttle;
     }
     InitializedEngineControlCount = Config.EngineCount;
-    RawAircraftInput.EnginesNumber = Config.EngineCount;
+    InstalledEngineCount = Config.EngineCount;
 
 }
 
@@ -920,8 +944,8 @@ void UAircraftComponent::OnDestroyPhysicsState()
     // Authority loss may already have delivered a server presentation snapshot.
     // Teardown owns local solver state, not that replicated proxy snapshot.
     if(!GetOwner() || GetOwner()->HasAuthority())
-    {AircraftSystemsOutput.Reset();ResultAircraftInput={};}
-    GearInternalOutput.Reset();LastOutputStep=0;
+    {AircraftSystemsOutput.Reset();}
+    LocalDiagnostics.Reset();LastOutputStep=0;
 }
 
 void UAircraftComponent::OnMeshPhysicsCreated()
@@ -946,7 +970,7 @@ void UAircraftComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAc
             // A newly initialized trim domain has no accepted request. Permit the hardware to resubmit its unchanged absolute value.
             if(AircraftSystemsOutput.AppliedConfigurationRevision>0)
                 for(int32 Axis=0;Axis<3;++Axis)
-                    if(RawAircraftInput.FlightControlInput.Trim.Axis(Axis).Sequence==0&&AircraftSystemsOutput.ControlSystemOutput.Trim.Axis(Axis).AcknowledgedSequence==0)
+                    if(RawAircraftInput.Flight.Trim.Axis(Axis).Sequence==0&&AircraftSystemsOutput.Controls.Trim.Axis(Axis).AcknowledgedSequence==0)
                         LastSubmittedTrim.Axis(Axis).Sequence=0;
         }
         else
@@ -1001,7 +1025,8 @@ void UAircraftComponent::DrawGearDebugTraces()
     }
 
     const FTransform ComponentTransform = TargetMesh->GetComponentTransform();
-    const FGearResultOutput& CurrentGearOut = GetGearOutput();
+    const FAircraftGearOutput& CurrentGearOut = GetGearOutput();
+    const FAircraftGearDiagnostics& CurrentGearDiag = LocalDiagnostics.Gear;
 
     for (int32 i = 0; i < GearWheelSetups.Num(); ++i)
     {
@@ -1019,18 +1044,21 @@ void UAircraftComponent::DrawGearDebugTraces()
 
         if (CurrentGearOut.Wheels.IsValidIndex(i))
         {
-            const FWheelResultOutput& WheelOut = CurrentGearOut.Wheels[i];
+            const FAircraftWheelOutput& WheelOut = CurrentGearOut.Wheels[i];
             bContact = WheelOut.bInContact;
-            ContactPoint = WheelOut.ContactPoint;
-            HitLocation = WheelOut.HitLocation;
-            HitNormal = WheelOut.HitNormal.IsNearlyZero() ? FVector::UpVector : WheelOut.HitNormal;
-            SteerAngle = WheelOut.SteeringAngle;
-            WheelRadius = FMath::Max(WheelOut.WheelRadius, Config.WheelRadius);
-
-            if (!WheelOut.TraceStart.IsNearlyZero() && !WheelOut.TraceEnd.IsNearlyZero())
+            SteerAngle = WheelOut.SteeringAngleDegrees;
+            WheelRadius = FMath::Max(WheelOut.WheelRadiusCm, Config.WheelRadius);
+        }
+        if (CurrentGearDiag.WheelTraces.IsValidIndex(i))
+        {
+            const FAircraftWheelTraceDiagnostic& Trace = CurrentGearDiag.WheelTraces[i];
+            ContactPoint = Trace.ContactPoint;
+            HitLocation = Trace.HitLocation;
+            HitNormal = Trace.HitNormal.IsNearlyZero() ? FVector::UpVector : Trace.HitNormal;
+            if (!Trace.TraceStart.IsNearlyZero() && !Trace.TraceEnd.IsNearlyZero())
             {
-                TraceStart = WheelOut.TraceStart;
-                TraceEnd = WheelOut.TraceEnd;
+                TraceStart = Trace.TraceStart;
+                TraceEnd = Trace.TraceEnd;
             }
         }
 
@@ -1089,17 +1117,18 @@ void UAircraftComponent::HandleAircraftAnimationRates(float DeltaSeconds)
         if (AnimConfig)
         {
             // 1. Calculate Target Rates
-            const float TargetPitchRate = ConvertAxisInputToRate(RawAircraftInput.FlightControlInput.PitchInput);
-            const float TargetRollRate = ConvertAxisInputToRate(RawAircraftInput.FlightControlInput.RollInput);
-            const float TargetYawRate = ConvertAxisInputToRate(RawAircraftInput.FlightControlInput.YawInput);
+            const float TargetPitchRate = ConvertAxisInputToRate(RawAircraftInput.Flight.Pitch);
+            const float TargetRollRate = ConvertAxisInputToRate(RawAircraftInput.Flight.Roll);
+            const float TargetYawRate = ConvertAxisInputToRate(RawAircraftInput.Flight.Yaw);
 
-            const float TargetFlapsRate = FMath::Clamp(ResultAircraftInput.FlightControlInput.FlapInput, 0.0f, 1.0f);
-            const float TargetAirbrakeRate = FMath::Clamp(ResultAircraftInput.FlightControlInput.AirBrakeInput, 0.0f, 1.0f);
+            const auto& AcceptedInput = AircraftSystemsOutput.ResultInput;
+            const float TargetFlapsRate = FMath::Clamp(AcceptedInput.Flight.Flaps, 0.0f, 1.0f);
+            const float TargetAirbrakeRate = FMath::Clamp(AcceptedInput.Flight.AirBrake, 0.0f, 1.0f);
             const float TargetBrakeRate = FMath::Max(
-                FMath::Clamp(ResultAircraftInput.GroundControlInput.LeftChannelBrake, 0.0f, 1.0f),
-                FMath::Clamp(ResultAircraftInput.GroundControlInput.RightChannelBrake, 0.0f, 1.0f));
+                FMath::Clamp(AcceptedInput.Gear.LeftBrake, 0.0f, 1.0f),
+                FMath::Clamp(AcceptedInput.Gear.RightBrake, 0.0f, 1.0f));
 
-            const float TargetWheelsRetractRate = RawAircraftInput.GroundControlInput.bGearRetractionInput ? 1.0f : 0.0f;
+            const float TargetWheelsRetractRate = RawAircraftInput.Gear.bGearRetracted ? 1.0f : 0.0f;
 
             // 2. Interpolate Rates towards Target
             AnimationRates.PitchRate = ResolveAnimationRate(AnimationRates.PitchRate, TargetPitchRate, AnimConfig->PitchResponse, DeltaSeconds);
@@ -1115,7 +1144,7 @@ void UAircraftComponent::HandleAircraftAnimationRates(float DeltaSeconds)
     }
 
     if (!IsGearSystemEnabled() &&
-        (!AircraftSystemsOutput.GearWheelsOutput.IsEmpty() || !GearAnimationSuspensionAxes.IsEmpty()))
+        (!AircraftSystemsOutput.Gear.Wheels.IsEmpty() || !GearAnimationSuspensionAxes.IsEmpty()))
     {
         ClearGearWheelsOutput();
     }

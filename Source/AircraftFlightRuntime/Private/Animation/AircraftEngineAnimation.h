@@ -5,7 +5,7 @@
 // -----------------------------------------------------
 
 #pragma once
-#include "Diagnostics/AircraftTelemetry.h"
+#include "Propulsion/AircraftPropulsionIOTypes.h"
 #include "Animation/AnimationConfiguration.h"
 
 /** Plain telemetry selector shared by GT proxy preparation and contract tests. */

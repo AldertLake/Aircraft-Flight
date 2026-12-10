@@ -114,7 +114,7 @@ bool UAircraftComponent::SetControlLawScalar(FName Channel,double Value)
     if(GetOwner() && !GetOwner()->HasAuthority())
     {
         if(!GetOwner()->HasLocalNetOwner())return false;
-        const FName Entry=RequestedControlLaw.IsNone()?AircraftSystemsOutput.ControlLawStatus.DefaultEntry:RequestedControlLaw;
+        const FName Entry=RequestedControlLaw.IsNone()?AircraftSystemsOutput.ControlLaw.Identity.DefaultEntry:RequestedControlLaw;
         if(Entry.IsNone())return false;
         Server_SetControlLawScalar(Entry,Channel,Value);return true;
     }
@@ -147,7 +147,7 @@ bool UAircraftComponent::SetControlLawSwitch(FName Channel,bool Value)
     if(GetOwner() && !GetOwner()->HasAuthority())
     {
         if(!GetOwner()->HasLocalNetOwner())return false;
-        const FName Entry=RequestedControlLaw.IsNone()?AircraftSystemsOutput.ControlLawStatus.DefaultEntry:RequestedControlLaw;
+        const FName Entry=RequestedControlLaw.IsNone()?AircraftSystemsOutput.ControlLaw.Identity.DefaultEntry:RequestedControlLaw;
         if(Entry.IsNone())return false;
         Server_SetControlLawSwitch(Entry,Channel,Value);return true;
     }
@@ -188,9 +188,9 @@ bool UAircraftComponent::GetPublishedBuiltInControlLawObservation(
     FAircraftBuiltInLawObservation& OutObservation, FString* OutUnavailableReason) const
 {
     check(IsInGameThread());
-    const FAircraftControlLawStatus& LawStatus = AircraftSystemsOutput.ControlLawStatus;
+    const FAircraftControlLawStatus& LawStatus = AircraftSystemsOutput.ControlLaw;
     TSharedPtr<const FAircraftControlLawRevisionMetadata> SourceOwner;
-    if (CachedControlLaws && CachedControlLaws->Bank.Revision == uint64(LawStatus.Revision))
+    if (CachedControlLaws && CachedControlLaws->Bank.Revision == uint64(LawStatus.Identity.Revision))
     {
         SourceOwner = CachedControlLaws;
     }
@@ -198,7 +198,7 @@ bool UAircraftComponent::GetPublishedBuiltInControlLawObservation(
     {
         for (const TSharedPtr<FAircraftControlLawRevisionMetadata>& R : ControlLawRuntime->Sources)
         {
-            if (R && R->Bank.Revision == uint64(LawStatus.Revision))
+            if (R && R->Bank.Revision == uint64(LawStatus.Identity.Revision))
             {
                 SourceOwner = R;
                 break;
@@ -206,7 +206,7 @@ bool UAircraftComponent::GetPublishedBuiltInControlLawObservation(
         }
     }
     const FAircraftControlLawRevisionMetadata* Source = SourceOwner.Get();
-    if (!LawStatus.bPrepared || !Source || !CachedControlLaws ||
+    if (!LawStatus.Identity.bPrepared || !Source || !CachedControlLaws ||
         Source->Bank.LayoutFingerprint != CachedControlLaws->Bank.LayoutFingerprint)
     {
         if (OutUnavailableReason)
@@ -216,7 +216,7 @@ bool UAircraftComponent::GetPublishedBuiltInControlLawObservation(
         return false;
     }
     const int32 Slot = Source->Metadata.IndexOfByPredicate(
-        [&](const FAircraftControlLawEntryMetadata& E) { return E.Name == LawStatus.ActiveEntry; });
+        [&](const FAircraftControlLawEntryMetadata& E) { return E.Name == LawStatus.Identity.ActiveEntry; });
     if (Slot < 0 || Slot >= Source->Bank.Count || Slot >= CachedControlLaws->Bindings.Count)
     {
         if (OutUnavailableReason)
@@ -227,7 +227,7 @@ bool UAircraftComponent::GetPublishedBuiltInControlLawObservation(
     }
     const FAircraftControlLawBakedEntry& Entry = Source->Bank.Entries[Slot];
     if (OutObservation.Revision == Source->Bank.Revision &&
-        OutObservation.EntryName == LawStatus.ActiveEntry &&
+        OutObservation.EntryName == LawStatus.Identity.ActiveEntry &&
         OutObservation.ProviderId == Entry.Descriptor.ProviderId &&
         OutObservation.Tables.Get() == &Source->Tables)
     {
@@ -244,7 +244,7 @@ bool UAircraftComponent::GetPublishedBuiltInControlLawObservation(
     }
     const FAircraftControlPhysicsConfig& C = Native.Controls;
     OutObservation.Revision = Source->Bank.Revision;
-    OutObservation.EntryName = LawStatus.ActiveEntry;
+    OutObservation.EntryName = LawStatus.Identity.ActiveEntry;
     OutObservation.ProviderId = Entry.Descriptor.ProviderId;
     OutObservation.Tuning.Policy = C.NativePolicy;
     OutObservation.Tuning.bEnableAlphaProtection = C.bEnableAlphaProtection;
@@ -295,7 +295,7 @@ bool UAircraftComponent::GetPreparedControlLawIdentity(
 
 void UAircraftComponent::ApplyControlLawPublication_GameThread(const FAircraftControlLawPublication& P,const FAircraftInput& Accepted)
 {
-    auto& Dest=AircraftSystemsOutput.ControlLawStatus;
+    auto& Dest=AircraftSystemsOutput.ControlLaw;
     if(!P.bPresent){Dest={};return;}
     const FAircraftControlLawRevisionMetadata* Source=nullptr;
     if(ControlLawRuntime)for(const auto& Item:ControlLawRuntime->Sources)
@@ -304,25 +304,26 @@ void UAircraftComponent::ApplyControlLawPublication_GameThread(const FAircraftCo
         CachedControlLaws->Bank.LayoutFingerprint==P.LayoutFingerprint)Source=CachedControlLaws.Get();
     if(!Source || P.SurfaceCount>Source->Bank.SurfaceCount || P.EngineCount>Source->Bank.EngineCount){Dest={};return;}
     Dest={};const auto& S=P.Status;const auto& O=P.Command;
+    auto& Id=Dest.Identity;
     auto Name=[&](uint8 Slot){return Source->Metadata.IsValidIndex(Slot)?Source->Metadata[Slot].Name:NAME_None;};
-    Dest.bPrepared=true;Dest.bHasValidCommand=S.bHasValidCommand;Dest.bFaultLatched=S.bFaultLatched;
+    Id.bPrepared=true;Dest.bHasValidCommand=S.bHasValidCommand;Dest.bFaultLatched=S.bFaultLatched;
     Dest.bScheduleLimited=S.bScheduleLimited;Dest.bOverrideRequested=S.LastRequestedSlot!=AircraftControlLawLimits::InvalidSlot;
-    Dest.DefaultEntry=Name(P.DefaultSlot);Dest.FallbackEntry=Name(P.FallbackSlot);
-    Dest.RequestedEntry=Name(Dest.bOverrideRequested?S.LastRequestedSlot:P.DefaultSlot);Dest.ActiveEntry=Name(S.ActiveSlot);
-    if(S.ActiveSlot<Source->Bank.Count)Dest.ProviderId=Source->Bank.Entries[S.ActiveSlot].Descriptor.ProviderId;
-    Dest.Revision=int64(P.Revision);Dest.FailedRevision=int64(S.FailedRevision);
+    Id.DefaultEntry=Name(P.DefaultSlot);Id.FallbackEntry=Name(P.FallbackSlot);
+    Id.RequestedEntry=Name(Dest.bOverrideRequested?S.LastRequestedSlot:P.DefaultSlot);Id.ActiveEntry=Name(S.ActiveSlot);
+    if(S.ActiveSlot<Source->Bank.Count)Id.ProviderId=Source->Bank.Entries[S.ActiveSlot].Descriptor.ProviderId;
+    Id.Revision=int64(P.Revision);Id.FailedRevision=int64(S.FailedRevision);
     const FAircraftControlLawRevisionMetadata* FailedSource=Source;
     if(S.FailedRevision!=P.Revision && ControlLawRuntime)for(const auto& Item:ControlLawRuntime->Sources)
         if(Item->Bank.Revision==S.FailedRevision){FailedSource=Item.Get();break;}
     if(S.FailedSlot<FailedSource->Bank.Count && S.FailedRevision==FailedSource->Bank.Revision)
-    {Dest.FailedEntry=FailedSource->Metadata[S.FailedSlot].Name;Dest.FailedProviderId=FailedSource->Bank.Entries[S.FailedSlot].Descriptor.ProviderId;}
+    {Id.FailedEntry=FailedSource->Metadata[S.FailedSlot].Name;Id.FailedProviderId=FailedSource->Bank.Entries[S.FailedSlot].Descriptor.ProviderId;}
     Dest.RequestSequence=int64(S.LastRequestSequence);Dest.TransitionSequence=int64(S.TransitionSequence);
-    Dest.EvaluationCount=int64(S.EvaluationCount);Dest.LastActivation=S.LastActivation;Dest.Fault=S.Fault;
-    Dest.LastRejection=S.LastRejection;Dest.CommandAgeSeconds=S.CommandAgeSeconds;
-    Dest.CommandMode=O.Mode;Dest.VirtualDemand=O.VirtualDemand;Dest.ProviderStatus=int32(O.Telemetry.ProviderStatus);
+    Dest.EvaluationCount=int64(S.EvaluationCount);Id.LastActivation=S.LastActivation;Id.Fault=S.Fault;
+    Id.LastRejection=S.LastRejection;Dest.CommandAgeSeconds=S.CommandAgeSeconds;
+    Id.CommandMode=O.Mode;Dest.VirtualDemand=O.VirtualDemand;Dest.ProviderStatus=int32(O.Telemetry.ProviderStatus);
     Dest.bOwnFlaps=O.bOwnFlaps;Dest.bOwnAirbrake=O.bOwnAirbrake;
-    Dest.RequestedFlaps=O.bOwnFlaps?O.Flaps:Accepted.FlightControlInput.FlapInput;
-    Dest.RequestedAirbrake=O.bOwnAirbrake?O.Airbrake:Accepted.FlightControlInput.AirBrakeInput;
+    Dest.RequestedFlaps=O.bOwnFlaps?O.Flaps:Accepted.Flight.Flaps;
+    Dest.RequestedAirbrake=O.bOwnAirbrake?O.Airbrake:Accepted.Flight.AirBrake;
     Dest.AchievedFlaps=P.AchievedFlaps;Dest.AchievedAirbrake=P.AchievedAirbrake;
     Dest.Surfaces.SetNum(P.SurfaceCount);Dest.Engines.SetNum(P.EngineCount);
     for(uint8 I=0;I<P.SurfaceCount;++I)
@@ -333,10 +334,10 @@ void UAircraftComponent::ApplyControlLawPublication_GameThread(const FAircraftCo
     for(uint8 I=0;I<P.EngineCount;++I)
     {
         auto& E=Dest.Engines[I];E.bOwnThrottle=(O.ThrottleMask&(1u<<I))!=0;E.bOwnVector=(O.ThrustVectorMask&(1u<<I))!=0;
-        E.RequestedThrottle=E.bOwnThrottle?O.Throttle[I]:Accepted.EngineCommandInput[I].Throttle;
+        E.RequestedThrottle=E.bOwnThrottle?O.Throttle[I]:Accepted.Engines[I].Throttle;
         E.AppliedThrottle=P.AppliedThrottle[I];
-        E.RequestedVectorPitch=E.bOwnVector?O.VectorPitch[I]:Accepted.EngineCommandInput[I].ThrustVectorPitch;
-        E.RequestedVectorYaw=E.bOwnVector?O.VectorYaw[I]:Accepted.EngineCommandInput[I].ThrustVectorYaw;
+        E.RequestedVectorPitch=E.bOwnVector?O.VectorPitch[I]:Accepted.Engines[I].ThrustVectorPitch;
+        E.RequestedVectorYaw=E.bOwnVector?O.VectorYaw[I]:Accepted.Engines[I].ThrustVectorYaw;
     }
     if(Source->Metadata.IsValidIndex(S.ActiveSlot))
     {
@@ -357,15 +358,16 @@ bool FAircraftControlLawStatus::NetSerialize(FArchive& Ar,UPackageMap* Map,bool&
     auto Enum=[&](auto& E,uint8 Maximum){uint8 V=uint8(E);Ar<<V;if(V>Maximum)Ar.SetError();if(Ar.IsLoading())E=std::decay_t<decltype(E)>(V);};
     auto Number=[&](double& N){Ar<<N;if(!FMath::IsFinite(N))Ar.SetError();};
     auto Count=[&](int32 Num,uint32 Maximum){uint32 N=Ar.IsSaving()?uint32(Num):0;Ar.SerializeBits(&N,6);if(N>Maximum)Ar.SetError();return int32(N);};
-    Bool(bPrepared);
-    if(!bPrepared){if(Ar.IsLoading())*this={};bOutSuccess=!Ar.IsError();return bOutSuccess;}
+    auto& Id=Identity;
+    Bool(Id.bPrepared);
+    if(!Id.bPrepared){if(Ar.IsLoading())*this={};bOutSuccess=!Ar.IsError();return bOutSuccess;}
     Bool(bHasValidCommand);Bool(bOverrideRequested);Bool(bFaultLatched);Bool(bScheduleLimited);
-    Name(DefaultEntry);Name(RequestedEntry);Name(ActiveEntry);Name(FallbackEntry);Name(FailedEntry);
-    Ar<<ProviderId<<FailedProviderId<<Revision<<FailedRevision<<RequestSequence<<TransitionSequence<<EvaluationCount;
-    Enum(LastActivation,uint8(EAircraftControlLawActivation::Recreation));
-    Enum(Fault,uint8(EAircraftControlLawFault::AllocationViolation));
-    Enum(LastRejection,uint8(EAircraftControlLawFault::AllocationViolation));
-    Enum(CommandMode,uint8(EAircraftControlLawCommandMode::SurfaceTargets));
+    Name(Id.DefaultEntry);Name(Id.RequestedEntry);Name(Id.ActiveEntry);Name(Id.FallbackEntry);Name(Id.FailedEntry);
+    Ar<<Id.ProviderId<<Id.FailedProviderId<<Id.Revision<<Id.FailedRevision<<RequestSequence<<TransitionSequence<<EvaluationCount;
+    Enum(Id.LastActivation,uint8(EAircraftControlLawActivation::Recreation));
+    Enum(Id.Fault,uint8(EAircraftControlLawFault::AllocationViolation));
+    Enum(Id.LastRejection,uint8(EAircraftControlLawFault::AllocationViolation));
+    Enum(Id.CommandMode,uint8(EAircraftControlLawCommandMode::SurfaceTargets));
     Number(CommandAgeSeconds);Ar<<ProviderStatus<<VirtualDemand;
     Bool(bOwnFlaps);Bool(bOwnAirbrake);Number(RequestedFlaps);Number(AchievedFlaps);Number(RequestedAirbrake);Number(AchievedAirbrake);
     if(Ar.IsSaving() && (Surfaces.Num()>24 || Engines.Num()>8 || Diagnostics.Num()>32))Ar.SetError();
@@ -378,7 +380,7 @@ bool FAircraftControlLawStatus::NetSerialize(FArchive& Ar,UPackageMap* Map,bool&
     const int32 DiagnosticCount=Count(Diagnostics.Num(),32);if(Ar.IsError()){bOutSuccess=false;return false;}
     if(Ar.IsLoading())Diagnostics.SetNum(DiagnosticCount);
     for(auto& D:Diagnostics){Name(D.Name);Name(D.Units);Bool(D.bValid);Number(D.Value);}
-    if(Revision<0 || FailedRevision<0 || RequestSequence<0 || TransitionSequence<0 || EvaluationCount<0 ||
+    if(Id.Revision<0 || Id.FailedRevision<0 || RequestSequence<0 || TransitionSequence<0 || EvaluationCount<0 ||
         CommandAgeSeconds<0 || VirtualDemand.ContainsNaN())Ar.SetError();
     bOutSuccess=bOutSuccess && !Ar.IsError();return bOutSuccess;
 }

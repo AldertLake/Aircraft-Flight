@@ -172,9 +172,9 @@ bool BuildDryCorePartition_Internal(FAircraftMassBalancePhysicsConfig& Mass,
     return true;
 }
 
-FFuelCommandInput MakeInitialFuelCommandInput_Internal(const FAircraftMassBalancePhysicsConfig& Config)
+FAircraftFuelInput MakeInitialFuelCommandInput_Internal(const FAircraftMassBalancePhysicsConfig& Config)
 {
-    FFuelCommandInput Input;
+    FAircraftFuelInput Input;
     for(uint8 I=0; I<Config.TransfersCount; ++I)
         if(Config.Transfers[I].bInitiallyEnabled) Input.FuelTransferEnabledMask |= 1u << I;
     return Input;
@@ -212,7 +212,7 @@ void SynchronizeFuelDamage_Internal(const FAircraftPhysicsConfig& Config,
 }
 
 void AllocateFuel_Internal(const FAircraftStepContext& Step,
-    const FAircraftPhysicsConfig& Config, const FFuelCommandInput& Input,
+    const FAircraftPhysicsConfig& Config, const FAircraftFuelInput& Input,
     const FAircraftFuelDemand& Demand, const FAircraftDamageState& Damage,
     FAircraftFuelState& State, FAircraftFuelAllocation& Out)
 {
@@ -426,7 +426,7 @@ void AllocateFuel_Internal(const FAircraftStepContext& Step,
 }
 
 void CommitFuel_Internal(const FAircraftStepContext& Step,
-    const FAircraftPhysicsConfig& Config, const FFuelCommandInput& Input,
+    const FAircraftPhysicsConfig& Config, const FAircraftFuelInput& Input,
     const FAircraftFuelAllocation& Allocation, const float* ActualFuelFlowKgPerSecond,
     const FAircraftDamageState& Damage, FAircraftFuelState& State,FAircraftFuelSearchDiagnostics* Diagnostics)
 {

@@ -61,9 +61,9 @@ void FAircraftAnimationInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, f
         if (UAircraftComponent* Component = AircraftAnimInst->GetAircraftComponent())
         {
             AnimationRates = Component->GetAircraftAnimationRates();
-            GearWheelsOutput = Component->AircraftSystemsOutput.GearWheelsOutput;
+            GearWheelsOutput = Component->GetGearWheelsOutput();
             SimulationEpoch = Component->AircraftSystemsOutput.SimulationEpoch;
-            bOnGround = Component->GetFlightAeroOutput().bHasGroundContact;
+            bOnGround = Component->IsOnGround();
             bEnableAircraftAnimation = Component->IsAircraftAnimationEnabled();
             PitchBones.Reset();RollBones.Reset();YawBones.Reset();FlapsBones.Reset();AirBrakeBones.Reset();
             WheelsRetractBones.Reset();BrakeBones.Reset();
@@ -75,7 +75,7 @@ void FAircraftAnimationInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, f
                 FlapsBones=Config->FlapsBones;AirBrakeBones=Config->AirBrakeBones;
                 WheelsRetractBones=Config->WheelsRetractBones;BrakeBones=Config->BrakeBones;
                 for(const auto& Binding:Config->PhysicalSurfaceBones)
-                    if(const FAircraftSurfaceOutput* Surface=Component->AircraftSystemsOutput.SurfaceOutputs.FindByPredicate(
+                    if(const FAircraftSurfaceOutput* Surface=Component->AircraftSystemsOutput.Controls.Surfaces.FindByPredicate(
                         [&](const FAircraftSurfaceOutput& Value){return Value.SurfaceId==Binding.SurfaceId;}))
                     {
                         auto& Sample=AppliedSurfaceSamples.AddDefaulted_GetRef();Sample.Transform=Binding.Transform;
@@ -85,9 +85,9 @@ void FAircraftAnimationInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, f
                             FMath::Clamp((Surface->AchievedAngleRadians-Binding.MinimumAngleRadians)/Span,0.f,1.f):0.f;
                     }
                 for(const auto& Binding:Config->PerEngineBones)
-                    if(Component->AircraftSystemsOutput.EngineOutputs.IsValidIndex(Binding.EngineIndex))
+                    if(Component->AircraftSystemsOutput.Engines.IsValidIndex(Binding.EngineIndex))
                     {
-                        const auto& Engine=Component->AircraftSystemsOutput.EngineOutputs[Binding.EngineIndex];
+                        const auto& Engine=Component->AircraftSystemsOutput.Engines[Binding.EngineIndex];
                         float Value=0;
                         if(!TryGetAircraftEngineAnimationValue(Engine,Binding.Source,Value))continue;
                         auto& Sample=AppliedEngineSamples.AddDefaulted_GetRef();Sample.Transform=Binding.Transform;
@@ -96,22 +96,22 @@ void FAircraftAnimationInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, f
                             FMath::Clamp((Value-Binding.SourceMinimum)/Span,0.f,1.f):0.f;
                     }
                 for(const auto& Binding:Config->PerEngineFans)
-                    if(Component->AircraftSystemsOutput.EngineOutputs.IsValidIndex(Binding.EngineIndex))
+                    if(Component->AircraftSystemsOutput.Engines.IsValidIndex(Binding.EngineIndex))
                     {
-                        const auto& Engine=Component->AircraftSystemsOutput.EngineOutputs[Binding.EngineIndex];
+                        const auto& Engine=Component->AircraftSystemsOutput.Engines[Binding.EngineIndex];
                         auto& Sample=AppliedFanSamples.AddDefaulted_GetRef();Sample.Fan=Binding.Fan;
                         const auto Required=Binding.bUsePropellerRPM?EAircraftEngineTelemetryField::Propeller:EAircraftEngineTelemetryField::N1;
                         Sample.RPM=(Engine.ValidFields&int32(Required))==0?0.f:(Binding.bUsePropellerRPM?Engine.PropellerRPM:
                             Engine.N1Percent*FMath::Max(Binding.Fan.MaxRPM,0.f)*0.01f);
                     }
             }
-            if(Component->FlightConfiguration&&Component->AircraftSystemsOutput.DamageOutput.bValid)
+            if(Component->FlightConfiguration&&Component->AircraftSystemsOutput.Damage.bValid)
             {
                 const USkeletalMeshComponent* Mesh=Component->GetMesh();
                 const USkeletalMesh* Asset=Mesh?Mesh->GetSkeletalMeshAsset():nullptr;
                 if(Asset)HiddenDamageBoneIndices=ResolveLostBoneMask_GameThread(
                     Component->FlightConfiguration->FlightConfiguration.Damage,
-                    Component->AircraftSystemsOutput.DamageOutput,Asset->GetRefSkeleton());
+                    Component->AircraftSystemsOutput.Damage,Asset->GetRefSkeleton());
             }
         }
         else
@@ -152,20 +152,20 @@ void UAircraftAnimationInstance::NativeUpdateAnimation(float DeltaTime)
     Super::NativeUpdateAnimation(DeltaTime);
 }
 
-bool UAircraftAnimationInstance::GetWheelAnimationResult(int32 WheelIndex,
-    FGearWheelOutput& OutResult) const
+bool UAircraftAnimationInstance::GetGearWheelOutput(int32 WheelIndex,
+    FAircraftWheelOutput& OutWheel) const
 {
     if (!AircraftProxy.GearWheelsOutput.IsValidIndex(WheelIndex))
     {
-        OutResult = FGearWheelOutput();
+        OutWheel = FAircraftWheelOutput();
         return false;
     }
 
-    OutResult = AircraftProxy.GearWheelsOutput[WheelIndex];
+    OutWheel = AircraftProxy.GearWheelsOutput[WheelIndex];
     return true;
 }
 
-bool UAircraftAnimationInstance::IsJetFlying() const
+bool UAircraftAnimationInstance::IsAirborne() const
 {
     return !AircraftProxy.bOnGround;
 }
@@ -318,7 +318,7 @@ void FAnimNode_GearController::InitializeBoneReferences(const FBoneContainer& Re
 {
     if (!AnimInstanceProxy) return;
     
-    const TArray<FGearWheelOutput>& WheelAnimData =
+    const TArray<FAircraftWheelOutput>& WheelAnimData =
         AnimInstanceProxy->GetGearAnimationResults();
     const int32 NumWheels = WheelAnimData.Num();
     WheelBones.Empty(NumWheels);
@@ -341,7 +341,7 @@ void FAnimNode_GearController::InitializeBoneReferences(const FBoneContainer& Re
     });
 }
 
-bool FAnimNode_GearController::AreWheelBindingsCurrent(const TArray<FGearWheelOutput>& Wheels) const
+bool FAnimNode_GearController::AreWheelBindingsCurrent(const TArray<FAircraftWheelOutput>& Wheels) const
 {
     if (WheelBones.Num() != Wheels.Num()) return false;
     for (const FGearBoneLookup& Wheel : WheelBones)
@@ -354,7 +354,7 @@ bool FAnimNode_GearController::IsValidToEvaluate(const USkeleton* Skeleton, cons
 {
     if (!AnimInstanceProxy) return false;
 
-    const TArray<FGearWheelOutput>& WheelAnimData =
+    const TArray<FAircraftWheelOutput>& WheelAnimData =
         AnimInstanceProxy->GetGearAnimationResults();
     if (WheelAnimData.Num() == 0)
     {
@@ -385,7 +385,7 @@ void FAnimNode_GearController::GatherDebugData(FNodeDebugData& DebugData)
 
     if (AnimInstanceProxy)
     {
-        const TArray<FGearWheelOutput>& WheelAnimData =
+        const TArray<FAircraftWheelOutput>& WheelAnimData =
             AnimInstanceProxy->GetGearAnimationResults();
         for (const FGearBoneLookup& Wheel : WheelBones)
         {
@@ -423,7 +423,7 @@ void FAnimNode_GearController::EvaluateSkeletalControl_AnyThread(
 
     if (!AnimInstanceProxy) return;
     
-    const TArray<FGearWheelOutput>& WheelAnimData =
+    const TArray<FAircraftWheelOutput>& WheelAnimData =
         AnimInstanceProxy->GetGearAnimationResults();
     if (WheelAnimData.Num() == 0)
     {
@@ -451,7 +451,7 @@ void FAnimNode_GearController::EvaluateSkeletalControl_AnyThread(
         if (!Wheel.BoneReference.IsValidToEvaluate(BoneContainer)) continue;
         if (Wheel.WheelIndex >= WheelAnimData.Num()) continue;
 
-        const FGearWheelOutput& AnimData = WheelAnimData[Wheel.WheelIndex];
+        const FAircraftWheelOutput& AnimData = WheelAnimData[Wheel.WheelIndex];
         if (!AnimData.bIsValid)
         {
             PersistentWheelSpinAngles.Remove(AnimData.BoneName);

@@ -124,10 +124,10 @@ struct FGearWheelRuntimeState
 };
 
 // =============================================================================
-//  GEAR FBW COMMAND — processed controls consumed by the gear simulation
+//  GEAR COMMAND — processed controls consumed by the gear simulation
 // =============================================================================
 
-struct FGearFBWCommand
+struct FAircraftGearCommand
 {
     float LeftBrakeCommand = 0.0f;
     float RightBrakeCommand = 0.0f;
@@ -135,6 +135,42 @@ struct FGearFBWCommand
     bool bParkingBrakeCommand = false;
     float EffectiveGravityMagnitude = 9.80665f; // effective aircraft gravity in m/s^2
     bool bGearDownCommand = true;       // false = retracted (no simulation)
+};
+
+// =============================================================================
+//  WHEEL PHYSICS PACKET — trivially-copyable PT-to-GT wheel snapshot
+// =============================================================================
+
+struct FAircraftWheelPhysicsPacket
+{
+    bool bInContact = false;
+    bool bIsLocked = false;
+    bool bIsSlipping = false;
+    bool bIsSkidding = false;
+    bool bAntiSkidActive = false;
+    bool bBrakeFallbackActive = false;
+    bool bBrakeSolveFailed = false;
+    float WheelRadiusCm = 0.0f;
+    float SuspensionOffsetCm = 0.0f;
+    float SmoothedSuspensionOffsetCm = 0.0f;
+    float SpringForceN = 0.0f;
+    float WheelLoadForceN = 0.0f;
+    float AngularVelocityRadPerSecond = 0.0f;
+    float SpinAngleDegrees = 0.0f;
+    float SteeringAngleDegrees = 0.0f;
+    float SteeringTargetAngleDegrees = 0.0f;
+    float SteeringSpeedScale = 0.0f;
+    float AppliedBrakeTorqueNm = 0.0f;
+    float AppliedBrakePressure = 0.0f;
+    float SlipAngleDegrees = 0.0f;
+    float SlipMagnitudePercent = 0.0f;
+    float SkidMagnitudeDegrees = 0.0f;
+    FVector ContactPoint = FVector::ZeroVector;
+    FVector HitLocation = FVector::ZeroVector;
+    FVector HitNormal = FVector::ZeroVector;
+    FVector SkidNormal = FVector::ZeroVector;
+    FVector TraceStart = FVector::ZeroVector;
+    FVector TraceEnd = FVector::ZeroVector;
 };
 
 // =============================================================================

@@ -9,6 +9,27 @@
 #include "Controls/AircraftControlLawTypes.h"
 #include "AircraftControlLawStatus.generated.h"
 
+/** Slow/on-change control-law identity, revision, and fault metadata. */
+USTRUCT(BlueprintType)
+struct AIRCRAFTFLIGHTRUNTIME_API FAircraftControlLawIdentity
+{
+    GENERATED_BODY()
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") bool bPrepared=false;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") FName DefaultEntry;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") FName RequestedEntry;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") FName ActiveEntry;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") FName FallbackEntry;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") FName FailedEntry;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") FGuid ProviderId;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") FGuid FailedProviderId;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") int64 Revision=0;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") int64 FailedRevision=0;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") EAircraftControlLawActivation LastActivation=EAircraftControlLawActivation::Initial;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") EAircraftControlLawFault Fault=EAircraftControlLawFault::None;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") EAircraftControlLawFault LastRejection=EAircraftControlLawFault::None;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") EAircraftControlLawCommandMode CommandMode=EAircraftControlLawCommandMode::VirtualAxes;
+};
+
 /** Named GT/network presentation. Native evaluator state and dispatch are never exposed. */
 USTRUCT(BlueprintType)
 struct AIRCRAFTFLIGHTRUNTIME_API FAircraftControlLawDiagnosticValue
@@ -44,27 +65,14 @@ USTRUCT(BlueprintType)
 struct AIRCRAFTFLIGHTRUNTIME_API FAircraftControlLawStatus
 {
     GENERATED_BODY()
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") bool bPrepared=false;
+    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") FAircraftControlLawIdentity Identity;
     UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") bool bHasValidCommand=false;
     UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") bool bOverrideRequested=false;
     UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") bool bFaultLatched=false;
     UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") bool bScheduleLimited=false;
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") FName DefaultEntry;
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") FName RequestedEntry;
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") FName ActiveEntry;
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") FName FallbackEntry;
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") FName FailedEntry;
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") FGuid ProviderId;
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") FGuid FailedProviderId;
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") int64 Revision=0;
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") int64 FailedRevision=0;
     UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") int64 RequestSequence=0;
     UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") int64 TransitionSequence=0;
     UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") int64 EvaluationCount=0;
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") EAircraftControlLawActivation LastActivation=EAircraftControlLawActivation::Initial;
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") EAircraftControlLawFault Fault=EAircraftControlLawFault::None;
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") EAircraftControlLawFault LastRejection=EAircraftControlLawFault::None;
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") EAircraftControlLawCommandMode CommandMode=EAircraftControlLawCommandMode::VirtualAxes;
     UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") double CommandAgeSeconds=0;
     UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") int32 ProviderStatus=0;
     UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") FVector VirtualDemand=FVector::ZeroVector;

@@ -471,7 +471,7 @@ bool AllocateControl_Internal(const FAircraftControlAllocationConfig& C,const FV
 }
 
 void StepBuiltInControlCore_Internal(const FAircraftStepContext& Step,const FAircraftControlPhysicsConfig& C,
-    const FAircraftCurveTablePoolPhysics& Tables,const FFlightControlInput& Pilot,
+    const FAircraftCurveTablePoolPhysics& Tables,const FAircraftFlightInput& Pilot,
     const FAircraftBuiltInControlObservations& Observations,FAircraftTrimOutput& TrimOutput,
     FAircraftBuiltInControlState& State,FAircraftControlStepResult& Out,FAircraftControlDiagnostics* Diagnostics,bool bActivationSample)
 {
@@ -483,8 +483,8 @@ void StepBuiltInControlCore_Internal(const FAircraftStepContext& Step,const FAir
         for(uint8 I=0;I<C.ActuatorsCount;++I)State.DesiredRadians[I]=Observations.AnglesRadians[I];
     }
     uint32 TransitionStatus=0;
-    const FVector Shaped(ShapeInput_Internal(Pilot.RollInput,C.RollInputExponent),
-        ShapeInput_Internal(Pilot.PitchInput,C.PitchInputExponent),ShapeInput_Internal(Pilot.YawInput,C.YawInputExponent));
+    const FVector Shaped(ShapeInput_Internal(Pilot.Roll,C.RollInputExponent),
+        ShapeInput_Internal(Pilot.Pitch,C.PitchInputExponent),ShapeInput_Internal(Pilot.Yaw,C.YawInputExponent));
     if(C.NativePolicy.bArcadeRate)
     {
         ResolvePilotTrim(C,State,TrimOutput);
@@ -804,7 +804,7 @@ void StepBuiltInControlCore_Internal(const FAircraftStepContext& Step,const FAir
 
 #if WITH_DEV_AUTOMATION_TESTS
 void StepFlightControls_Internal(const FAircraftStepContext& Step,const FAircraftPhysicsConfig& Config,
-    const FFlightControlInput& Pilot,const FAircraftBodyState& Body,const FAircraftControlSensorState& Sensors,
+    const FAircraftFlightInput& Pilot,const FAircraftBodyState& Body,const FAircraftControlSensorState& Sensors,
     const FAircraftDamageState& Damage,FAircraftPhysicsState& State,FAircraftControlStepResult& Out,FAircraftControlDiagnostics* Diagnostics)
 {
     FAircraftBuiltInControlObservations Observations;
@@ -980,7 +980,7 @@ void EvaluateLumpedPhysicalControlLoads_Internal(const FAircraftPhysicsConfig& C
 }
 
 void WriteControlTelemetry_Internal(const FAircraftPhysicsConfig& C,const FAircraftControlSensorState& Sensors,
-    const FAircraftPhysicsState& State,FAircraftSystemsPhysicsOutput& Packet,bool bIncludeSurfaces)
+    const FAircraftPhysicsState& State,FAircraftFlightPhysicsPacket& Packet,bool bIncludeSurfaces)
 {
     Packet.Controls.Trim=State.PilotTrim.Output;
     Packet.Controls.Trim.AutoPitchRadians=State.AutoTrimPitchRadians;
@@ -1007,8 +1007,8 @@ void WriteControlTelemetry_Internal(const FAircraftPhysicsConfig& C,const FAircr
 void StepOverspeed_Internal(const FAircraftStepContext& Step,const FAircraftPhysicsConfig& Config,
     const FAircraftAirData& Air,FAircraftPhysicsState& State,FAircraftForceMoment& Loads)
 {
-    Loads={};State.Overspeed={};
-    const auto& C=Config.Safety;auto& O=State.Overspeed;
+    Loads={};State.Safety={};
+    const auto& C=Config.Safety;auto& O=State.Safety;
     O.AirspeedBasis=C.VNEAirspeedBasis;
     O.SelectedAirspeedMps=C.VNEAirspeedBasis==EAircraftVNEAirspeedBasis::CAS?Air.CAS:
         (C.VNEAirspeedBasis==EAircraftVNEAirspeedBasis::EAS?Air.EAS:Air.TAS);

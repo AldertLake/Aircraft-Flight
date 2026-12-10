@@ -587,10 +587,9 @@ void StepEngineAuxiliaries(const FAircraftPhysicsConfig& Config,const FAircraftE
 
 void InitializeEngineControlInputs_Internal(const FAircraftPhysicsConfig& Config, FAircraftInput& Input, uint8 FirstSlot)
 {
-    Input.EnginesNumber = Config.EngineCount;
     for (uint8 I = FirstSlot; I < Config.EngineCount; ++I)
     {
-        auto& Engine = Input.EngineCommandInput[I];
+        auto& Engine = Input.Engines[I];
         Engine = {};
         const auto Start = Config.Engines[I].StartCondition;
         Engine.bCutoff = Start == EAircraftEngineStartCondition::Cold;
@@ -599,7 +598,7 @@ void InitializeEngineControlInputs_Internal(const FAircraftPhysicsConfig& Config
     }
 }
 
-void ResolveEngineCommands_Internal(const FAircraftPhysicsConfig& Config, const FEngineCommandInput (&Inputs)[AircraftInputLimits::MaxEngines], FAircraftEngineCommands& Out)
+void ResolveEngineCommands_Internal(const FAircraftPhysicsConfig& Config, const FAircraftEngineInput (&Inputs)[AircraftInputLimits::MaxEngines], FAircraftEngineCommands& Out)
 {
     Out = {}; Out.Count = Config.EngineCount;
     for (uint8 I = 0; I < Config.EngineCount; ++I)
@@ -881,7 +880,7 @@ void StepPropulsion_Internal(const FAircraftStepContext& Step,const FAircraftPhy
     }
 }
 
-void WriteEngineTelemetry_Internal(const FAircraftPhysicsConfig& Config,const FAircraftPhysicsState& State,FAircraftSystemsPhysicsOutput& Packet)
+void WriteEngineTelemetry_Internal(const FAircraftPhysicsConfig& Config,const FAircraftPhysicsState& State,FAircraftFlightPhysicsPacket& Packet)
 {
     Packet.EngineCount=Config.EngineCount;
     for(uint8 I=0;I<Config.EngineCount;++I)

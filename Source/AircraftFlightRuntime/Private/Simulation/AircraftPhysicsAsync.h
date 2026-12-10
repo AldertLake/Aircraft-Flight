@@ -39,34 +39,34 @@ struct FAircraftAsyncInput : public Chaos::FSimCallbackInput {
 #if WITH_DEV_AUTOMATION_TESTS
         bCaptureGroundBalance=false;
 #endif
-        Events_Internal.Reset();FuelCommands_Internal.Reset();FuelRestore_Internal={};TrimCommands_Internal={};TrimRestore_Internal={};
-        RawAircraftInput_Internal = FAircraftInput{};ControlLawRequest_Internal={};bHasControlLawBank=false;
-        ControlLawRevision_Internal=ControlLawLayout_Internal=0;ControlLawSetpoints_Internal={};
-        GearFBWCommand = FGearFBWCommand{};
+        Events.Reset();FuelCommands.Reset();FuelRestore={};TrimCommands={};TrimRestore={};
+        RawInput = FAircraftInput{};ControlLawRequest={};bHasControlLawBank=false;
+        ControlLawRevision=ControlLawLayout=0;ControlLawSetpoints={};
+        GearCommand = FAircraftGearCommand{};
         bGearSystemEnabled = false;
-        GearControlSettings_Internal = FGearControlSettings{};
+        GearControlSettings = FGearControlSettings{};
         bExternalGroundContact = false;
-        Environment_Internal = {};
+        Environment = {};
     }
 
-    FAircraftEventCommands Events_Internal; // Bounded transport; unsupported physical transitions are rejected.
-    FAircraftTrimCommands TrimCommands_Internal;
-    FAircraftTrimCheckpoint TrimRestore_Internal;
-    FAircraftFuelCommands FuelCommands_Internal;
-    FAircraftFuelCheckpoint FuelRestore_Internal;
-    FAircraftInput RawAircraftInput_Internal;
-    FAircraftControlLawRequest ControlLawRequest_Internal;
-    uint64 ControlLawRevision_Internal=0,ControlLawLayout_Internal=0;
-    FAircraftControlLawSetpointBank ControlLawSetpoints_Internal;
+    FAircraftEventCommands Events; // Bounded transport; unsupported physical transitions are rejected.
+    FAircraftTrimCommands TrimCommands;
+    FAircraftTrimCheckpoint TrimRestore;
+    FAircraftFuelCommands FuelCommands;
+    FAircraftFuelCheckpoint FuelRestore;
+    FAircraftInput RawInput;
+    FAircraftControlLawRequest ControlLawRequest;
+    uint64 ControlLawRevision=0,ControlLawLayout=0;
+    FAircraftControlLawSetpointBank ControlLawSetpoints;
     bool bHasControlLawBank=false;
-    FAircraftControlLawBankSnapshot ControlLawBank_Internal;
-    FAircraftEnvironmentInput Environment_Internal;
-    FAircraftPhysicsConfig FlightConfiguration_Internal; // Valid only when bHasConfiguration is true
+    FAircraftControlLawBankSnapshot ControlLawBank;
+    FAircraftEnvironmentInput Environment;
+    FAircraftPhysicsConfig FlightConfiguration; // Valid only when bHasConfiguration is true
 
     // Gear system input — only used when bGearSystemEnabled = true
-    FGearFBWCommand GearFBWCommand;
+    FAircraftGearCommand GearCommand;
     bool bGearSystemEnabled = false;
-    FGearControlSettings GearControlSettings_Internal;
+    FGearControlSettings GearControlSettings;
     bool bExternalGroundContact = false;
 };
 
@@ -99,17 +99,17 @@ struct FAircraftAsyncOutput : public Chaos::FSimCallbackOutput {
         bHasActivationFailure=false;ActivationFailure={};
         bHasGroundBalance=false;
 #endif
-        ResultAircraftInput={};ControlLawPublication={};
-        AircraftSystemsOutput_Internal.Reset();
-        GearResultOutput_Internal.Reset();
+        ResultInput={};ControlLawPublication={};
+        FlightPacket.Reset();
+        GearPacket.Reset();
     }
 
     FAircraftControlLawPublication ControlLawPublication;
-    FAircraftInput ResultAircraftInput;
-    FAircraftSystemsPhysicsOutput AircraftSystemsOutput_Internal;
+    FAircraftInput ResultInput;
+    FAircraftFlightPhysicsPacket FlightPacket;
 
     // Gear system output — only populated when bGearSystemEnabled = true
-    FGearPhysicsOutputPacket GearResultOutput_Internal;
+    FAircraftGearPhysicsPacket GearPacket;
 };
 
 static_assert(sizeof(FAircraftAsyncOutput)<=256*1024,"Async output exceeds reviewed transport budget");
@@ -196,7 +196,7 @@ private:
     FAircraftTrimCommands LastTrimCommands;
     FAircraftInput LastControls;
     FGearControlSettings LastGroundControls;
-    FGearFBWCommand LastGearCommand;
+    FAircraftGearCommand LastGearCommand;
     FAircraftEnvironmentInput LastEnvironment;
     bool bLastGearEnabled=false, bLastExternalGroundContact=false;
     uint32 LastRequestedTelemetryMask=AircraftTelemetryFields::BasicRequest;

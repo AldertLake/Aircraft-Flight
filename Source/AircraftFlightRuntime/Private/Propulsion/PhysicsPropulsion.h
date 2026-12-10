@@ -20,7 +20,7 @@ void InitializeEngineControlInputs_Internal(const FAircraftPhysicsConfig& Config
     FAircraftInput& Input, uint8 FirstSlot = 0);
 
 void ResolveEngineCommands_Internal(const FAircraftPhysicsConfig& Config,
-    const FEngineCommandInput (&Inputs)[AircraftInputLimits::MaxEngines], FAircraftEngineCommands& OutCommands);
+    const FAircraftEngineInput (&Inputs)[AircraftInputLimits::MaxEngines], FAircraftEngineCommands& OutCommands);
 
 void ApplyEngineAutothrottle_Internal(float Minimum,const FAircraftPhysicsState& State,
     FAircraftEngineCommands& Commands);
@@ -44,5 +44,5 @@ void StepPropulsion_Internal(const FAircraftStepContext& Step,
     FAircraftPropulsionDiagnostics* Diagnostics = nullptr);
 
 void WriteEngineTelemetry_Internal(const FAircraftPhysicsConfig& Config,
-    const FAircraftPhysicsState& State, FAircraftSystemsPhysicsOutput& OutPacket);
+    const FAircraftPhysicsState& State, FAircraftFlightPhysicsPacket& OutPacket);
 

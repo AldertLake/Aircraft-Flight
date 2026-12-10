@@ -16,18 +16,18 @@ bool BuildDryCorePartition_Internal(FAircraftMassBalancePhysicsConfig& Mass,
     const FAircraftDamagePhysicsConfig& Damage, FString& OutError);
 
 /** Initial held switch snapshot from authored routes; feed valves default open. */
-FFuelCommandInput MakeInitialFuelCommandInput_Internal(const FAircraftMassBalancePhysicsConfig& Config);
+FAircraftFuelInput MakeInitialFuelCommandInput_Internal(const FAircraftMassBalancePhysicsConfig& Config);
 
 void InitializeMassBalance_Internal(const FAircraftMassBalancePhysicsConfig& Config,
     FAircraftPhysicsState& State);
 
 void AllocateFuel_Internal(const FAircraftStepContext& Step,
-    const FAircraftPhysicsConfig& Config, const FFuelCommandInput& Input,
+    const FAircraftPhysicsConfig& Config, const FAircraftFuelInput& Input,
     const FAircraftFuelDemand& Demand, const FAircraftDamageState& Damage,
     FAircraftFuelState& State, FAircraftFuelAllocation& OutAllocation);
 
 void CommitFuel_Internal(const FAircraftStepContext& Step,
-    const FAircraftPhysicsConfig& Config, const FFuelCommandInput& Input,
+    const FAircraftPhysicsConfig& Config, const FAircraftFuelInput& Input,
     const FAircraftFuelAllocation& Allocation, const float* ActualFuelFlowKgPerSecond,
     const FAircraftDamageState& Damage, FAircraftFuelState& State,FAircraftFuelSearchDiagnostics* Diagnostics=nullptr);
 

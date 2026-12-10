@@ -380,7 +380,7 @@ void StepAtmosphere_Internal(const FAircraftStepContext& Step,
     if (bAtmosphereValid) OutAirData.ValidFields|=uint32(EAircraftAirDataField::PressureAirspeed);
 }
 
-void EvaluateSimpleAtmosphere_Internal(const FAircraftPhysicsConfig& C, float, FAircraftPhysicsState&, FAircraftSimpleStepScratch& S, FFlightAeroOutput&)
+void EvaluateSimpleAtmosphere_Internal(const FAircraftPhysicsConfig& C, float, FAircraftPhysicsState&, FAircraftSimpleStepScratch& S, FAircraftAirDataOutput&, FAircraftAeroOutput&)
 {
     const FAircraftAirData& A=S.AirData;
     S.Rho=A.Density; S.SoS=A.SoundSpeed; S.TrueMach=A.Mach;

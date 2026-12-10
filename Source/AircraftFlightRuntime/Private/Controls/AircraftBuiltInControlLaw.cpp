@@ -68,7 +68,7 @@ struct TBuiltInLaw
         S.Controller.AchievedVirtualControl=I.AchievedVirtualControl;
         S.Controller.ActuatorAuthorityLoss=I.ActuatorAuthorityLoss;
         for(int32 J=0;J<3;++J)S.Trim.Axis(J).Position=float(I.PilotTrimPosition[J]);
-        FFlightControlInput Pilot;Pilot.RollInput=float(I.PilotAxes.X);Pilot.PitchInput=float(I.PilotAxes.Y);Pilot.YawInput=float(I.PilotAxes.Z);
+        FAircraftFlightInput Pilot;Pilot.Roll=float(I.PilotAxes.X);Pilot.Pitch=float(I.PilotAxes.Y);Pilot.Yaw=float(I.PilotAxes.Z);
         FAircraftStepContext Step;Step.DtSeconds=I.DeltaSeconds;Step.SimulationTimeSeconds=I.SimulationTimeSeconds;
         Step.Step=I.SimulationStep;Step.Revision=I.ConfigurationRevision;
         StepBuiltInControlCore_Internal(Step,C.Controls,*Services.Tables,Pilot,Obs,S.Trim,S.Controller,S.Result,&S.Diagnostics,bActivation);

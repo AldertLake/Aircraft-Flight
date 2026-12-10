@@ -17,12 +17,12 @@ FAircraftControlLawInput MakeAircraftControlLawInput_Internal(const FAircraftSte
     I.SimulationTimeSeconds=Step.SolverTimeSeconds>=0?Step.SolverTimeSeconds:Step.SimulationTimeSeconds;
     I.SimulationStep=Step.Step;I.ConfigurationRevision=Step.Revision;
     I.PilotCommandAgeSeconds=Samples.PilotAgeSeconds;I.CompletedSolveAgeSeconds=Samples.CompletedSolveAgeSeconds;
-    I.PilotAxes=FVector(P.FlightControlInput.RollInput,P.FlightControlInput.PitchInput,P.FlightControlInput.YawInput);
+    I.PilotAxes=FVector(P.Flight.Roll,P.Flight.Pitch,P.Flight.Yaw);
     I.ShapedPilotAxes=FVector(ShapeInput_Internal(float(I.PilotAxes.X),C.Controls.RollInputExponent),
         ShapeInput_Internal(float(I.PilotAxes.Y),C.Controls.PitchInputExponent),ShapeInput_Internal(float(I.PilotAxes.Z),C.Controls.YawInputExponent));
     for(int32 J=0;J<3;++J)I.PilotTrimPosition[J]=S.PilotTrim.Output.Axis(J).Position;
     I.PreviousAutomaticTrimPitchRadians=S.AutoTrimPitchRadians;
-    I.PilotFlaps=P.FlightControlInput.FlapInput;I.PilotAirbrake=P.FlightControlInput.AirBrakeInput;
+    I.PilotFlaps=P.Flight.Flaps;I.PilotAirbrake=P.Flight.AirBrake;
     I.AchievedFlaps=S.FlapFraction;I.AchievedAirbrake=S.AirbrakeFraction;
     I.PositionWorldM=B.PositionWorldM;I.VelocityWorldMps=B.VelocityWorldMps;I.BodyToWorldUE=B.Orientation;
     I.AngularVelocityFRDRadPerSecond=B.AngularVelocityFRD;
@@ -58,8 +58,8 @@ FAircraftControlLawInput MakeAircraftControlLawInput_Internal(const FAircraftSte
     }
     for(uint8 J=0;J<I.EngineCount;++J)
     {
-        auto& F=I.Engines[J];F.PilotThrottle=P.EngineCommandInput[J].Throttle;
-        F.PilotVectorPitch=P.EngineCommandInput[J].ThrustVectorPitch;F.PilotVectorYaw=P.EngineCommandInput[J].ThrustVectorYaw;
+        auto& F=I.Engines[J];F.PilotThrottle=P.Engines[J].Throttle;
+        F.PilotVectorPitch=P.Engines[J].ThrustVectorPitch;F.PilotVectorYaw=P.Engines[J].ThrustVectorYaw;
         F.AppliedThrottle=S.Engines[J].AppliedThrottle;F.NetThrustN=S.Engines[J].NetThrustN;
         F.Status=S.Engines[J].StatusFlags;
         for(int32 K=0;K<3;++K)F.SpoolRadiansPerSecond[K]=S.Engines[J].SpoolRadiansPerSecond[K];
@@ -111,15 +111,15 @@ bool StepAircraftControlLaw_Internal(FAircraftControlLawHost& Host,const FAircra
     for(uint8 J=0;J<Candidate.SurfaceCommands.Count;++J)
         if(!FMath::IsFinite(Candidate.SurfaceCommands.DesiredRadians[J]))return false;
     FAircraftInput Commands=Pilot;
-    if(O.bOwnFlaps)Commands.FlightControlInput.FlapInput=float(O.Flaps);
-    if(O.bOwnAirbrake)Commands.FlightControlInput.AirBrakeInput=float(O.Airbrake);
+    if(O.bOwnFlaps)Commands.Flight.Flaps=float(O.Flaps);
+    if(O.bOwnAirbrake)Commands.Flight.AirBrake=float(O.Airbrake);
     for(uint8 J=0;J<I.EngineCount;++J)
     {
-        if(O.ThrottleMask&(uint8(1)<<J))Commands.EngineCommandInput[J].Throttle=float(O.Throttle[J]);
+        if(O.ThrottleMask&(uint8(1)<<J))Commands.Engines[J].Throttle=float(O.Throttle[J]);
         if(O.ThrustVectorMask&(uint8(1)<<J))
         {
-            Commands.EngineCommandInput[J].ThrustVectorPitch=float(O.VectorPitch[J]);
-            Commands.EngineCommandInput[J].ThrustVectorYaw=float(O.VectorYaw[J]);
+            Commands.Engines[J].ThrustVectorPitch=float(O.VectorPitch[J]);
+            Commands.Engines[J].ThrustVectorYaw=float(O.VectorYaw[J]);
         }
     }
     State.bUsesArcadeControl=Candidate.bUseArcadeLoads;

@@ -18,7 +18,7 @@ enum class EAircraftTrimMode : uint8 { Position, Rate };
 
 /** Last pilot operation, not an achieved surface angle. Positive: right roll / nose up / nose right. */
 USTRUCT(BlueprintType)
-struct FTrimAxisCommand
+struct FAircraftTrimAxisInput
 {
     GENERATED_BODY()
     UPROPERTY(BlueprintReadOnly, Category="Trim") EAircraftTrimOperation Operation=EAircraftTrimOperation::Rate;
@@ -26,14 +26,23 @@ struct FTrimAxisCommand
     UPROPERTY(BlueprintReadOnly, Category="Trim") int64 Sequence=0;
 };
 USTRUCT(BlueprintType)
-struct FTrimCommandInput
+struct FAircraftTrimInput
 {
     GENERATED_BODY()
-    UPROPERTY(BlueprintReadOnly, Category="Trim") FTrimAxisCommand Pitch;
-    UPROPERTY(BlueprintReadOnly, Category="Trim") FTrimAxisCommand Roll;
-    UPROPERTY(BlueprintReadOnly, Category="Trim") FTrimAxisCommand Rudder;
-    FTrimAxisCommand& Axis(int32 I) { return I==0?Roll:(I==1?Pitch:Rudder); }
-    const FTrimAxisCommand& Axis(int32 I) const { return I==0?Roll:(I==1?Pitch:Rudder); }
+    UPROPERTY(BlueprintReadOnly, Category="Trim") FAircraftTrimAxisInput Pitch;
+    UPROPERTY(BlueprintReadOnly, Category="Trim") FAircraftTrimAxisInput Roll;
+    UPROPERTY(BlueprintReadOnly, Category="Trim") FAircraftTrimAxisInput Rudder;
+    FAircraftTrimAxisInput& Axis(int32 I) { return I==0?Roll:(I==1?Pitch:Rudder); }
+    const FAircraftTrimAxisInput& Axis(int32 I) const { return I==0?Roll:(I==1?Pitch:Rudder); }
+    bool IsDefault() const
+    {
+        for(int32 I=0;I<3;++I)
+        {
+            const auto& A=Axis(I);
+            if(A.Operation!=EAircraftTrimOperation::Rate || A.Value!=0.f || A.Sequence!=0) return false;
+        }
+        return true;
+    }
     void Serialize(FArchive& Ar) { for(int32 I=0;I<3;++I){auto& A=Axis(I);Ar<<A.Operation<<A.Value<<A.Sequence;} }
 };
 
@@ -103,6 +112,17 @@ struct FAircraftTrimOutput
     UPROPERTY(BlueprintReadOnly, Category="Trim") int32 RejectedOperations=0;
     FAircraftTrimAxisOutput& Axis(int32 I) { return I==0?Roll:(I==1?Pitch:Rudder); }
     const FAircraftTrimAxisOutput& Axis(int32 I) const { return I==0?Roll:(I==1?Pitch:Rudder); }
+    bool IsDefault() const
+    {
+        for(int32 I=0;I<3;++I)
+        {
+            const auto& A=Axis(I);
+            if(A.Target!=0.f || A.Position!=0.f || A.RateInput!=0.f ||
+                A.Mode!=EAircraftTrimMode::Position || A.AcknowledgedSequence!=0 || A.Status!=0) return false;
+        }
+        return AppliedSurfaceRadians.IsZero() && ReferenceOffsets.IsZero() &&
+            TrimCASMps==0.f && AutoPitchRadians==0.f && RejectedOperations==0;
+    }
     void Serialize(FArchive& Ar)
     {
         for(int32 I=0;I<3;++I){auto& A=Axis(I);Ar<<A.Target<<A.Position<<A.RateInput<<A.Mode<<A.AcknowledgedSequence<<A.Status;}

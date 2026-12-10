@@ -9,6 +9,7 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "Common/AircraftDataTypes.h"
+#include "Common/AircraftInputTypes.h"
 #include "Configuration/FlightConfiguration.h"
 #include "UObject/ObjectMacros.h"
 #include "Animation/AnimationConfiguration.h"
@@ -30,57 +31,6 @@ class UAircraftAnimationInstance;
 class UCanvas;
 class FDebugDisplayInfo;
 struct FPropertyChangedEvent;
-
-
-/** Complete consolidated aircraft systems output structure. Replicated to clients. */
-USTRUCT(BlueprintType)
-struct FAircraftSystemsOutput
-{
-    GENERATED_BODY()
-
-    void Reset()
-    {
-        FlightAeroOutput = FFlightAeroOutput{};
-        GearWheelsOutput.Reset();EngineOutputs.Reset();SurfaceOutputs.Reset();AeroDeviceOutputs.Reset();StationDiagnostics.Reset();SurfaceQueryDiagnostics={};ControlSystemOutput={};ControlLawStatus={};MassBalanceOutput={};DamageOutput={};OverspeedOutput={};NumericalFault=EAircraftNumericalFault::None;
-        SimulationEpoch=SimulationStep=AppliedConfigurationRevision=0;PublishedFieldMask=0;SimulationTimeSeconds=OutputAgeSeconds=0;
-    }
-
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft Safety") FAircraftOverspeedOutput OverspeedOutput;
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft Safety") EAircraftNumericalFault NumericalFault=EAircraftNumericalFault::None;
-    /** Flight aerodynamic and atmospheric telemetry output from the simulation. */
-    UPROPERTY(BlueprintReadOnly, Category = "Flight Aero Output", meta = (DisplayName = "Flight Aero Output"))
-    FFlightAeroOutput FlightAeroOutput;
-
-    /** Prepared wheel transforms and scalar telemetry for built-in or custom Animation Blueprints. */
-    UPROPERTY(BlueprintReadOnly, Category = "Gear Wheels Output", meta = (DisplayName = "Gear Wheels Output"))
-    TArray<FGearWheelOutput> GearWheelsOutput;
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft Telemetry") TArray<FAircraftEngineOutput> EngineOutputs;
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft Telemetry") TArray<FAircraftSurfaceOutput> SurfaceOutputs;
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft Telemetry") TArray<FAircraftAeroDeviceOutput> AeroDeviceOutputs;
-    /** Detailed local-only station records, filled only for opt-in diagnostic publications. */
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft Diagnostics") TArray<FAircraftStationOutput> StationDiagnostics;
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft Diagnostics") FAircraftSurfaceQueryDiagnostics SurfaceQueryDiagnostics;
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft Telemetry") FAircraftControlSystemOutput ControlSystemOutput;
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft|Control Law") FAircraftControlLawStatus ControlLawStatus;
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft Telemetry") FAircraftMassBalanceOutput MassBalanceOutput;
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft Damage") FAircraftDamageOutput DamageOutput;
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft Telemetry") int64 SimulationEpoch = 0;
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft Telemetry") int64 SimulationStep = 0;
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft Telemetry") int64 AppliedConfigurationRevision = 0;
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft Telemetry") int32 PublishedFieldMask = 0;
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft Telemetry") double SimulationTimeSeconds = 0;
-    UPROPERTY(BlueprintReadOnly, Category="Aircraft Telemetry") float OutputAgeSeconds = 0;
-
-    /** Bounded cockpit/visual replication. Local diagnostic-only state is intentionally excluded. */
-    bool NetSerialize(FArchive& Ar, UPackageMap* Map, bool& bOutSuccess);
-
-};
-
-template<> struct TStructOpsTypeTraits<FAircraftSystemsOutput> : TStructOpsTypeTraitsBase2<FAircraftSystemsOutput>
-{
-    enum { WithNetSerializer = true };
-};
-
 class FAircraftPhysicsAsync;
 struct FAircraftRootBodyPolicy;
 struct FAircraftPhysicsConfig;
@@ -89,6 +39,7 @@ struct FAircraftFuelLedger;
 struct FAircraftTrimLedger;
 enum class EAircraftFuelOperation : uint8;
 struct FAircraftGearConstraintStorage;
+struct FAircraftGearPhysicsPacket;
 
 UCLASS()
 class AIRCRAFTFLIGHTRUNTIME_API UAircraftComponent : public UActorComponent
@@ -100,8 +51,6 @@ public:
     /** Authority-owned weather offset, added to authored mean wind before spatial shear. Invalid values are rejected. */
     UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="Aircraft|Atmosphere")
     bool SetEnvironmentWindOffsetWorldMps(FVector WindOffsetWorldMps);
-    UFUNCTION(BlueprintPure, Category="Aircraft|Atmosphere")
-    FVector GetEnvironmentWindOffsetWorldMps() const { return EnvironmentWindOffsetWorldMps; }
 
     UAircraftComponent();
     UAircraftComponent(FVTableHelper& Helper);
@@ -130,17 +79,20 @@ public:
     UPROPERTY(Replicated, Transient)
     FAircraftAnimRate AnimationRates;
 
-    /** Raw aircraft intent latched by authoritative setters and dispatched to physics. */
-    UPROPERTY(Replicated, BlueprintReadOnly, Category = "Aircraft Input")
+    /** Raw aircraft intent latched by authoritative setters and dispatched to physics.
+     *  Blueprints read this state via GetRawInput() and domain input getters. */
+    UPROPERTY(Replicated)
     FAircraftInput RawAircraftInput;
 
-    /** Latest accepted physics-reported controls, including achieved surface travel and processed ground commands. */
-    UPROPERTY(Replicated, BlueprintReadOnly, Category = "Aircraft Input")
-    FAircraftInput ResultAircraftInput;
-
-    /** Authoritative aircraft systems telemetry and gear wheel output. Replicated to clients. */
-    UPROPERTY(ReplicatedUsing=OnRep_AircraftSystemsOutput, BlueprintReadOnly, Category = "Flight Output", meta = (DisplayName = "Aircraft Systems Output"))
+    /** Authoritative aircraft systems telemetry, accepted ResultInput, and gear output. Replicated to clients.
+     *  Blueprints read this state via GetSystemsOutput() and domain output getters. */
+    UPROPERTY(ReplicatedUsing = OnRep_AircraftSystemsOutput)
     FAircraftSystemsOutput AircraftSystemsOutput;
+
+    /** Non-replicated local diagnostic records (aero stations, surface queries, wheel trace geometry).
+     *  Blueprints read this state via GetLocalDiagnostics(). */
+    UPROPERTY(Transient)
+    FAircraftLocalDiagnostics LocalDiagnostics;
 
 
 
@@ -243,8 +195,8 @@ private:
     void SendDataToPhysicsThread();
     void ReceiveDataFromPhysicsThread();
     void InitializeGearWheelsOutput();
-    TArray<FGearWheelOutput> CalculateGearWheelsOutput();
     void ClearGearWheelsOutput();
+    void ApplyGearPhysicsPacket_GameThread(const FAircraftGearPhysicsPacket& Packet);
     UFUNCTION() void OnRep_AircraftSystemsOutput();
 
     // Cached mesh pointer to avoid repeated casting every frame.
@@ -267,13 +219,14 @@ private:
     void RejectControlLawOperation_GameThread();
     void InitializeNewEngineControls_GameThread(const FAircraftPhysicsConfig& Config);
     uint8 InitializedEngineControlCount = 0;
+    uint8 InstalledEngineCount = 0;
     bool EnginePowerStateCommanded[AircraftInputLimits::MaxEngines]{};
     bool EngineThrottleCommanded[AircraftInputLimits::MaxEngines]{};
     TSharedPtr<FAircraftDamageLedger> DamageLedger;
     TSharedPtr<FAircraftFuelLedger> FuelLedger;
     TSharedPtr<FAircraftTrimLedger> TrimLedger;
-    FTrimCommandInput LastSubmittedTrim;
-    FTrimCommandInput PendingTrimAnalog;
+    FAircraftTrimInput LastSubmittedTrim;
+    FAircraftTrimInput PendingTrimAnalog;
     bool PendingTrimAnalogAxes[3]{};
     int32 LastObservedTrimRejection=0;
     void FlushTrimAnalog_GameThread();
@@ -282,6 +235,8 @@ private:
     void CaptureFuelCheckpoint_GameThread();
     bool QueueFuelOperation_GameThread(EAircraftFuelOperation Operation,int32 Index,float Value);
     bool IsConfiguredFuelTank_GameThread(int32 Index) const;
+    int32 ResolveFuelTransferRouteIndex_GameThread(int32 SourceTankIndex, int32 DestTankIndex) const;
+    bool IsTankFeedValveOpen_Internal(const FAircraftFuelInput& Fuel, int32 TankIndex) const;
     uint64 ConfigurationRevision=0, AcknowledgedConfigurationRevision=0, SimulationEpoch=0, InputSequence=0, LastOutputStep=0;
     double LastOutputReceiveWorldSeconds=0;
     double LastNetworkPublicationWorldSeconds=-1.0;
@@ -293,9 +248,6 @@ private:
 
     // Refference to aircraft animation instance
     UPROPERTY() TObjectPtr<UAircraftAnimationInstance> AircraftAnimInstance = nullptr;
-
-    // Gear system output — received from physics thread
-    FGearResultOutput GearInternalOutput;
 
     // Normalized once from the authored setup; reused by every fresh output snapshot.
     TArray<FVector> GearAnimationSuspensionAxes;
@@ -318,30 +270,9 @@ public:
     /** Builds formatted diagnostic snapshot string for logging or debug dump. */
     FString BuildDiagnosticSnapshot() const;
 #endif
-    /** Returns true if the gear system is enabled and has wheel setups. */
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Gear System")
-    bool IsGearSystemEnabled() const { return bEnableGearSystem && GearWheelSetups.Num() > 0; }
-
-    /** Returns the current gear system output (from physics thread). */
-    const FGearResultOutput& GetGearOutput() const { return GearInternalOutput; }
-
-    /** Returns the configured wheel setups. */
-    const TArray<FAircraftWheelSetup>& GetGearWheelSetups() const { return GearWheelSetups; }
-
     /** Supplies ground support from a custom raycast/gear system when JetFlight gear is disabled. Authority only. */
     UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Jet Flight Plugin|State")
     void SetExternalGroundContact(bool bInGroundContact);
-
-
-
-
-
-
-
-public:
-    UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Jet Flight Plugin|Mesh")
-    USkeletalMeshComponent* GetMesh() const;
-    virtual USkeletalMeshComponent* GetMesh_Implementation() const;
 
     /** Sets the target mesh component directly. */
     UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|Mesh")
@@ -354,70 +285,254 @@ public:
         }
     }
 
-
-
-
-
-
 protected:
-
-
     /** Sets the active flight configuration asset and syncs the resolved config to the physics thread. */
     UFUNCTION(BlueprintCallable, Category = "Jet Flight Plugin|State")
     void SetFlightConfiguration(UFixedWingFlightConfig* NewConfiguration);
 
-
-
-
     bool RebuildPhysicsConfiguration_GameThread(FText& OutError);
-public:
-    /** Raw flight commands before physics processing. */
-    UFUNCTION(BlueprintPure, Category="Aircraft Input", meta=(DisplayName="Get Flight Control Input"))
-    const FFlightControlInput& GetFlightControlInput() const { return RawAircraftInput.FlightControlInput; }
 
-    /** Copies all eight raw engine command slots, including pending commands before configuration.
-     * RawAircraftInput.EnginesNumber identifies installed engines. Game-thread access; allocates the returned array. */
-    UFUNCTION(BlueprintPure, Category="Aircraft Input", meta=(DisplayName="Get Engine Command Input"))
-    TArray<FEngineCommandInput> GetEngineCommandInput() const
+public:
+    // ── INPUT GETTERS ────────────────────────────────────────────────────
+
+    /** Complete raw pilot/system control snapshot before physics processing. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Input")
+    const FAircraftInput& GetRawInput() const { return RawAircraftInput; }
+
+    /** Raw flight commands before physics processing. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Input")
+    const FAircraftFlightInput& GetFlightInput() const { return RawAircraftInput.Flight; }
+
+    /** Raw held trim intent before physics processing. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Input")
+    const FAircraftTrimInput& GetTrimInput() const { return RawAircraftInput.Flight.Trim; }
+
+    /** Zero-allocation bounds-checked read of one raw engine slot [0..7]; invalid indices return false and clear OutEngineInput. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Input")
+    bool GetEngineInput(int32 EngineIndex, FAircraftEngineInput& OutEngineInput) const;
+
+    /** Copies all eight raw engine input slots, including pending commands before configuration.
+     *  GetInstalledEngineCount() identifies installed engines. Allocates the returned array; prefer GetEngineInput(Index) for per-tick Blueprint graphs. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Input")
+    TArray<FAircraftEngineInput> GetEngineInputs() const
     {
-        TArray<FEngineCommandInput> Commands;
-        Commands.Append(RawAircraftInput.EngineCommandInput, UE_ARRAY_COUNT(RawAircraftInput.EngineCommandInput));
+        TArray<FAircraftEngineInput> Commands;
+        Commands.Append(RawAircraftInput.Engines, UE_ARRAY_COUNT(RawAircraftInput.Engines));
         return Commands;
     }
 
     /** Raw held fuel switch state before physics processing. */
-    UFUNCTION(BlueprintPure, Category="Aircraft Input", meta=(DisplayName="Get Fuel Command Input"))
-    const FFuelCommandInput& GetFuelCommandInput() const { return RawAircraftInput.FuelCommandInput; }
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Input")
+    const FAircraftFuelInput& GetFuelInput() const { return RawAircraftInput.Fuel; }
+
+    /** Returns true if the raw tank boost-pump / supply valve bit is open for TankIndex. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Input")
+    bool IsTankFeedValveOpen(int32 TankIndex) const;
+
+    /** Returns true if the authored directed fuel transfer route SourceTankIndex -> DestTankIndex is enabled in raw input. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Input")
+    bool IsFuelTransferActive(int32 SourceTankIndex, int32 DestTankIndex) const;
 
     /** Raw steering, brakes, parking brake and gear retraction before physics processing. */
-    UFUNCTION(BlueprintPure, Category="Aircraft Input", meta=(DisplayName="Get Ground Control Input"))
-    const FGroundControlInput& GetGroundControlInput() const { return RawAircraftInput.GroundControlInput; }
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Input")
+    const FAircraftGearInput& GetGearInput() const { return RawAircraftInput.Gear; }
+
+    // ── OUTPUT GETTERS ───────────────────────────────────────────────────
+
+    /** Complete consolidated aircraft systems output snapshot. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output")
+    const FAircraftSystemsOutput& GetSystemsOutput() const { return AircraftSystemsOutput; }
+
+    /** Latest accepted physics-reported control snapshot, atomically paired with AircraftSystemsOutput. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output")
+    const FAircraftInput& GetResultInput() const { return AircraftSystemsOutput.ResultInput; }
+
+    /** Zero-allocation bounds-checked read of one accepted physics engine input slot [0..7]; invalid indices return false and clear OutEngineInput. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output")
+    bool GetResultEngineInput(int32 EngineIndex, FAircraftEngineInput& OutEngineInput) const;
+
+    /** Atmospheric state, airspeeds, Mach, altitude, AGL and wind telemetry. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output")
+    const FAircraftAirDataOutput& GetAirDataOutput() const { return AircraftSystemsOutput.AirData; }
+
+    /** Aerodynamic AoA/sideslip, G-loads, stall warning and ground-contact telemetry. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output")
+    const FAircraftAeroOutput& GetAeroOutput() const { return AircraftSystemsOutput.Aero; }
+
+    /** Flight safety status combining numerical fault and overspeed/buffet telemetry. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output")
+    const FAircraftSafetyOutput& GetSafetyOutput() const { return AircraftSystemsOutput.Safety; }
+
+    /** Flight control system, trim and achieved control-surface telemetry. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output")
+    const FAircraftControlsOutput& GetControlsOutput() const { return AircraftSystemsOutput.Controls; }
+
+    /** Authoritative mass, fuel inventory, COM, inertia tensor and gravity telemetry. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output")
+    const FAircraftMassBalanceOutput& GetMassBalanceOutput() const { return AircraftSystemsOutput.MassBalance; }
+
+    /** Applied physical damage and structural-loss telemetry. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output")
+    const FAircraftDamageOutput& GetDamageOutput() const { return AircraftSystemsOutput.Damage; }
+
+    /** Consolidated landing gear output (aggregate state and prepared wheels). */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output")
+    const FAircraftGearOutput& GetGearOutput() const { return AircraftSystemsOutput.Gear; }
+
+    /** Published active/requested control-law identity, transitions and fault status. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output|Control Law")
+    const FAircraftControlLawStatus& GetControlLawStatus() const { return AircraftSystemsOutput.ControlLaw; }
+
+    /** Currently active control-law entry name published by physics. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output|Control Law")
+    FName GetActiveControlLaw() const { return AircraftSystemsOutput.ControlLaw.Identity.ActiveEntry; }
+
+    /** Authoritative applied trim output across pitch, roll and rudder axes. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output|Controls")
+    const FAircraftTrimOutput& GetTrimOutput() const { return AircraftSystemsOutput.Controls.Trim; }
+
+    /** Physical control-surface actuator telemetry in authored surface order. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output|Controls")
+    const TArray<FAircraftSurfaceOutput>& GetControlSurfaceOutputs() const { return AircraftSystemsOutput.Controls.Surfaces; }
+
+    /** Reads one published control surface by array index; invalid indices return false and clear OutSurface. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output|Controls")
+    bool GetControlSurfaceOutput(int32 SurfaceIndex, FAircraftSurfaceOutput& OutSurface) const;
+
+    /** Finds one published control surface by authored SurfaceId; missing IDs return false and clear OutSurface. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output|Controls")
+    bool FindControlSurfaceOutputById(int32 SurfaceId, FAircraftSurfaceOutput& OutSurface) const;
+
+    /** Auxiliary aerodynamic device (spoiler/speedbrake/slat) telemetry in authored order. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output|Controls")
+    const TArray<FAircraftAeroDeviceOutput>& GetAeroDeviceOutputs() const { return AircraftSystemsOutput.AeroDevices; }
+
+    /** Reads one published aerodynamic device by array index; invalid indices return false and clear OutDevice. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output|Controls")
+    bool GetAeroDeviceOutput(int32 DeviceIndex, FAircraftAeroDeviceOutput& OutDevice) const;
+
+    /** Finds one published aerodynamic device by authored DeviceId; missing IDs return false and clear OutDevice. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output|Controls")
+    bool FindAeroDeviceOutputById(int32 DeviceId, FAircraftAeroDeviceOutput& OutDevice) const;
 
     /** Engine telemetry in authored Engines array order; detached entries retain their index. */
-    UFUNCTION(BlueprintPure, Category="Aircraft Telemetry")
-    const TArray<FAircraftEngineOutput>& GetEngineOutputs() const { return AircraftSystemsOutput.EngineOutputs; }
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output|Propulsion")
+    const TArray<FAircraftEngineOutput>& GetEngineOutputs() const { return AircraftSystemsOutput.Engines; }
+
     /** Reads one published engine by array index; invalid indices return false and clear OutEngine. */
-    UFUNCTION(BlueprintPure, Category="Aircraft Telemetry")
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output|Propulsion")
     bool GetEngineOutput(int32 EngineIndex, FAircraftEngineOutput& OutEngine) const;
-protected:
-    UFUNCTION(BlueprintPure, Category="Aircraft Telemetry")
-    const TArray<FAircraftSurfaceOutput>& GetSurfaceOutputs() const { return AircraftSystemsOutput.SurfaceOutputs; }
-    UFUNCTION(BlueprintPure, Category="Aircraft Telemetry")
-    const TArray<FAircraftAeroDeviceOutput>& GetAeroDeviceOutputs() const { return AircraftSystemsOutput.AeroDeviceOutputs; }
-    UFUNCTION(BlueprintPure, Category="Aircraft Telemetry")
-    const FAircraftMassBalanceOutput& GetMassBalanceOutput() const { return AircraftSystemsOutput.MassBalanceOutput; }
 
+    /** Reads one tank's published fuel mass in kilograms by authored tank index; invalid indices return false and zero OutFuelMassKg. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output|Fuel")
+    bool GetFuelTankMass(int32 TankIndex, float& OutFuelMassKg) const;
 
+    /** Returns true if the accepted physics tank boost-pump / supply valve bit is open for TankIndex. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output|Fuel")
+    bool IsResultTankFeedValveOpen(int32 TankIndex) const;
 
-    /** Returns the aircraft flight configuration asset. */
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
+    /** Returns true if the authored directed fuel transfer route SourceTankIndex -> DestTankIndex is active in accepted physics input. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output|Fuel")
+    bool IsResultFuelTransferActive(int32 SourceTankIndex, int32 DestTankIndex) const;
+
+    /** Every prepared landing-gear wheel output in setup/index order. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output|Gear")
+    const TArray<FAircraftWheelOutput>& GetGearWheelsOutput() const { return AircraftSystemsOutput.Gear.Wheels; }
+
+    /** Reads one prepared landing-gear wheel by setup/index order; invalid indices return false and clear OutWheel. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output|Gear")
+    bool GetGearWheelOutput(int32 WheelIndex, FAircraftWheelOutput& OutWheel) const;
+
+    /** Returns true if accepted physical damage reports aerodynamic station StationIndex as severed. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output|Damage")
+    bool IsAeroStationSevered(int32 StationIndex) const;
+
+    /** Returns true if accepted physical damage reports control surface SurfaceIndex as lost. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output|Damage")
+    bool IsControlSurfaceLost(int32 SurfaceIndex) const;
+
+    /** Returns true if accepted physical damage reports engine EngineIndex as detached. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output|Damage")
+    bool IsEngineDetached(int32 EngineIndex) const;
+
+    /** Returns true if accepted physical damage reports fuel tank TankIndex as lost. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output|Damage")
+    bool IsFuelTankLost(int32 TankIndex) const;
+
+    /** Returns true if accepted physical damage reports landing gear WheelIndex as lost. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Output|Damage")
+    bool IsLandingGearLost(int32 WheelIndex) const;
+
+    // ── STATE & CONFIGURATION GETTERS ────────────────────────────────────
+
+    /** Returns true once at least one valid physics simulation output snapshot has been accepted. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|State")
+    bool HasValidOutput() const { return AircraftSystemsOutput.SimulationEpoch > 0 && AircraftSystemsOutput.SimulationStep > 0; }
+
+    /** Returns authoritative ground-contact state (from wheel contact, or chassis/custom fallback when gear is disabled). */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|State")
+    bool IsOnGround() const { return AircraftSystemsOutput.Aero.bHasGroundContact; }
+
+    /** Returns true if the flight simulation has latched a numerical fault requiring recovery. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|State")
+    bool HasNumericalFault() const { return AircraftSystemsOutput.Safety.NumericalFault != EAircraftNumericalFault::None; }
+
+    /** Validated installed engine count from configuration (or replicated engine output count on proxies). */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|State")
+    int32 GetInstalledEngineCount() const
+    {
+        return InstalledEngineCount > 0 ? int32(InstalledEngineCount) : AircraftSystemsOutput.Engines.Num();
+    }
+
+    /** Configured fuel tank count from baked/authored configuration (or replicated tank telemetry count on proxies). */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|State")
+    int32 GetConfiguredFuelTankCount() const;
+
+    /** Configured active landing-gear wheel count (0 when the gear system is disabled). */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|State")
+    int32 GetConfiguredWheelCount() const { return bEnableGearSystem ? GearWheelSetups.Num() : 0; }
+
+    /** Returns true if the landing gear system is enabled and has wheel setups. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|State")
+    bool IsGearSystemEnabled() const { return bEnableGearSystem && GearWheelSetups.Num() > 0; }
+
+    /** Returns the active aircraft flight configuration asset. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|State")
     UFixedWingFlightConfig* GetFlightConfiguration() const { return FlightConfiguration; }
 
+    /** Returns the configured wheel setups (C++ configuration access). */
+    const TArray<FAircraftWheelSetup>& GetGearWheelSetups() const { return GearWheelSetups; }
 
-public:
-    /** Returns the flight aerodynamic telemetry output structure. */
-    UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Jet Flight Plugin|Flight Output", meta = (DisplayName = "Get Flight Aerodynamic Output"))
-    const FFlightAeroOutput& GetFlightAeroOutput() const { return AircraftSystemsOutput.FlightAeroOutput; }
+    /** Returns the authority-owned world wind offset added before spatial shear, in m/s. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|State", meta = (DisplayName = "Get Environment Wind Offset (m/s)"))
+    FVector GetEnvironmentWindOffsetWorldMps() const { return EnvironmentWindOffsetWorldMps; }
+
+    /** Resolves and returns the simulated aircraft skeletal mesh component. */
+    UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Aircraft|State")
+    USkeletalMeshComponent* GetMesh() const;
+    virtual USkeletalMeshComponent* GetMesh_Implementation() const;
+
+    // ── DIAGNOSTICS & ANIMATION GETTERS ──────────────────────────────────
+
+    /** Non-replicated local diagnostics (aero stations, surface query counters, gear trace geometry). */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Diagnostics")
+    const FAircraftLocalDiagnostics& GetLocalDiagnostics() const { return LocalDiagnostics; }
+
+    /** Returns true if built-in aircraft animation integration is enabled. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Animation")
+    bool IsAircraftAnimationEnabled() const { return bEnableAircraftAnimation; }
+
+    /** Returns the assigned aircraft animation configuration data asset. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Animation")
+    UAircraftAnimConfig* GetAircraftAnimationConfiguration() const { return AnimationConfiguration; }
+
+    /** Returns the cached aircraft animation instance bound to the skeletal mesh. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Animation")
+    UAircraftAnimationInstance* GetAircraftAnimationInstance() const { return AircraftAnimInstance; }
+
+    /** Returns the current animation rates snapshot used by the animation instance without copying. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Animation")
+    const FAircraftAnimRate& GetAircraftAnimationRates() const { return AnimationRates; }
 
 public:
 
@@ -522,7 +637,6 @@ public:
     UFUNCTION(BlueprintCallable, Category="Aircraft|Trim") bool SetPitchTrimInput(float Position) { return SetTrimPosition(EAircraftTrimAxis::Pitch,Position); }
     UFUNCTION(BlueprintCallable, Category="Aircraft|Trim") bool SetRollTrimInput(float Position) { return SetTrimPosition(EAircraftTrimAxis::Roll,Position); }
     UFUNCTION(BlueprintCallable, Category="Aircraft|Trim") bool SetRudderTrimInput(float Position) { return SetTrimPosition(EAircraftTrimAxis::Rudder,Position); }
-    UFUNCTION(BlueprintPure, Category="Aircraft|Trim") const FTrimCommandInput& GetTrimCommandInput() const { return RawAircraftInput.FlightControlInput.Trim; }
     /** Client return means submitted; authoritative queue rejection is reported separately. */
     UPROPERTY(Replicated, BlueprintReadOnly, Category="Aircraft|Trim") int32 TrimTransportRejectedOperations=0;
 
@@ -539,8 +653,6 @@ public:
     UFUNCTION(BlueprintCallable, Category="Aircraft|Control Law") bool SetControlLaw(FName EntryName);
     /** Clears the override and explicitly requests the current default, including fault recovery. */
     UFUNCTION(BlueprintCallable, Category="Aircraft|Control Law") bool ClearControlLawOverride();
-    UFUNCTION(BlueprintPure, Category="Aircraft|Control Law") FName GetActiveControlLaw() const { return AircraftSystemsOutput.ControlLawStatus.ActiveEntry; }
-    UFUNCTION(BlueprintPure, Category="Aircraft|Control Law") const FAircraftControlLawStatus& GetControlLawStatus() const { return AircraftSystemsOutput.ControlLawStatus; }
     /** Targets the requested entry, or the default when no override is requested. Held per entry. */
     UFUNCTION(BlueprintCallable, Category="Aircraft|Control Law") bool SetControlLawScalar(FName Channel,double Value);
     UFUNCTION(BlueprintCallable, Category="Aircraft|Control Law") bool SetControlLawSwitch(FName Channel,bool Value);
@@ -618,36 +730,6 @@ protected:
 
 
 public:
-    // JET LIBRARY - AIRCRAFT ANIMATION
-
-    /** Returns the aircraft animation instance. */
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Animation")
-    UAircraftAnimationInstance* GetAircraftAnimationInstance() const { return AircraftAnimInstance; }
-
-    /* Return the current animation rates used in the anime instance.*/
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Animation")
-    FAircraftAnimRate GetAircraftAnimationRates() const { return AnimationRates; }
-
-    /** Returns every configured wheel result in setup/index order. */
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Gear Animation",
-        meta = (DisplayName = "Get Gear Wheels Output"))
-    const TArray<FGearWheelOutput>& GetGearWheelsOutput() const
-    {
-        return AircraftSystemsOutput.GearWheelsOutput;
-    }
-
-
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
-    UAircraftAnimConfig* GetAircraftAnimationConfiguration() const { return AnimationConfiguration; }
-
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State")
-    bool IsAircraftAnimationEnabled() const { return bEnableAircraftAnimation; }
-
-
-
-
-
-
     /** Handles aircraft rates interpolation logic. */
     void HandleAircraftAnimationRates(float DeltaSeconds);
 

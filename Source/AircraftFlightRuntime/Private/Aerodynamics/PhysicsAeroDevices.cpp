@@ -99,7 +99,7 @@ void EvaluateAeroDeviceEffects_Internal(const FAircraftPhysicsConfig& Config,con
 }
 
 void WriteAeroDeviceTelemetry_Internal(const FAircraftPhysicsConfig& Config,const FAircraftPhysicsState& State,
-    FAircraftSystemsPhysicsOutput& Packet)
+    FAircraftFlightPhysicsPacket& Packet)
 {
     Packet.AeroDeviceCount=Config.Aerodynamics.DevicesCount;
     for(uint8 I=0;I<Packet.AeroDeviceCount;++I)

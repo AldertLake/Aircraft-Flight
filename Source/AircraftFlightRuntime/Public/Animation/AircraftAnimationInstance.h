@@ -12,7 +12,7 @@
 #include "BoneControllers/AnimNode_SkeletalControlBase.h"
 #include "Aircraft/AircraftComponent.h"
 #include "Aircraft/AircraftPawn.h"
-#include "LandingGear/AircraftGearSystem.h"
+#include "LandingGear/AircraftGearIOTypes.h"
 #include "AircraftAnimationInstance.generated.h"
 
 
@@ -48,7 +48,7 @@ struct AIRCRAFTFLIGHTRUNTIME_API FAircraftAnimationInstanceProxy : public FAnimI
     virtual void PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds) override;
 
     FAircraftAnimRate AnimationRates;
-    TArray<FGearWheelOutput> GearWheelsOutput;
+    TArray<FAircraftWheelOutput> GearWheelsOutput;
     int64 SimulationEpoch = 0;
     bool bOnGround = false;
     bool bEnableAircraftAnimation = false;
@@ -58,7 +58,7 @@ struct AIRCRAFTFLIGHTRUNTIME_API FAircraftAnimationInstanceProxy : public FAnimI
     TArray<FAircraftFanAnimationSample> AppliedFanSamples;
     TArray<int32> HiddenDamageBoneIndices;
 
-    const TArray<FGearWheelOutput>& GetGearAnimationResults() const
+    const TArray<FAircraftWheelOutput>& GetGearAnimationResults() const
     {
         return GearWheelsOutput;
     }
@@ -75,39 +75,33 @@ public:
     virtual void NativeInitializeAnimation() override;
     virtual void NativeUpdateAnimation(float DeltaTime) override;
 
-	// Returns the aircraft pawn that owns this animation instance.
-	// Note: Works only if Using AAircraftPawn Otherwise Get Owner Directly & Cast To Your Whatveer Pawn Your Using.
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State", meta = (BlueprintThreadSafe))
+    /** Returns the aircraft pawn that owns this animation instance, if the owner derives from AAircraftPawn. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Animation", meta = (BlueprintThreadSafe))
     AAircraftPawn* GetAircraftPawn() const { return AircraftPawn.Get(); }
 
-	// Returns the aircraft component from the owning pawn.
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State", meta = (BlueprintThreadSafe))
+    /** Returns the aircraft component from the owning actor. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Animation", meta = (BlueprintThreadSafe))
     UAircraftComponent* GetAircraftComponent() const { return AircraftComponent.Get(); }
 
+    /** Returns true when the aircraft has no authoritative ground contact. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Animation", meta = (BlueprintThreadSafe))
+    bool IsAirborne() const;
 
-	UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State", meta = (BlueprintThreadSafe))
-	bool IsJetFlying() const;
-
-    /** Returns the number of gear wheels configured */
-    int32 GetNumGearWheels() const { return AircraftProxy.GearWheelsOutput.Num(); }
-
-    /** Returns one prepared wheel result from the thread-safe animation proxy. */
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Gear Animation",
-        meta = (BlueprintThreadSafe, DisplayName = "Get Wheel Animation Result"))
-    bool GetWheelAnimationResult(int32 WheelIndex,
-        FGearWheelOutput& OutResult) const;
-
-    /** Returns every prepared wheel result in setup/index order. */
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|Gear Animation",
-        meta = (BlueprintThreadSafe, DisplayName = "Get Wheel Animation Results"))
-    TArray<FGearWheelOutput> GetWheelAnimationResults() const
-    {
-        return AircraftProxy.GearWheelsOutput;
-    }
-
-    /** Returns the full aircraft animation rates struct */
-    UFUNCTION(BlueprintPure, Category = "Jet Flight Plugin|State", meta = (BlueprintThreadSafe))
+    /** Returns the full aircraft animation rates snapshot from the thread-safe proxy. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Animation", meta = (BlueprintThreadSafe))
     const FAircraftAnimRate& GetAnimationRates() const { return AircraftProxy.AnimationRates; }
+
+    /** Returns the number of prepared landing gear wheels on the thread-safe proxy. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Animation|Gear", meta = (BlueprintThreadSafe))
+    int32 GetGearWheelCount() const { return AircraftProxy.GearWheelsOutput.Num(); }
+
+    /** Returns one prepared wheel output from the thread-safe animation proxy; invalid indices return false and clear OutWheel. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Animation|Gear", meta = (BlueprintThreadSafe))
+    bool GetGearWheelOutput(int32 WheelIndex, FAircraftWheelOutput& OutWheel) const;
+
+    /** Returns every prepared wheel output in setup/index order without copying. */
+    UFUNCTION(BlueprintPure, Category = "Aircraft|Animation|Gear", meta = (BlueprintThreadSafe))
+    const TArray<FAircraftWheelOutput>& GetGearWheelsOutput() const { return AircraftProxy.GearWheelsOutput; }
 
 
 protected:
@@ -185,7 +179,7 @@ private:
         FVector SpindleAxis = FVector::RightVector;
         int32 WheelIndex = INDEX_NONE;
     };
-    bool AreWheelBindingsCurrent(const TArray<FGearWheelOutput>& Wheels) const;
+    bool AreWheelBindingsCurrent(const TArray<FAircraftWheelOutput>& Wheels) const;
     TMap<FName, FWheelSpinState> PersistentWheelSpinAngles;
     int64 SpinSimulationEpoch = 0;
     uint16 WheelBoneContainerSerial = 0;

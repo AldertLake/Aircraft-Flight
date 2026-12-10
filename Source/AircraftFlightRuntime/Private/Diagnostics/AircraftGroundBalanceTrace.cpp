@@ -28,13 +28,13 @@ FString FormatAircraftGroundBalance(const FAircraftFlightBalanceSample& S)
     V(TEXT("rotor_gyro_Nm"),S.PropulsionTerms.GyroNm);V(TEXT("rotor_dH_Nm"),S.PropulsionTerms.MomentumChangeNm);V(TEXT("shaft_Nm"),S.PropulsionTerms.PropellerReactionNm);V(TEXT("mount_Nm"),S.PropulsionTerms.ForceArmNm);
     Out+=TEXT("\nHULL_AGGREGATE");V(TEXT("net_Ns"),G.HullNetImpulseNs);
     Out+=TEXT("\nGEAR_WORLD");V(TEXT("direct_N"),G.DirectForceWorldN);V(TEXT("direct_Nm"),G.DirectMomentWorldNm);
-    const auto& R=S.RawInput.GroundControlInput;const auto& A=S.Input.GroundControlInput;
+    const auto& R=S.RawInput.Gear;const auto& A=S.Input.Gear;
     Out.Appendf(TEXT("\nINPUT raw_rudder=%.9f accepted_rudder=%.9f raw_steering=%.9f steering=%.9f raw_left=%.9f raw_right=%.9f left=%.9f right=%.9f park=%d retracted=%d\n"),
-        S.RawInput.FlightControlInput.YawInput,S.Input.FlightControlInput.YawInput,R.SteeringInput,A.SteeringInput,R.LeftChannelBrake,R.RightChannelBrake,A.LeftChannelBrake,A.RightChannelBrake,int(A.bParkingBrakeEngaged),int(A.bGearRetractionInput));
+        S.RawInput.Flight.Yaw,S.Input.Flight.Yaw,R.Steering,A.Steering,R.LeftBrake,R.RightBrake,A.LeftBrake,A.RightBrake,int(A.bParkingBrake),int(A.bGearRetracted));
     for(uint8 I=0;I<S.Surfaces.Count;++I)
         Out.Appendf(TEXT("SURFACE id=%u desired_rad=%.9f achieved_rad=%.9f hinge_Nm=%.9f authority=%.9f flags=%u\n"),I,S.Targets.DesiredRadians[I],S.Actuators[I].AngleRadians,S.Actuators[I].HingeMomentNm,S.Actuators[I].RemainingAuthority,S.Actuators[I].Status);
     for(uint8 I=0;I<S.EngineCount;++I)
-        Out.Appendf(TEXT("ENGINE id=%u throttle=%.9f cutoff=%d fuel_kgps=%.9f power_W=%.9f crank_RPM=%.9f prop_RPM=%.9f signed_H=%.9f\n"),I,S.Input.EngineCommandInput[I].Throttle,int(S.Input.EngineCommandInput[I].bCutoff),S.EngineFuelFlow[I],S.EnginePowerW[I],S.CrankRPM[I],S.PropellerRPM[I],S.PropulsionTerms.SignedMomentum[I]);
+        Out.Appendf(TEXT("ENGINE id=%u throttle=%.9f cutoff=%d fuel_kgps=%.9f power_W=%.9f crank_RPM=%.9f prop_RPM=%.9f signed_H=%.9f\n"),I,S.Input.Engines[I].Throttle,int(S.Input.Engines[I].bCutoff),S.EngineFuelFlow[I],S.EnginePowerW[I],S.CrankRPM[I],S.PropellerRPM[I],S.PropulsionTerms.SignedMomentum[I]);
     for(uint32 I=0;I<G.WheelCount;++I)
     {
         const auto& W=G.Wheels[I];

@@ -12,8 +12,8 @@ inline bool HasMeaningfulStallFlow_Internal(float SectionDynamicPressurePa)
 {
     return FMath::IsFinite(SectionDynamicPressurePa)&&SectionDynamicPressurePa>=1.f;
 }
-void EvaluateLumpedAerodynamics_Internal(const FAircraftPhysicsConfig& C, float Dt, FAircraftPhysicsState& State, FAircraftSimpleStepScratch& S, FFlightAeroOutput& Out);
-void EvaluateSimpleAeroMoments_Internal(const FAircraftPhysicsConfig& C, float Dt, FAircraftPhysicsState& State, FAircraftSimpleStepScratch& S, FFlightAeroOutput& Out, bool bArcadeAssists=true);
+void EvaluateLumpedAerodynamics_Internal(const FAircraftPhysicsConfig& C, float Dt, FAircraftPhysicsState& State, FAircraftSimpleStepScratch& S, FAircraftAirDataOutput& OutAirData, FAircraftAeroOutput& OutAero);
+void EvaluateSimpleAeroMoments_Internal(const FAircraftPhysicsConfig& C, float Dt, FAircraftPhysicsState& State, FAircraftSimpleStepScratch& S, FAircraftAirDataOutput& OutAirData, FAircraftAeroOutput& OutAero, bool bArcadeAssists=true);
 
 /** Physical bone-free station path. All returned loads are SI in body FRD about the current COM. */
 void EvaluateAerodynamics_Internal(const FAircraftStepContext& Step,

@@ -10,7 +10,7 @@
 struct FAircraftTrimCommand
 {
     EAircraftTrimAxis Axis=EAircraftTrimAxis::Pitch;
-    FTrimAxisCommand Command;
+    FAircraftTrimAxisInput Command;
 };
 struct FAircraftTrimCommands
 {
@@ -21,7 +21,7 @@ struct FAircraftTrimCommands
 struct FAircraftTrimState
 {
     FAircraftTrimOutput Output;
-    FTrimCommandInput Accepted;
+    FAircraftTrimInput Accepted;
     int64 AcknowledgedSequence=0;
     bool bInitialized=false;
 };
@@ -45,7 +45,7 @@ struct FAircraftTrimLedger
         if(bBound&&LayoutHash!=Layout){Pending={};Checkpoint={};}
         LayoutHash=Layout;bBound=true;
     }
-    bool Enqueue(EAircraftTrimAxis Axis,EAircraftTrimOperation Op,float Value,FTrimCommandInput& Raw)
+    bool Enqueue(EAircraftTrimAxis Axis,EAircraftTrimOperation Op,float Value,FAircraftTrimInput& Raw)
     {
         const int32 I=int32(Axis);
         if(I<0||I>2||uint8(Op)>uint8(EAircraftTrimOperation::Reset)||!FMath::IsFinite(Value))return false;

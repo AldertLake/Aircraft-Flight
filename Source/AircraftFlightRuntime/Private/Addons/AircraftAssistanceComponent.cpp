@@ -234,10 +234,10 @@ void UAircraftAssistanceComponent::SetAssistanceEnabled(bool bEnabled)
         // Reacquire that current held input rather than resurrecting an old key.
         if (bReactivating && CachedFlightComponent.IsValid())
         {
-            const auto& Current = CachedFlightComponent->GetFlightControlInput();
-            ManualRoll = Axis(Current.RollInput);
-            ManualPitch = Axis(Current.PitchInput);
-            ManualYaw = Axis(Current.YawInput);
+            const auto& Current = CachedFlightComponent->GetFlightInput();
+            ManualRoll = Axis(Current.Roll);
+            ManualPitch = Axis(Current.Pitch);
+            ManualYaw = Axis(Current.Yaw);
         }
         if (!IsActive()) Activate(true);
     }
@@ -263,9 +263,9 @@ float UAircraftAssistanceComponent::CalculateGainScale(float Pressure) const
         FMath::Clamp(AssistanceSettings.MinGainScale, 0.01f, 1.0f), 1.5f);
 }
 
-void UAircraftAssistanceComponent::ApplyEnvelopeProtection(float& Pitch, const FFlightAeroOutput& Aero)
+void UAircraftAssistanceComponent::ApplyEnvelopeProtection(float& Pitch, const FAircraftAirDataOutput& AirData, const FAircraftAeroOutput& Aero)
 {
-    if (!AssistanceSettings.bEnableEnvelopeProtection || Aero.TrueAirspeedMps < 20 || Aero.DynPressure < 100) return;
+    if (!AssistanceSettings.bEnableEnvelopeProtection || AirData.TrueAirspeedMps < 20 || AirData.DynamicPressurePa < 100) return;
     const float Margin = Positive(AssistanceSettings.CriticalAoAMarginDegrees, 2);
     float Stall = Positive(AssistanceSettings.FallbackStallAoADegrees, 16);
     if (CachedFlightComponent.IsValid() && CachedFlightComponent->FlightConfiguration)
@@ -281,10 +281,10 @@ void UAircraftAssistanceComponent::ApplyEnvelopeProtection(float& Pitch, const F
                         Stall = FMath::Min(Stall, FMath::RadiansToDegrees(Law->Settings.AlphaMaximumRadians));
     }
     const float Before = Pitch;
-    const float Alpha = Aero.AoA_Degrees;
+    const float Alpha = Aero.AoADegrees;
     const float AlphaTowardLimit = Pitch >= 0 ? Alpha : -Alpha;
     AssistanceTelemetry.AoALimitFactor = FMath::Clamp((Stall - AlphaTowardLimit) / Margin, 0.0f, 1.0f);
-    const float G = Pitch >= 0 ? Aero.GForce_Axial : -Aero.GForce_Axial;
+    const float G = Pitch >= 0 ? Aero.GForceAxial : -Aero.GForceAxial;
     const float Limit = Pitch >= 0 ? Positive(AssistanceSettings.MaxPositiveG, 9) : Positive(AssistanceSettings.MaxNegativeG, 3);
     AssistanceTelemetry.GLimitFactor = FMath::Clamp(Limit - G, 0.0f, 1.0f);
     Pitch *= FMath::Min(AssistanceTelemetry.AoALimitFactor, AssistanceTelemetry.GLimitFactor);
@@ -304,7 +304,8 @@ void UAircraftAssistanceComponent::UpdateAssistance(float Dt)
     const FQuat Q = Mesh ? Mesh->GetComponentQuat() : GetOwner()->GetActorQuat();
     if (Position.ContainsNaN() || Q.ContainsNaN()) { ReleaseControls(); return; }
     const auto& S = AssistanceSettings;
-    const auto& Aero = Flight->GetFlightAeroOutput();
+    const auto& AirData = Flight->GetAirDataOutput();
+    const auto& Aero = Flight->GetAeroOutput();
 
     if (bHasVirtualTargetInput)
     {
@@ -390,14 +391,14 @@ void UAircraftAssistanceComponent::UpdateAssistance(float Dt)
     Desired.X = DesiredRate(FMath::FindDeltaAngleDegrees(Bank, TargetBank), S.BankResponseSeconds, MaxRates.X, S.bEnableDecelerationCurve, S.AngularDecelerationMaxDegPerSec2);
     Desired.Y = DesiredRate(Error.Pitch * PrecisionWeight, S.PitchResponseSeconds, MaxRates.Y, S.bEnableDecelerationCurve, S.AngularDecelerationMaxDegPerSec2);
     Desired.Z = DesiredRate(Error.Yaw * PrecisionWeight, S.PitchResponseSeconds, MaxRates.Z, S.bEnableDecelerationCurve, S.AngularDecelerationMaxDegPerSec2);
-    if (!bGround && S.bEnableTurnCoordination && S.bEnableBankToTurn && Aero.TrueAirspeedMps >= 20)
+    if (!bGround && S.bEnableTurnCoordination && S.bEnableBankToTurn && AirData.TrueAirspeedMps >= 20)
     {
         // Body yaw of a coordinated turn. Heading rate itself is g*tan(bank)/V.
-        const float Coordinated = FMath::RadiansToDegrees(9.80665f / Aero.TrueAirspeedMps * FMath::Sin(FMath::DegreesToRadians(Bank)));
+        const float Coordinated = FMath::RadiansToDegrees(9.80665f / AirData.TrueAirspeedMps * FMath::Sin(FMath::DegreesToRadians(Bank)));
         Desired.Z = FMath::Lerp(float(Desired.Z), Coordinated, TurnWeight * FMath::Clamp(S.YawRateCoordinationGain, 0.0f, 1.0f));
     }
     T.DesiredBodyRatesDegPerSec = Desired;
-    T.DynamicPressureGainScale = CalculateGainScale(Aero.DynPressure);
+    T.DynamicPressureGainScale = CalculateGainScale(AirData.DynamicPressurePa);
     const float Threshold = FMath::Clamp(S.ManualOverrideThreshold, 0.0f, 1.0f);
     const bool bRollManual = !S.bEnableRollControl || FMath::Abs(ManualRoll) > Threshold;
     const bool bPitchManual = !S.bEnablePitchControl || FMath::Abs(ManualPitch) > Threshold;
@@ -414,9 +415,9 @@ void UAircraftAssistanceComponent::UpdateAssistance(float Dt)
     float Roll = bGround ? 0 : Control(0, bRollManual, RollIntegrator);
     float Pitch = Control(1, bPitchManual, PitchIntegrator);
     float Yaw = Control(2, bYawManual, YawIntegrator);
-    if (!bGround && S.bEnableTurnCoordination && Aero.TrueAirspeedMps >= 20 && FMath::IsFinite(Aero.SideslipAngle_Degrees))
-        Yaw = Axis(Yaw + Aero.SideslipAngle_Degrees * S.SideslipDampingGain * T.DynamicPressureGainScale);
-    ApplyEnvelopeProtection(Pitch, Aero);
+    if (!bGround && S.bEnableTurnCoordination && AirData.TrueAirspeedMps >= 20 && FMath::IsFinite(Aero.SideslipDegrees))
+        Yaw = Axis(Yaw + Aero.SideslipDegrees * S.SideslipDampingGain * T.DynamicPressureGainScale);
+    ApplyEnvelopeProtection(Pitch, AirData, Aero);
     const float Blend = FMath::Max(0.0f, S.ManualOverrideBlendTimeSeconds);
     T.CommandedRoll = ManualHandoff(Roll, ManualRoll, S.bEnableRollControl, Threshold, Blend, Dt, RollBlendTimer, LastManualRoll, T.bRollOverridden);
     T.CommandedPitch = ManualHandoff(Pitch, ManualPitch, S.bEnablePitchControl, Threshold, Blend, Dt, PitchBlendTimer, LastManualPitch, T.bPitchOverridden);

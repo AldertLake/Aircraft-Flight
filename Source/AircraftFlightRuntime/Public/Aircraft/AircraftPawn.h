@@ -77,10 +77,6 @@ public:
     UFUNCTION(BlueprintCallable, Category = "Aircraft|Assistance", meta = (DeprecatedFunction, DeprecationMessage = "SceneComponent aim tracking is removed in favor of SetAssistedInput or SetAimDirection."))
     void SetAimSourceComponent(USceneComponent* InComponent) {}
 
-    /** Deprecated: Scene component targeting is removed. */
-    UFUNCTION(BlueprintPure, Category = "Aircraft|Assistance", meta = (DeprecatedFunction, DeprecationMessage = "SceneComponent aim tracking is removed in favor of GetVirtualTargetLocation or GetVirtualTargetDirection."))
-    USceneComponent* GetAimSourceComponent() const { return nullptr; }
-
     /** Enables or disables the Virtual Instructor / Mouse Aim helper at runtime. */
     UFUNCTION(BlueprintCallable, Category = "Aircraft|Assistance")
     void SetAssistanceEnabled(bool bEnabled);

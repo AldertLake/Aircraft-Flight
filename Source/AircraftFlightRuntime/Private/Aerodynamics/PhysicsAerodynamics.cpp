@@ -29,7 +29,7 @@ float ComputeStallFactor_Internal(float AoADeg, float OnsetDeg,
     return FMath::Lerp(1.f, RetainFraction, t * t * (3.f - 2.f * t));
 }
 
-void EvaluateLumpedAerodynamics_Internal(const FAircraftPhysicsConfig& C, float Dt, FAircraftPhysicsState& State, FAircraftSimpleStepScratch& S, FFlightAeroOutput& Out)
+void EvaluateLumpedAerodynamics_Internal(const FAircraftPhysicsConfig& C, float Dt, FAircraftPhysicsState& State, FAircraftSimpleStepScratch& S, FAircraftAirDataOutput&, FAircraftAeroOutput&)
 {
     // ── 7.  LIFT ──────────────────────────────────────────────────────────────
 
@@ -144,7 +144,7 @@ void EvaluateLumpedAerodynamics_Internal(const FAircraftPhysicsConfig& C, float 
 
 }
 
-void EvaluateSimpleAeroMoments_Internal(const FAircraftPhysicsConfig& C, float Dt, FAircraftPhysicsState& State, FAircraftSimpleStepScratch& S, FFlightAeroOutput& Out, bool bArcadeAssists)
+void EvaluateSimpleAeroMoments_Internal(const FAircraftPhysicsConfig& C, float Dt, FAircraftPhysicsState& State, FAircraftSimpleStepScratch& S, FAircraftAirDataOutput&, FAircraftAeroOutput&, bool bArcadeAssists)
 {
     // ── 15. AERODYNAMIC RATE DAMPING  (Cmq / Clp / Cnr) ─────────────────────
     //

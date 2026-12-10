@@ -23,7 +23,8 @@ struct FAircraftWheelDiagnostic
     int32 WheelIndex = INDEX_NONE;
     FName BoneName = NAME_None;
     bool bHasPhysicsOutput = false;
-    FWheelResultOutput PhysicsOutput;
+    FAircraftWheelOutput WheelOutput;
+    FAircraftWheelTraceDiagnostic Trace;
 
     // Contact & Strut state
     bool bInContact = false;
@@ -57,7 +58,8 @@ struct FAircraftWheelDiagnostic
  */
 struct FAircraftFlightDynamicsDiagnostic
 {
-    FFlightAeroOutput AirData;
+    FAircraftAirDataOutput AirData;
+    FAircraftAeroOutput Aero;
     float AirspeedMps = 0.0f;
     float AirspeedKmh = 0.0f;
     float CalibratedAirspeedMps = 0.0f;
@@ -186,11 +188,13 @@ struct FAircraftDiagnosticModel
     int64 AppliedConfigurationRevision = 0;
     int32 PublishedFieldMask = 0;
     float OutputAgeSeconds = 0.0f;
-    FAircraftControlSystemOutput Control;
+    FAircraftSafetyOutput Safety;
+    FAircraftControlsOutput Control;
     FAircraftControlLawStatus ControlLaw;
     FAircraftDamageOutput Damage;
     TArray<FAircraftEngineOutput> Engines;
     TArray<FAircraftSurfaceOutput> Surfaces;
+    TArray<FAircraftAeroDeviceOutput> AeroDevices;
     TArray<FAircraftStationOutput> Stations;
     FAircraftSurfaceQueryDiagnostics SurfaceQueries;
 

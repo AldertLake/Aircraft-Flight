@@ -60,7 +60,7 @@ struct FAircraftBuiltInControlObservations
  * this core owns only interpretation and the built-in sampled command cadence. */
 void StepBuiltInControlCore_Internal(const FAircraftStepContext& Step,
     const FAircraftControlPhysicsConfig& Controls, const FAircraftCurveTablePoolPhysics& Tables,
-    const FFlightControlInput& Pilot, const FAircraftBuiltInControlObservations& Observations,
+    const FAircraftFlightInput& Pilot, const FAircraftBuiltInControlObservations& Observations,
     FAircraftTrimOutput& TrimOutput, FAircraftBuiltInControlState& Controller,
     FAircraftControlStepResult& OutResult, FAircraftControlDiagnostics* Diagnostics=nullptr,
     bool bActivationSample=false);
@@ -107,7 +107,7 @@ bool AllocateControl_Internal(const FAircraftControlAllocationConfig& Config, co
     FVector* OutTrackingReference=nullptr,FAircraftAllocationDiagnostics* Diagnostics=nullptr);
 
 void StepFlightControls_Internal(const FAircraftStepContext& Step, const FAircraftPhysicsConfig& Config,
-    const FFlightControlInput& Pilot, const FAircraftBodyState& Body,
+    const FAircraftFlightInput& Pilot, const FAircraftBodyState& Body,
     const FAircraftControlSensorState& Sensors, const FAircraftDamageState& Damage,
     FAircraftPhysicsState& State, FAircraftControlStepResult& OutResult,
     FAircraftControlDiagnostics* Diagnostics=nullptr);
@@ -124,7 +124,7 @@ void EvaluateLumpedPhysicalControlLoads_Internal(const FAircraftPhysicsConfig& C
 
 void WriteControlTelemetry_Internal(const FAircraftPhysicsConfig& Config,
     const FAircraftControlSensorState& Sensors, const FAircraftPhysicsState& State,
-    FAircraftSystemsPhysicsOutput& OutPacket,bool bIncludeSurfaces=true);
+    FAircraftFlightPhysicsPacket& OutPacket,bool bIncludeSurfaces=true);
 
 /** Native physical availability observation, shared by legacy and provider input paths. */
 uint32 ObserveAircraftControlDamage_Internal(const FAircraftPhysicsConfig& Config,

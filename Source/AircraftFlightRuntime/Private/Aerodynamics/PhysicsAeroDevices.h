@@ -24,4 +24,4 @@ void EvaluateAeroDeviceEffects_Internal(const FAircraftPhysicsConfig& Config,con
     const FAircraftDamageState& Damage,FAircraftAeroDeviceEffects& Out);
 
 void WriteAeroDeviceTelemetry_Internal(const FAircraftPhysicsConfig& Config,const FAircraftPhysicsState& State,
-    FAircraftSystemsPhysicsOutput& Packet);
+    FAircraftFlightPhysicsPacket& Packet);

@@ -140,18 +140,19 @@ namespace
         return Result.IsEmpty() ? FString(TEXT("None")) : Result;
     }
 
-    void AppendControlDiagnostics(FString& Snapshot, const TCHAR* Label, const FAircraftInput& Input)
+    void AppendControlDiagnostics(FString& Snapshot, const TCHAR* Label, const FAircraftInput& Input, int32 EngineCount)
     {
         Snapshot.Appendf(TEXT("\n[%s] Pitch/roll/yaw: %+.4f/%+.4f/%+.4f | Flap/airbrake: %.4f/%.4f | Retracted: %d"
             "\nSteering: %+.4f | Brake L/R: %.4f/%.4f | Parking: %d"
             "\nTransfer enabled: 0x%X | Feed open: 0x%X"),
-            Label, Input.FlightControlInput.PitchInput, Input.FlightControlInput.RollInput, Input.FlightControlInput.YawInput, Input.FlightControlInput.FlapInput, Input.FlightControlInput.AirBrakeInput,
-            int32(Input.GroundControlInput.bGearRetractionInput), Input.GroundControlInput.SteeringInput, Input.GroundControlInput.LeftChannelBrake,
-            Input.GroundControlInput.RightChannelBrake, int32(Input.GroundControlInput.bParkingBrakeEngaged),
-            Input.FuelCommandInput.FuelTransferEnabledMask, Input.FuelCommandInput.TankFeedOpenMask);
-        for (int32 Index = 0; Index < Input.EnginesNumber; ++Index)
+            Label, Input.Flight.Pitch, Input.Flight.Roll, Input.Flight.Yaw, Input.Flight.Flaps, Input.Flight.AirBrake,
+            int32(Input.Gear.bGearRetracted), Input.Gear.Steering, Input.Gear.LeftBrake,
+            Input.Gear.RightBrake, int32(Input.Gear.bParkingBrake),
+            Input.Fuel.FuelTransferEnabledMask, Input.Fuel.TankFeedOpenMask);
+        const int32 BoundedEngines = FMath::Clamp(EngineCount, 0, AircraftInputLimits::MaxEngines);
+        for (int32 Index = 0; Index < BoundedEngines; ++Index)
         {
-            const auto& Engine = Input.EngineCommandInput[Index];
+            const auto& Engine = Input.Engines[Index];
             Snapshot.Appendf(TEXT("\n[%s ENGINE INDEX %d] Throttle/mixture/prop RPM request/prop pitch: %.4f/%.4f/%.4f/%.4f"
                 " | Vector pitch/yaw: %+.4f/%+.4f | Starter/ignition/cutoff/feather: %d/%d/%d/%d | Augmentation: %.6f"),
                 Label, Index, Engine.Throttle, Engine.Mixture, Engine.PropellerRPM, Engine.PropellerPitch,
@@ -199,17 +200,20 @@ FAircraftDiagnosticModel UAircraftComponent::BuildDiagnosticModel() const
     Model.AppliedConfigurationRevision = SystemsOutput.AppliedConfigurationRevision;
     Model.PublishedFieldMask = SystemsOutput.PublishedFieldMask;
     Model.OutputAgeSeconds = SystemsOutput.OutputAgeSeconds;
-    Model.Control = SystemsOutput.ControlSystemOutput;
-    Model.ControlLaw = SystemsOutput.ControlLawStatus;
-    Model.Damage = SystemsOutput.DamageOutput;
-    Model.Engines = SystemsOutput.EngineOutputs;
-    Model.Surfaces = SystemsOutput.SurfaceOutputs;
-    Model.Stations = SystemsOutput.StationDiagnostics;
-    Model.SurfaceQueries=SystemsOutput.SurfaceQueryDiagnostics;
-    const FFlightAeroOutput& FlightAero = SystemsOutput.FlightAeroOutput;
-    const FAircraftInput& CtrlOut = ResultAircraftInput;
+    Model.Safety = SystemsOutput.Safety;
+    Model.Control = SystemsOutput.Controls;
+    Model.ControlLaw = SystemsOutput.ControlLaw;
+    Model.Damage = SystemsOutput.Damage;
+    Model.Engines = SystemsOutput.Engines;
+    Model.AeroDevices = SystemsOutput.AeroDevices;
+    Model.Stations = LocalDiagnostics.Stations;
+    Model.SurfaceQueries = LocalDiagnostics.SurfaceQueries;
+    const FAircraftAirDataOutput& AirData = SystemsOutput.AirData;
+    const FAircraftAeroOutput& Aero = SystemsOutput.Aero;
+    const FAircraftInput& CtrlOut = SystemsOutput.ResultInput;
     const FAircraftInput PilotIn = RawAircraftInput;
-    const FGearResultOutput& GearOut = GetGearOutput();
+    const FAircraftGearOutput& GearOut = SystemsOutput.Gear;
+    const FAircraftGearDiagnostics& GearDiag = LocalDiagnostics.Gear;
     const USkeletalMeshComponent* TargetMesh = GetMesh();
     const FBodyInstance* BI = TargetMesh ? TargetMesh->GetBodyInstance() : nullptr;
 
@@ -229,20 +233,21 @@ FAircraftDiagnosticModel UAircraftComponent::BuildDiagnosticModel() const
     }
 
     // 1. Flight Dynamics
-    Model.Dynamics.AirData = FlightAero;
-    Model.Dynamics.AirspeedMps = FlightAero.TrueAirspeedMps;
-    Model.Dynamics.AirspeedKmh = FlightAero.TrueAirspeedMps * 3.6f;
-    Model.Dynamics.CalibratedAirspeedMps = FlightAero.CalibratedAirspeedMps;
-    Model.Dynamics.GroundSpeedMps = FlightAero.GroundSpeedMps;
-    Model.Dynamics.SideslipDegrees = FlightAero.SideslipAngle_Degrees;
-    Model.Dynamics.DynamicPressurePa = FlightAero.DynPressure;
-    Model.Dynamics.StaticPressurePa = FlightAero.StaticPressurePa;
-    Model.Dynamics.StaticTemperatureK = FlightAero.StaticTemperatureK;
-    Model.Dynamics.bAtmosphereOutOfRange = FlightAero.bAtmosphereOutOfRange;
-    Model.Dynamics.AltitudeM = FlightAero.Altitude_m;
-    Model.Dynamics.Mach = FlightAero.CurrentMach;
-    Model.Dynamics.AoADegrees = FlightAero.AoA_Degrees;
-    Model.Dynamics.GForceTotal = FlightAero.GForce_Total;
+    Model.Dynamics.AirData = AirData;
+    Model.Dynamics.Aero = Aero;
+    Model.Dynamics.AirspeedMps = AirData.TrueAirspeedMps;
+    Model.Dynamics.AirspeedKmh = AirData.TrueAirspeedMps * 3.6f;
+    Model.Dynamics.CalibratedAirspeedMps = AirData.CalibratedAirspeedMps;
+    Model.Dynamics.GroundSpeedMps = AirData.GroundSpeedMps;
+    Model.Dynamics.SideslipDegrees = Aero.SideslipDegrees;
+    Model.Dynamics.DynamicPressurePa = AirData.DynamicPressurePa;
+    Model.Dynamics.StaticPressurePa = AirData.StaticPressurePa;
+    Model.Dynamics.StaticTemperatureK = AirData.StaticTemperatureK;
+    Model.Dynamics.bAtmosphereOutOfRange = AirData.bAtmosphereOutOfRange;
+    Model.Dynamics.AltitudeM = AirData.AltitudeM;
+    Model.Dynamics.Mach = AirData.Mach;
+    Model.Dynamics.AoADegrees = Aero.AoADegrees;
+    Model.Dynamics.GForceTotal = Aero.GForceTotal;
     if (Model.SimulatedBody.bIsSimulatingPhysics)
     {
         const FQuat BodyOrientation = BI->GetUnrealWorldTransform().GetRotation();
@@ -256,37 +261,37 @@ FAircraftDiagnosticModel UAircraftComponent::BuildDiagnosticModel() const
         Model.Dynamics.BodyRollRateDegPerSec = FMath::RadiansToDegrees(BodyAngularVelocity.X);
         Model.Dynamics.BodyYawRateDegPerSec = FMath::RadiansToDegrees(BodyAngularVelocity.Z);
     }
-    Model.Dynamics.GroundYawDamperScale = FlightAero.GroundYawDamperScale;
-    Model.Dynamics.bIsStalled = FlightAero.bIsStalled;
-    Model.Dynamics.StallIntensity = FlightAero.StallIntensity;
+    Model.Dynamics.GroundYawDamperScale = Aero.GroundYawDamperScale;
+    Model.Dynamics.bIsStalled = Aero.bIsStalled;
+    Model.Dynamics.StallIntensity = Aero.StallIntensity;
 
     // 2. Pilot & Control Inputs
     Model.Inputs.RawControls = PilotIn;
     Model.Inputs.AppliedControls = CtrlOut;
-    Model.Inputs.EngineZeroThrottlePercent = PilotIn.EngineCommandInput[0].Throttle * 100.0f;
-    Model.Inputs.StickPitch = PilotIn.FlightControlInput.PitchInput;
-    Model.Inputs.StickRoll = PilotIn.FlightControlInput.RollInput;
-    Model.Inputs.RudderYaw = PilotIn.FlightControlInput.YawInput;
-    Model.Inputs.RawSteeringPercent = PilotIn.GroundControlInput.SteeringInput * 100.0f;
-    Model.Inputs.AppliedSteeringPercent = CtrlOut.GroundControlInput.SteeringInput * 100.0f;
-    Model.Inputs.RawLeftBrakePercent = PilotIn.GroundControlInput.LeftChannelBrake * 100.0f;
-    Model.Inputs.RawRightBrakePercent = PilotIn.GroundControlInput.RightChannelBrake * 100.0f;
-    Model.Inputs.AppliedLeftBrakePercent = CtrlOut.GroundControlInput.LeftChannelBrake * 100.0f;
-    Model.Inputs.AppliedRightBrakePercent = CtrlOut.GroundControlInput.RightChannelBrake * 100.0f;
-    Model.Inputs.bParkingBrakeEngaged = PilotIn.GroundControlInput.bParkingBrakeEngaged;
-    for (const auto& Engine : AircraftSystemsOutput.EngineOutputs)
+    Model.Inputs.EngineZeroThrottlePercent = PilotIn.Engines[0].Throttle * 100.0f;
+    Model.Inputs.StickPitch = PilotIn.Flight.Pitch;
+    Model.Inputs.StickRoll = PilotIn.Flight.Roll;
+    Model.Inputs.RudderYaw = PilotIn.Flight.Yaw;
+    Model.Inputs.RawSteeringPercent = PilotIn.Gear.Steering * 100.0f;
+    Model.Inputs.AppliedSteeringPercent = CtrlOut.Gear.Steering * 100.0f;
+    Model.Inputs.RawLeftBrakePercent = PilotIn.Gear.LeftBrake * 100.0f;
+    Model.Inputs.RawRightBrakePercent = PilotIn.Gear.RightBrake * 100.0f;
+    Model.Inputs.AppliedLeftBrakePercent = CtrlOut.Gear.LeftBrake * 100.0f;
+    Model.Inputs.AppliedRightBrakePercent = CtrlOut.Gear.RightBrake * 100.0f;
+    Model.Inputs.bParkingBrakeEngaged = PilotIn.Gear.bParkingBrake;
+    for (const auto& Engine : AircraftSystemsOutput.Engines)
     {
         Model.Inputs.bEngineRunning |= (Engine.StatusFlags & int32(EAircraftEngineStatus::Running)) != 0;
         Model.Inputs.bAfterburnerEngaged |= Engine.AppliedAugmentationFraction > 0.f;
     }
-    Model.Inputs.bGearRetracted = CtrlOut.GroundControlInput.bGearRetractionInput;
-    Model.Inputs.FlapPercent = CtrlOut.FlightControlInput.FlapInput * 100.0f;
+    Model.Inputs.bGearRetracted = CtrlOut.Gear.bGearRetracted;
+    Model.Inputs.FlapPercent = CtrlOut.Flight.Flaps * 100.0f;
 
     // 3. Gear Overview
     Model.Gear.bGearSystemEnabled = bEnableGearSystem;
     Model.Gear.bAnyWheelOnGround = GearOut.bAnyWheelOnGround;
     Model.Gear.NumWheelsOnGround = GearOut.NumWheelsOnGround;
-    Model.Gear.bGearRetracted = PilotIn.GroundControlInput.bGearRetractionInput;
+    Model.Gear.bGearRetracted = PilotIn.Gear.bGearRetracted;
     Model.Gear.GroundSupportRatio = GearOut.GroundSupportRatio;
     Model.Gear.EffectiveGravityMagnitude = GearOut.EffectiveGravityMagnitude;
     Model.Gear.AppliedSteeringPercent = GearOut.AppliedSteeringCommand * 100.0f;
@@ -310,38 +315,36 @@ FAircraftDiagnosticModel UAircraftComponent::BuildDiagnosticModel() const
         WheelDiag.SuspensionMaxRaiseCm = Setup.WheelConfig.SuspensionMaxRaise;
         WheelDiag.BrakeSide = Setup.WheelConfig.BrakeSide;
 
-        if (GearOut.Wheels.IsValidIndex(WheelIndex))
+        if (GearOut.Wheels.IsValidIndex(WheelIndex) && GearOut.Wheels[WheelIndex].bIsValid)
         {
-            const FWheelResultOutput& WheelOut = GearOut.Wheels[WheelIndex];
+            const FAircraftWheelOutput& WheelOut = GearOut.Wheels[WheelIndex];
             WheelDiag.bHasPhysicsOutput = true;
-            WheelDiag.PhysicsOutput = WheelOut;
+            WheelDiag.WheelOutput = WheelOut;
+            if (GearDiag.WheelTraces.IsValidIndex(WheelIndex))
+            {
+                WheelDiag.Trace = GearDiag.WheelTraces[WheelIndex];
+            }
             WheelDiag.bInContact = WheelOut.bInContact;
-            WheelDiag.SuspensionOffsetCm = WheelOut.SuspensionOffset;
+            WheelDiag.SuspensionOffsetCm = WheelOut.SuspensionOffsetCm;
+            WheelDiag.CompressionRatio = WheelOut.SuspensionCompression;
+            WheelDiag.WheelRPM = WheelOut.WheelRPM;
 
-            const FGearWheelOutput* AnimOut = SystemsOutput.GearWheelsOutput.IsValidIndex(WheelIndex)
-                ? &SystemsOutput.GearWheelsOutput[WheelIndex]
-                : nullptr;
-
-            WheelDiag.CompressionRatio = AnimOut ? AnimOut->SuspensionCompression : 0.0f;
-            WheelDiag.WheelRPM = AnimOut ? AnimOut->WheelRPM
-                : AircraftGearMath::AnimationWheelRPM(WheelOut.AngularVelocityRadPerSecond);
-
-            WheelDiag.bBottomed = (WheelOut.SuspensionOffset >= Setup.WheelConfig.SuspensionMaxRaise - 0.1f)
+            WheelDiag.bBottomed = (WheelOut.SuspensionOffsetCm >= Setup.WheelConfig.SuspensionMaxRaise - 0.1f)
                 || (WheelDiag.CompressionRatio >= 0.99f);
 
-            WheelDiag.SpringForceN = WheelOut.SpringForce;
-            WheelDiag.WheelLoadForceN = WheelOut.WheelLoadForce;
-            WheelDiag.SteeringSpeedScale = WheelOut.SteeringSpeedScale;
-            WheelDiag.SteeringTargetAngleDeg = WheelOut.SteeringTargetAngle;
-            WheelDiag.SteeringAngleDeg = WheelOut.SteeringAngle;
+            WheelDiag.SpringForceN = WheelOut.SpringForceN;
+            WheelDiag.WheelLoadForceN = WheelOut.WheelLoadForceN;
+            WheelDiag.SteeringSpeedScale = WheelDiag.Trace.SteeringSpeedScale;
+            WheelDiag.SteeringTargetAngleDeg = WheelDiag.Trace.SteeringTargetAngleDegrees;
+            WheelDiag.SteeringAngleDeg = WheelOut.SteeringAngleDegrees;
             WheelDiag.AppliedBrakePressure = WheelOut.AppliedBrakePressure;
             WheelDiag.AppliedBrakeTorqueNm = WheelOut.AppliedBrakeTorqueNm;
-            WheelDiag.SlipAngleDeg = WheelOut.SlipAngle;
+            WheelDiag.SlipAngleDeg = WheelOut.SlipAngleDegrees;
             WheelDiag.bIsSkidding = WheelOut.bIsSkidding;
             WheelDiag.bAntiSkidActive = WheelOut.bAntiSkidActive;
 
-            TotalSpringLoad += WheelOut.SpringForce;
-            TotalTireLoad += WheelOut.WheelLoadForce;
+            TotalSpringLoad += WheelOut.SpringForceN;
+            TotalTireLoad += WheelOut.WheelLoadForceN;
         }
 
         Model.Gear.Wheels.Add(WheelDiag);
@@ -349,7 +352,7 @@ FAircraftDiagnosticModel UAircraftComponent::BuildDiagnosticModel() const
 
     Model.Gear.TotalSpringLoadN = TotalSpringLoad;
     Model.Gear.TotalTireLoadN = TotalTireLoad;
-    const FAircraftMassBalanceOutput& MassOut = SystemsOutput.MassBalanceOutput;
+    const FAircraftMassBalanceOutput& MassOut = SystemsOutput.MassBalance;
     Model.Gear.TotalGravityLoadN = MassOut.TotalGravityLoad_N;
     Model.Gear.SuspensionLoadRatio = MassOut.TotalGravityLoad_N > 0.0f ? (TotalSpringLoad / MassOut.TotalGravityLoad_N) : 0.0f;
 
@@ -383,20 +386,20 @@ FString UAircraftComponent::BuildDiagnosticSnapshot() const
 
     FString Snapshot;
     Snapshot.Reserve(8192 + Model.Gear.Wheels.Num() * 1536
-        + Model.Engines.Num() * 1536 + Model.Surfaces.Num() * 256 + Model.Stations.Num() * 512
+        + Model.Engines.Num() * 1536 + Model.Control.Surfaces.Num() * 256 + Model.Stations.Num() * 512
         + Model.Damage.AppliedSeverity.Num() * 160);
     Snapshot.Appendf(TEXT("========== JETFLIGHT DIAGNOSTIC SNAPSHOT ==========\n"
         "Actor: %s | Component: %s | World Time: %.6f s | Frame: %llu\n"
         "Record counts: wheels=%d engines=%d surfaces=%d stations=%d damage_targets=%d"),
         *Model.ActorName, *Model.ComponentPath, Model.WorldTimeSeconds, Model.FrameCounter,
-        Model.Gear.Wheels.Num(), Model.Engines.Num(), Model.Surfaces.Num(), Model.Stations.Num(),
+        Model.Gear.Wheels.Num(), Model.Engines.Num(), Model.Control.Surfaces.Num(), Model.Stations.Num(),
         Model.Damage.AppliedSeverity.Num());
     // Read the immutable GT bake, not the mutable asset's current editor values.
     // Its revision can still be awaiting PT acknowledgement; label both revisions.
     if(CachedPhysicsConfiguration)
     {
         const auto& C=*CachedPhysicsConfiguration;
-        const auto& Applied=ResultAircraftInput;
+        const auto& Applied=AircraftSystemsOutput.ResultInput;
         Snapshot.Appendf(
             TEXT("\n[FLIGHT CONFIG] Asset: %s | Baked revision: %llu | Applied revision: %lld"
                  "\nLaw default/active: %s/%s | Requested: %s"
@@ -404,19 +407,19 @@ FString UAircraftComponent::BuildDiagnosticSnapshot() const
                  "\nDynamic stall: %d | Wake lag: %d | Alpha protection: %d | Auto trim: %d"
                  "\nApplied pitch/roll/yaw: %+.3f/%+.3f/%+.3f"),
             *GetPathNameSafe(FlightConfiguration),C.Revision,Model.AppliedConfigurationRevision,
-            *Model.ControlLaw.DefaultEntry.ToString(),*Model.ControlLaw.ActiveEntry.ToString(),*RequestedControlLaw.ToString(),
+            *Model.ControlLaw.Identity.DefaultEntry.ToString(),*Model.ControlLaw.Identity.ActiveEntry.ToString(),*RequestedControlLaw.ToString(),
             int32(C.Execution.bWind),int32(!C.Execution.bLumpedAero),int32(C.Execution.bSimpleSpool),
             int32(C.Fidelity.bInfiniteFuel),int32(C.MassBalance.Mode),
             int32(C.Aerodynamics.bEnableDynamicStall),int32(C.Aerodynamics.bEnableWakeLag),
             int32(C.Controls.bEnableAlphaProtection),int32(C.Controls.bEnableAutoTrim),
-            Applied.FlightControlInput.PitchInput,Applied.FlightControlInput.RollInput,Applied.FlightControlInput.YawInput);
+            Applied.Flight.Pitch,Applied.Flight.Roll,Applied.Flight.Yaw);
     }
     else
     {
         Snapshot.Append(TEXT("\n[FLIGHT CONFIG] No baked configuration; applied telemetry may be unavailable."));
     }
     Snapshot.Appendf(TEXT("\nControl law configured/active names: %s/%s"),
-        *Model.ControlLaw.DefaultEntry.ToString(),*Model.ControlLaw.ActiveEntry.ToString());
+        *Model.ControlLaw.Identity.DefaultEntry.ToString(),*Model.ControlLaw.Identity.ActiveEntry.ToString());
     const auto RateText=[&Model](float Rate){return Model.Dynamics.bHasBodyRates?
         FString::Printf(TEXT("%+.2f deg/s"),Rate):FString(TEXT("UNAVAILABLE"));};
     if(Model.Dynamics.bHasBodyRates)
@@ -424,7 +427,7 @@ FString UAircraftComponent::BuildDiagnosticSnapshot() const
             Model.Dynamics.BodyRollRateDegPerSec,Model.Dynamics.BodyPitchRateDegPerSec,Model.Dynamics.BodyYawRateDegPerSec);
     else Snapshot.Append(TEXT("\n[BODY RATES FRD_V1 GT ROOT] UNAVAILABLE"));
     Snapshot.Appendf(TEXT("\n[RETAINED PT RATE] r=%+.6f deg/s | latest envelope epoch=%llu step=%llu age=%.6f s (not rate-specific time)"),
-        Model.Dynamics.AirData.BodyYawRateDegreesPerSecond,Model.SimulationEpoch,Model.SimulationStep,Model.OutputAgeSeconds);
+        Model.Dynamics.Aero.BodyYawRateDegPerSec,Model.SimulationEpoch,Model.SimulationStep,Model.OutputAgeSeconds);
     Snapshot.Appendf(
         TEXT("\n[FLIGHT DYNAMICS]"
              "\nTAS: %.1f m/s (%.0f km/h) | Altitude: %.1f m | Mach: %.2f"
@@ -466,13 +469,14 @@ FString UAircraftComponent::BuildDiagnosticSnapshot() const
         Model.MassAndPhysics.ConfiguredCOM.X, Model.MassAndPhysics.ConfiguredCOM.Y, Model.MassAndPhysics.ConfiguredCOM.Z);
 
     Snapshot+=FString::Printf(TEXT("\nNATIVE LAW requested=%s active=%s fallback=%s provider=%s revision=%lld transition=%lld evaluations=%lld fault=%u rejection=%u latched=%d age=%.6f\n"),
-        *Model.ControlLaw.RequestedEntry.ToString(),*Model.ControlLaw.ActiveEntry.ToString(),*Model.ControlLaw.FallbackEntry.ToString(),
-        *Model.ControlLaw.ProviderId.ToString(),Model.ControlLaw.Revision,Model.ControlLaw.TransitionSequence,Model.ControlLaw.EvaluationCount,
-        uint8(Model.ControlLaw.Fault),uint8(Model.ControlLaw.LastRejection),Model.ControlLaw.bFaultLatched,Model.ControlLaw.CommandAgeSeconds);
+        *Model.ControlLaw.Identity.RequestedEntry.ToString(),*Model.ControlLaw.Identity.ActiveEntry.ToString(),*Model.ControlLaw.Identity.FallbackEntry.ToString(),
+        *Model.ControlLaw.Identity.ProviderId.ToString(),Model.ControlLaw.Identity.Revision,Model.ControlLaw.TransitionSequence,Model.ControlLaw.EvaluationCount,
+        uint8(Model.ControlLaw.Identity.Fault),uint8(Model.ControlLaw.Identity.LastRejection),Model.ControlLaw.bFaultLatched,Model.ControlLaw.CommandAgeSeconds);
     for(const auto& Channel:Model.ControlLaw.Diagnostics)
         Snapshot+=FString::Printf(TEXT("LAW CHANNEL %s valid=%d value=%.9g units=%s\n"),*Channel.Name.ToString(),Channel.bValid,Channel.Value,*Channel.Units.ToString());
-    AppendControlDiagnostics(Snapshot, TEXT("RAW CONTROLS"), Model.Inputs.RawControls);
-    AppendControlDiagnostics(Snapshot, TEXT("APPLIED CONTROLS"), Model.Inputs.AppliedControls);
+    const int32 DiagEngineCount = FMath::Max(int32(InstalledEngineCount), Model.Engines.Num());
+    AppendControlDiagnostics(Snapshot, TEXT("RAW CONTROLS"), Model.Inputs.RawControls, DiagEngineCount);
+    AppendControlDiagnostics(Snapshot, TEXT("APPLIED CONTROLS"), Model.Inputs.AppliedControls, DiagEngineCount);
 
     Snapshot.Appendf(
         TEXT("\n[LANDING GEAR OVERVIEW]"
@@ -518,22 +522,23 @@ FString UAircraftComponent::BuildDiagnosticSnapshot() const
             WheelDiag.AppliedBrakeTorqueNm, WheelDiag.SlipAngleDeg,
             WheelDiag.bIsSkidding ? TEXT("TRUE") : TEXT("FALSE"),
             WheelDiag.bAntiSkidActive ? TEXT("ACTIVE") : TEXT("INACTIVE"));
-        const FWheelResultOutput& Wheel = WheelDiag.PhysicsOutput;
+        const FAircraftWheelOutput& Wheel = WheelDiag.WheelOutput;
+        const FAircraftWheelTraceDiagnostic& Trace = WheelDiag.Trace;
         Snapshot.Appendf(TEXT("\nBrake force fallback: %d | Native/contact solve failed: %d"),
-            int32(Wheel.bBrakeFallbackActive), int32(Wheel.bBrakeSolveFailed));
+            int32(Trace.bBrakeFallbackActive), int32(Trace.bBrakeSolveFailed));
         Snapshot.Appendf(TEXT("\nRadius: %.3f cm | Rotation: %.3f deg | Angular velocity: %+.6f rad/s"
             " | Slipping/locked: %d/%d | Slip magnitude: %.4f %% | Skid magnitude: %.4f deg"
             "\nContact point world: X=%.6f Y=%.6f Z=%.6f cm | Hit location world: X=%.6f Y=%.6f Z=%.6f cm"
             "\nTrace start world: X=%.6f Y=%.6f Z=%.6f cm | Trace end world: X=%.6f Y=%.6f Z=%.6f cm"
             "\nHit normal: X=%.6f Y=%.6f Z=%.6f | Skid normal: X=%.6f Y=%.6f Z=%.6f"),
-            Wheel.WheelRadius, Wheel.RotationAngleDegrees, Wheel.AngularVelocityRadPerSecond,
-            int32(Wheel.bIsSlipping), int32(Wheel.bIsLocked), Wheel.SlipMagnitude, Wheel.SkidMagnitude,
-            Wheel.ContactPoint.X, Wheel.ContactPoint.Y, Wheel.ContactPoint.Z,
-            Wheel.HitLocation.X, Wheel.HitLocation.Y, Wheel.HitLocation.Z,
-            Wheel.TraceStart.X, Wheel.TraceStart.Y, Wheel.TraceStart.Z,
-            Wheel.TraceEnd.X, Wheel.TraceEnd.Y, Wheel.TraceEnd.Z,
-            Wheel.HitNormal.X, Wheel.HitNormal.Y, Wheel.HitNormal.Z,
-            Wheel.SkidNormal.X, Wheel.SkidNormal.Y, Wheel.SkidNormal.Z);
+            Wheel.WheelRadiusCm, Wheel.SpinAngleDegrees, Wheel.WheelRPM * (UE_PI / 30.0f),
+            int32(Wheel.bIsSlipping), int32(Wheel.bIsLocked), Wheel.SlipMagnitudePercent, Wheel.SkidMagnitudeDegrees,
+            Trace.ContactPoint.X, Trace.ContactPoint.Y, Trace.ContactPoint.Z,
+            Trace.HitLocation.X, Trace.HitLocation.Y, Trace.HitLocation.Z,
+            Trace.TraceStart.X, Trace.TraceStart.Y, Trace.TraceStart.Z,
+            Trace.TraceEnd.X, Trace.TraceEnd.Y, Trace.TraceEnd.Z,
+            Trace.HitNormal.X, Trace.HitNormal.Y, Trace.HitNormal.Z,
+            Trace.SkidNormal.X, Trace.SkidNormal.Y, Trace.SkidNormal.Z);
     }
 
     const FAircraftSimulatedBodyDiagnostic& Body = Model.SimulatedBody;
@@ -586,7 +591,7 @@ FString UAircraftComponent::BuildDiagnosticSnapshot() const
         Model.Dynamics.DynamicPressurePa, Model.Dynamics.StaticPressurePa,
         Model.Dynamics.StaticTemperatureK,
         Model.Dynamics.bAtmosphereOutOfRange ? TEXT("OUT OF RANGE") : TEXT("VALID"),
-        *Model.ControlLaw.ActiveEntry.ToString(),
+        *Model.ControlLaw.Identity.ActiveEntry.ToString(),
         *Model.Control.VirtualDemand.ToCompactString(), *Model.Control.AchievedVirtualControl.ToCompactString(),
         Model.Control.DemandedCStar, Model.Control.MeasuredCStar,
         Model.Control.MeasuredNormalLoadG, Model.Control.GroundControlBlend, Model.Control.StatusFlags,
@@ -606,7 +611,8 @@ FString UAircraftComponent::BuildDiagnosticSnapshot() const
         Model.Damage.DetachedEngineMask, Model.Damage.LostFuelTankMask,
         Model.Damage.LostLandingGearMask);
 
-    const FFlightAeroOutput& Air = Model.Dynamics.AirData;
+    const FAircraftAirDataOutput& Air = Model.Dynamics.AirData;
+    const FAircraftAeroOutput& AeroDetail = Model.Dynamics.Aero;
     Snapshot.Appendf(TEXT("\n[AIR DATA DETAIL] EAS: %.6f m/s | Density: %.6f kg/m^3 | Sound speed: %.6f m/s"
         " | Geopotential altitude: %.6f m | Resolved ground contact: %d"
         "\nG axial/lateral/longitudinal: %+.6f/%+.6f/%+.6f g"
@@ -615,9 +621,9 @@ FString UAircraftComponent::BuildDiagnosticSnapshot() const
         "\n[MASS DETAIL] Valid: 0x%X | Gravity: %.6f m/s^2 | Weight: %.6f N"
         "\n[DAMAGE DETAIL] Epoch/config: %lld/%lld | Severity/status counts: %d/%d"
         "\n[PUBLICATION] Simulation time: %.6f s | Station records: %d (retained local diagnostics; empty on remote clients)"),
-        Air.EquivalentAirspeedMps, Air.AirDensity, Air.SpeedOfSoundMps, Air.GeopotentialAltitudeM,
-        int32(Air.bHasGroundContact), Air.GForce_Axial, Air.GForce_Lateral, Air.GForce_Longitudinal,
-        *Model.ControlLaw.ActiveEntry.ToString(), Model.Control.TrackingIntegrator.X, Model.Control.TrackingIntegrator.Y,
+        Air.EquivalentAirspeedMps, Air.AirDensityKgM3, Air.SpeedOfSoundMps, Air.GeopotentialAltitudeM,
+        int32(AeroDetail.bHasGroundContact), AeroDetail.GForceAxial, AeroDetail.GForceLateral, AeroDetail.GForceLongitudinal,
+        *Model.ControlLaw.Identity.ActiveEntry.ToString(), Model.Control.TrackingIntegrator.X, Model.Control.TrackingIntegrator.Y,
         Model.Control.TrackingIntegrator.Z, Model.Control.CommandAgeSeconds, Model.Control.FCSTickCount,
         Model.Control.LawTransitionCounter, Model.MassAndPhysics.MassBalance.ValidFields,
         Model.MassAndPhysics.MassBalance.EffectiveGravity_mps2, Model.MassAndPhysics.MassBalance.TotalGravityLoad_N,
@@ -660,7 +666,7 @@ FString UAircraftComponent::BuildDiagnosticSnapshot() const
         Snapshot.Appendf(TEXT("\nNozzle supply/light-off ready: %s/%s"),(Engine.ValidFields&int32(EAircraftEngineTelemetryField::Nozzle))?(Engine.bNozzleSupplyAvailable?TEXT("AVAILABLE"):TEXT("UNAVAILABLE")):TEXT("UNAVAILABLE"),(Engine.ValidFields&int32(EAircraftEngineTelemetryField::Nozzle))?(Engine.bNozzleLightoffReady?TEXT("READY"):TEXT("BLOCKED")):TEXT("UNAVAILABLE"));
         Snapshot.Appendf(TEXT("\nReverser state: %s"), *EngineEnumText(Engine.ReverserState));
     }
-    for (const FAircraftSurfaceOutput& Surface : Model.Surfaces)
+    for (const FAircraftSurfaceOutput& Surface : Model.Control.Surfaces)
     {
         Snapshot.Appendf(
             TEXT("\n[SURFACE %d] Valid: 0x%X | Desired/achieved: %+.2f/%+.2f deg"
@@ -766,7 +772,7 @@ void UAircraftComponent::DisplayDebug(UCanvas* Canvas, const FDebugDisplayInfo& 
         DrawRow(TEXT("Parking Brake"), Model.Inputs.bParkingBrakeEngaged ? TEXT("SET") : TEXT("RELEASED"),
             Model.Inputs.bParkingBrakeEngaged ? SuccessColor : ValueColor);
         DrawRow(TEXT("Retained PT yaw / damper"), FString::Printf(TEXT("%+.2f deg/s / %.2f"),
-            Model.Dynamics.AirData.BodyYawRateDegreesPerSecond, Model.Dynamics.GroundYawDamperScale));
+            Model.Dynamics.Aero.BodyYawRateDegPerSec, Model.Dynamics.GroundYawDamperScale));
 
         // --- SYSTEMS ---
         DrawSection(TEXT("[ AIRCRAFT SYSTEMS ]"));
@@ -905,10 +911,10 @@ void UAircraftComponent::DisplayDebug(UCanvas* Canvas, const FDebugDisplayInfo& 
         DrawRow(TEXT("CAS / GS"), FString::Printf(TEXT("%.1f / %.1f m/s"), Model.Dynamics.CalibratedAirspeedMps, Model.Dynamics.GroundSpeedMps));
         DrawRow(TEXT("Static p / T"), Model.Dynamics.bAtmosphereOutOfRange ? TEXT("OUT OF RANGE") :
             FString::Printf(TEXT("%.0f Pa / %.1f K"), Model.Dynamics.StaticPressurePa, Model.Dynamics.StaticTemperatureK));
-        DrawRow(TEXT("Law / Flags"), FString::Printf(TEXT("%s / 0x%X"), *Model.ControlLaw.ActiveEntry.ToString(), Model.Control.StatusFlags));
-        DrawRow(TEXT("Requested / fallback"),FString::Printf(TEXT("%s / %s"),*Model.ControlLaw.RequestedEntry.ToString(),*Model.ControlLaw.FallbackEntry.ToString()));
-        DrawRow(TEXT("Law revision / evaluations"),FString::Printf(TEXT("%lld / %lld"),Model.ControlLaw.Revision,Model.ControlLaw.EvaluationCount));
-        DrawRow(TEXT("Law fault / rejection"),FString::Printf(TEXT("%u / %u%s"),uint8(Model.ControlLaw.Fault),uint8(Model.ControlLaw.LastRejection),Model.ControlLaw.bFaultLatched?TEXT(" LATCHED"):TEXT("")));
+        DrawRow(TEXT("Law / Flags"), FString::Printf(TEXT("%s / 0x%X"), *Model.ControlLaw.Identity.ActiveEntry.ToString(), Model.Control.StatusFlags));
+        DrawRow(TEXT("Requested / fallback"),FString::Printf(TEXT("%s / %s"),*Model.ControlLaw.Identity.RequestedEntry.ToString(),*Model.ControlLaw.Identity.FallbackEntry.ToString()));
+        DrawRow(TEXT("Law revision / evaluations"),FString::Printf(TEXT("%lld / %lld"),Model.ControlLaw.Identity.Revision,Model.ControlLaw.EvaluationCount));
+        DrawRow(TEXT("Law fault / rejection"),FString::Printf(TEXT("%u / %u%s"),uint8(Model.ControlLaw.Identity.Fault),uint8(Model.ControlLaw.Identity.LastRejection),Model.ControlLaw.bFaultLatched?TEXT(" LATCHED"):TEXT("")));
         for(const auto& Channel:Model.ControlLaw.Diagnostics)
             DrawRow(*Channel.Name.ToString(),Channel.bValid?FString::Printf(TEXT("%.6g %s"),Channel.Value,*Channel.Units.ToString()):TEXT("UNAVAILABLE"));
         DrawRow(TEXT("Trim R/P/Y"),FString::Printf(TEXT("%+.3f / %+.3f / %+.3f"),Model.Control.Trim.Roll.Position,Model.Control.Trim.Pitch.Position,Model.Control.Trim.Rudder.Position));
@@ -918,7 +924,7 @@ void UAircraftComponent::DisplayDebug(UCanvas* Canvas, const FDebugDisplayInfo& 
         DrawRow(TEXT("Damage loss"), Model.Damage.bValid ? FString::Printf(TEXT("S:%X C:%X E:%X"),
             Model.Damage.SeveredAeroStationMask, Model.Damage.LostControlSurfaceMask,
             Model.Damage.DetachedEngineMask) : TEXT("UNAVAILABLE"));
-        for (const FAircraftSurfaceOutput& Surface : Model.Surfaces)
+        for (const FAircraftSurfaceOutput& Surface : Model.Control.Surfaces)
         {
             DrawRow(*FString::Printf(TEXT("Surface %d (deg)"), Surface.SurfaceId),
                 FString::Printf(TEXT("%+.1f / %+.1f 0x%X"),
@@ -944,7 +950,7 @@ void UAircraftComponent::DisplayDebug(UCanvas* Canvas, const FDebugDisplayInfo& 
         {
             const FAircraftEngineOutput& Engine = Model.Engines[EngineIndex];
             DrawSection(*FString::Printf(TEXT("[ ENGINE %d : %s ]"), EngineIndex, *EngineEnumText(Engine.EngineType)));
-            DrawRow(TEXT("Pilot / command throttle"), FString::Printf(TEXT("%+.3f / %+.3f"), Model.Inputs.RawControls.EngineCommandInput[EngineIndex].Throttle, Model.Inputs.AppliedControls.EngineCommandInput[EngineIndex].Throttle));
+            DrawRow(TEXT("Pilot / command throttle"), FString::Printf(TEXT("%+.3f / %+.3f"), Model.Inputs.RawControls.Engines[EngineIndex].Throttle, Model.Inputs.AppliedControls.Engines[EngineIndex].Throttle));
             DrawRow(TEXT("Operating / AB"), EngineEnumText(Engine.OperatingState) + TEXT(" / ") + EngineEnumText(Engine.AfterburnerState));
             DrawRow(TEXT("Validity / Status mask"), FString::Printf(TEXT("0x%X / 0x%X"), Engine.ValidFields, Engine.StatusFlags));
             DrawRow(TEXT("Status"), EngineStatusText(Engine.StatusFlags));

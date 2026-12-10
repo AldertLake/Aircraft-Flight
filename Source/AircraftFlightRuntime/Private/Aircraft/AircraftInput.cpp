@@ -55,7 +55,7 @@ void UAircraftComponent::SetThrottleInput(float Throttle, int32 Index)
     ForEachSelectedEngine_GameThread(Index, CachedPhysicsConfiguration.Get(), [&](int32 EngineIndex)
     {
         EngineThrottleCommanded[EngineIndex] = true;
-        auto& Engine = RawAircraftInput.EngineCommandInput[EngineIndex];
+        auto& Engine = RawAircraftInput.Engines[EngineIndex];
         Engine.Throttle = Throttle;
         Engine = Engine.Sanitized();
     });
@@ -68,7 +68,7 @@ void UAircraftComponent::SetEngineAfterburner(float Afterburner, int32 Index)
     if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetEngineAfterburner(Afterburner, Index); return; }
     ForEachSelectedEngine_GameThread(Index, CachedPhysicsConfiguration.Get(), [&](int32 EngineIndex)
     {
-        auto& Engine = RawAircraftInput.EngineCommandInput[EngineIndex];
+        auto& Engine = RawAircraftInput.Engines[EngineIndex];
         Engine.AugmentationFraction = Afterburner;
         Engine = Engine.Sanitized();
     });
@@ -82,7 +82,7 @@ void UAircraftComponent::SetEnginePowerState(bool bStarter, bool bIgnition, bool
     ForEachSelectedEngine_GameThread(Index, CachedPhysicsConfiguration.Get(), [&](int32 EngineIndex)
     {
         EnginePowerStateCommanded[EngineIndex] = true;
-        auto& Engine = RawAircraftInput.EngineCommandInput[EngineIndex];
+        auto& Engine = RawAircraftInput.Engines[EngineIndex];
         Engine.bStarter = bStarter; Engine.bIgnition = bIgnition; Engine.bCutoff = bCutoff;
         Engine = Engine.Sanitized();
     });
@@ -95,7 +95,7 @@ void UAircraftComponent::SetThrustVector(float Pitch, float Yaw, int32 Index)
     if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetThrustVector(Pitch, Yaw, Index); return; }
     ForEachSelectedEngine_GameThread(Index, CachedPhysicsConfiguration.Get(), [&](int32 EngineIndex)
     {
-        auto& Engine = RawAircraftInput.EngineCommandInput[EngineIndex];
+        auto& Engine = RawAircraftInput.Engines[EngineIndex];
         Engine.ThrustVectorPitch = Pitch; Engine.ThrustVectorYaw = Yaw;
         Engine = Engine.Sanitized();
     });
@@ -108,7 +108,7 @@ void UAircraftComponent::SetEngineMixture(float Mixture, int32 Index)
     if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetEngineMixture(Mixture, Index); return; }
     ForEachSelectedEngine_GameThread(Index, CachedPhysicsConfiguration.Get(), [&](int32 EngineIndex)
     {
-        auto& Engine = RawAircraftInput.EngineCommandInput[EngineIndex];
+        auto& Engine = RawAircraftInput.Engines[EngineIndex];
         Engine.Mixture = Mixture;
         Engine = Engine.Sanitized();
     });
@@ -121,7 +121,7 @@ void UAircraftComponent::SetPropellerControl(int32 Index, float TargetRPM, float
     if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetPropellerControl(Index, TargetRPM, ManualPitch, bFeather); return; }
     ForEachSelectedEngine_GameThread(Index, CachedPhysicsConfiguration.Get(), [&](int32 EngineIndex)
     {
-        auto& Engine = RawAircraftInput.EngineCommandInput[EngineIndex];
+        auto& Engine = RawAircraftInput.Engines[EngineIndex];
         Engine.PropellerRPM = TargetRPM; Engine.PropellerPitch = ManualPitch; Engine.bFeather = bFeather;
         Engine = Engine.Sanitized();
     });
@@ -134,7 +134,7 @@ void UAircraftComponent::SetPropellerRPM(float TargetRPM, int32 Index)
     if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetPropellerRPM(TargetRPM, Index); return; }
     ForEachSelectedEngine_GameThread(Index, CachedPhysicsConfiguration.Get(), [&](int32 EngineIndex)
     {
-        auto& Engine = RawAircraftInput.EngineCommandInput[EngineIndex];
+        auto& Engine = RawAircraftInput.Engines[EngineIndex];
         Engine.PropellerRPM = TargetRPM;
         Engine = Engine.Sanitized();
     });
@@ -147,7 +147,7 @@ void UAircraftComponent::SetPropellerPitch(float ManualPitch, int32 Index)
     if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetPropellerPitch(ManualPitch, Index); return; }
     ForEachSelectedEngine_GameThread(Index, CachedPhysicsConfiguration.Get(), [&](int32 EngineIndex)
     {
-        auto& Engine = RawAircraftInput.EngineCommandInput[EngineIndex];
+        auto& Engine = RawAircraftInput.Engines[EngineIndex];
         Engine.PropellerPitch = ManualPitch;
         Engine = Engine.Sanitized();
     });
@@ -160,7 +160,7 @@ void UAircraftComponent::SetPropellerFeather(bool bFeather, int32 Index)
     if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetPropellerFeather(bFeather, Index); return; }
     ForEachSelectedEngine_GameThread(Index, CachedPhysicsConfiguration.Get(), [&](int32 EngineIndex)
     {
-        auto& Engine = RawAircraftInput.EngineCommandInput[EngineIndex];
+        auto& Engine = RawAircraftInput.Engines[EngineIndex];
         Engine.bFeather = bFeather;
         Engine = Engine.Sanitized();
     });
@@ -231,14 +231,14 @@ void UAircraftComponent::SetTankFeedValve(int32 TankIndex,bool bOpen)
     if(GetOwner() && !GetOwner()->HasAuthority()){Server_SetTankFeedValve(TankIndex,bOpen);return;}
     if(!IsConfiguredFuelTank_GameThread(TankIndex))return;
     const uint32 Bit=1u<<TankIndex;
-    if(bOpen)RawAircraftInput.FuelCommandInput.TankFeedOpenMask|=Bit;else RawAircraftInput.FuelCommandInput.TankFeedOpenMask&=~Bit;
+    if(bOpen)RawAircraftInput.Fuel.TankFeedOpenMask|=Bit;else RawAircraftInput.Fuel.TankFeedOpenMask&=~Bit;
 }
 void UAircraftComponent::Server_SetTankFeedValve_Implementation(int32 TankIndex,bool bOpen){SetTankFeedValve(TankIndex,bOpen);}
 
 void UAircraftComponent::SetCrossfeedValve(bool bOpen)
 {
     if(GetOwner() && !GetOwner()->HasAuthority()){Server_SetCrossfeedValve(bOpen);return;}
-    RawAircraftInput.FuelCommandInput.bCrossfeedOpen=bOpen;
+    RawAircraftInput.Fuel.bCrossfeedOpen=bOpen;
 }
 void UAircraftComponent::Server_SetCrossfeedValve_Implementation(bool bOpen){SetCrossfeedValve(bOpen);}
 
@@ -263,21 +263,21 @@ void UAircraftComponent::SetFuelTransfer(int32 SourceTankIndex,int32 DestTankInd
     {UE_LOG(LogTemp,Warning,TEXT("Fuel transfer rejected: no authored route %d -> %d."),SourceTankIndex,DestTankIndex);return;}
     if(!IsConfiguredFuelTank_GameThread(SourceTankIndex) || !IsConfiguredFuelTank_GameThread(DestTankIndex))return;
     const uint32 Bit=1u<<Route;
-    if(bActive)RawAircraftInput.FuelCommandInput.FuelTransferEnabledMask|=Bit;else RawAircraftInput.FuelCommandInput.FuelTransferEnabledMask&=~Bit;
+    if(bActive)RawAircraftInput.Fuel.FuelTransferEnabledMask|=Bit;else RawAircraftInput.Fuel.FuelTransferEnabledMask&=~Bit;
 }
 void UAircraftComponent::Server_SetFuelTransfer_Implementation(int32 SourceTankIndex,int32 DestTankIndex,bool bActive){SetFuelTransfer(SourceTankIndex,DestTankIndex,bActive);}
 
 void UAircraftComponent::SetFuelDump(bool bDumping)
 {
     if(GetOwner() && !GetOwner()->HasAuthority()){Server_SetFuelDump(bDumping);return;}
-    RawAircraftInput.FuelCommandInput.bFuelDumping=bDumping;
+    RawAircraftInput.Fuel.bFuelDumping=bDumping;
 }
 void UAircraftComponent::Server_SetFuelDump_Implementation(bool bDumping){SetFuelDump(bDumping);}
 
 void UAircraftComponent::SetPitchInput(float Pitch)
 {
     if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetPitchInput(Pitch); return; }
-    RawAircraftInput.FlightControlInput.PitchInput = FMath::IsFinite(Pitch) ? FMath::Clamp(Pitch, -1.0f, 1.0f) : 0.0f;
+    RawAircraftInput.Flight.Pitch = FMath::IsFinite(Pitch) ? FMath::Clamp(Pitch, -1.0f, 1.0f) : 0.0f;
 }
 void UAircraftComponent::Server_SetPitchInput_Implementation(float Pitch) { SetPitchInput(Pitch); }
 
@@ -285,7 +285,7 @@ void UAircraftComponent::Server_SetPitchInput_Implementation(float Pitch) { SetP
 void UAircraftComponent::SetRollInput(float Roll)
 {
     if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetRollInput(Roll); return; }
-    RawAircraftInput.FlightControlInput.RollInput = FMath::IsFinite(Roll) ? FMath::Clamp(Roll, -1.0f, 1.0f) : 0.0f;
+    RawAircraftInput.Flight.Roll = FMath::IsFinite(Roll) ? FMath::Clamp(Roll, -1.0f, 1.0f) : 0.0f;
 }
 void UAircraftComponent::Server_SetRollInput_Implementation(float Roll) { SetRollInput(Roll); }
 
@@ -293,7 +293,7 @@ void UAircraftComponent::Server_SetRollInput_Implementation(float Roll) { SetRol
 void UAircraftComponent::SetYawInput(float Yaw)
 {
     if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetYawInput(Yaw); return; }
-    RawAircraftInput.FlightControlInput.YawInput = FMath::IsFinite(Yaw) ? FMath::Clamp(Yaw, -1.0f, 1.0f) : 0.0f;
+    RawAircraftInput.Flight.Yaw = FMath::IsFinite(Yaw) ? FMath::Clamp(Yaw, -1.0f, 1.0f) : 0.0f;
 }
 void UAircraftComponent::Server_SetYawInput_Implementation(float Yaw) { SetYawInput(Yaw); }
 
@@ -302,8 +302,8 @@ void UAircraftComponent::SetWheelBrakeInput(float Brake, EGearBrakeSide Side)
     if (Side != EGearBrakeSide::Both && Side != EGearBrakeSide::Left && Side != EGearBrakeSide::Right) return;
     Brake = FMath::IsFinite(Brake) ? FMath::Clamp(Brake, 0.f, 1.f) : 0.f;
     if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetWheelBrakeInput(Brake, Side); return; }
-    if (Side != EGearBrakeSide::Right) RawAircraftInput.GroundControlInput.LeftChannelBrake = Brake;
-    if (Side != EGearBrakeSide::Left) RawAircraftInput.GroundControlInput.RightChannelBrake = Brake;
+    if (Side != EGearBrakeSide::Right) RawAircraftInput.Gear.LeftBrake = Brake;
+    if (Side != EGearBrakeSide::Left) RawAircraftInput.Gear.RightBrake = Brake;
 }
 void UAircraftComponent::Server_SetWheelBrakeInput_Implementation(float Brake, EGearBrakeSide Side)
 {
@@ -317,7 +317,7 @@ void UAircraftComponent::SetParkingBrakeInput(bool bEnabled)
         Server_SetParkingBrakeInput(bEnabled);
         return;
     }
-    RawAircraftInput.GroundControlInput.bParkingBrakeEngaged = bEnabled;
+    RawAircraftInput.Gear.bParkingBrake = bEnabled;
 }
 void UAircraftComponent::Server_SetParkingBrakeInput_Implementation(bool bEnabled)
 {
@@ -337,7 +337,7 @@ void UAircraftComponent::SetExternalGroundContact(bool bInGroundContact)
 void UAircraftComponent::SetFlapInput(float Flap)
 {
     if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetFlapInput(Flap); return; }
-    RawAircraftInput.FlightControlInput.FlapInput = FMath::IsFinite(Flap) ? FMath::Clamp(Flap, 0.0f, 1.0f) : 0.0f;
+    RawAircraftInput.Flight.Flaps = FMath::IsFinite(Flap) ? FMath::Clamp(Flap, 0.0f, 1.0f) : 0.0f;
 }
 void UAircraftComponent::Server_SetFlapInput_Implementation(float Flap) { SetFlapInput(Flap); }
 
@@ -345,7 +345,7 @@ void UAircraftComponent::Server_SetFlapInput_Implementation(float Flap) { SetFla
 void UAircraftComponent::SetAirBrakeInput(float AirBrake)
 {
     if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetAirBrakeInput(AirBrake); return; }
-    RawAircraftInput.FlightControlInput.AirBrakeInput = FMath::IsFinite(AirBrake) ? FMath::Clamp(AirBrake, 0.0f, 1.0f) : 0.0f;
+    RawAircraftInput.Flight.AirBrake = FMath::IsFinite(AirBrake) ? FMath::Clamp(AirBrake, 0.0f, 1.0f) : 0.0f;
 }
 void UAircraftComponent::Server_SetAirBrakeInput_Implementation(float AirBrake) { SetAirBrakeInput(AirBrake); }
 
@@ -354,7 +354,7 @@ void UAircraftComponent::Server_SetAirBrakeInput_Implementation(float AirBrake) 
 void UAircraftComponent::SetGearRetraction(bool bRetracted)
 {
     if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetGearRetraction(bRetracted); return; }
-    RawAircraftInput.GroundControlInput.bGearRetractionInput = bRetracted;
+    RawAircraftInput.Gear.bGearRetracted = bRetracted;
 }
 void UAircraftComponent::Server_SetGearRetraction_Implementation(bool bRetracted) { SetGearRetraction(bRetracted); }
 
@@ -363,7 +363,7 @@ void UAircraftComponent::SetSteeringInput(float Steering)
 {
     Steering = FMath::IsFinite(Steering) ? FMath::Clamp(Steering, -1.0f, 1.0f) : 0.0f;
     if (GetOwner() && !GetOwner()->HasAuthority()) { Server_SetSteeringInput(Steering); return; }
-    RawAircraftInput.GroundControlInput.SteeringInput = Steering;
+    RawAircraftInput.Gear.Steering = Steering;
 }
 void UAircraftComponent::Server_SetSteeringInput_Implementation(float Steering) { SetSteeringInput(Steering); }
 
@@ -385,13 +385,13 @@ bool UAircraftComponent::SubmitTrimCommand(EAircraftTrimAxis Axis,EAircraftTrimO
         return true;
     }
     if(!TrimLedger)TrimLedger=MakeShared<FAircraftTrimLedger>();
-    auto& Previous=RawAircraftInput.FlightControlInput.Trim.Axis(int32(Axis));
+    auto& Previous=RawAircraftInput.Flight.Trim.Axis(int32(Axis));
     const auto& Checkpoint=TrimLedger->Checkpoint;
     // Ownership retirement can stop a restored held rate while raw presentation still describes the old request.
     if(Checkpoint.bValid&&Checkpoint.State.Accepted.Axis(int32(Axis)).Sequence==Previous.Sequence&&
         Previous.Operation==EAircraftTrimOperation::Rate&&Checkpoint.State.Output.Axis(int32(Axis)).RateInput!=Previous.Value)
         Previous.Sequence=0;
-    const bool Accepted=TrimLedger->Enqueue(Axis,Operation,Value,RawAircraftInput.FlightControlInput.Trim);
+    const bool Accepted=TrimLedger->Enqueue(Axis,Operation,Value,RawAircraftInput.Flight.Trim);
     TrimTransportRejectedOperations=TrimLedger->Pending.RejectedOperations;
     return Accepted;
 }
@@ -412,7 +412,7 @@ bool UAircraftComponent::ResetTrim(EAircraftTrimAxis Axis){return SubmitTrimComm
 void UAircraftComponent::StopAllTrimInputs()
 {
     // Stop held rate intent only; an absolute wheel target is allowed to finish normal travel.
-    const auto Latest=(GetOwner()&&!GetOwner()->HasAuthority())?LastSubmittedTrim:RawAircraftInput.FlightControlInput.Trim;
+    const auto Latest=(GetOwner()&&!GetOwner()->HasAuthority())?LastSubmittedTrim:RawAircraftInput.Flight.Trim;
     for(int32 I=0;I<3;++I)if(Latest.Axis(I).Operation==EAircraftTrimOperation::Rate&&Latest.Axis(I).Value!=0)
         SetTrimRate(EAircraftTrimAxis(I),0);
 }

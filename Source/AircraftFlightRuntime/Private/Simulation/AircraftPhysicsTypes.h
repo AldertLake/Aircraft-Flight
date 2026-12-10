@@ -8,7 +8,7 @@
 #include "Atmosphere/AircraftAtmosphereConstants.h"
 #include "CoreMinimal.h"
 #include "Common/AircraftFlightEnums.h"
-#include "Common/AircraftDataTypes.h"
+#include "Common/AircraftInputTypes.h"
 #include "Diagnostics/AircraftTelemetry.h"
 #include "Propulsion/AircraftEngineNozzleTypes.h"
 #include "Damage/AircraftDamageTypes.h"
@@ -801,7 +801,7 @@ struct FAircraftPhysicsState : public FAircraftBuiltInControlState
     bool bUsesArcadeControl=false;
     FAircraftDamageState Damage;
     FAircraftOverspeedDamageRequest OverspeedDamage;
-    FAircraftOverspeedOutput Overspeed;
+    FAircraftSafetyOutput Safety;
     double OverspeedBuffetPhase=0;
     float StallIntensity=0, BuffetRollPhase=0, BuffetPitchPhase=0;
     FAircraftEngineState Engines[AircraftLimits::MaxEngines];
@@ -912,7 +912,42 @@ struct FAircraftEventCommands
     FAircraftDamageCommands Damage;
     void Reset() { Damage.Reset(); }
 };
-struct FAircraftDamagePhysicsOutput
+struct FAircraftControlSystemPhysicsPacket
+{
+    FAircraftTrimOutput Trim;
+    bool bUsesArcadeLoads=false;
+    FVector VirtualDemand=FVector::ZeroVector;
+    FVector AchievedVirtualControl=FVector::ZeroVector;
+    FVector TrackingIntegrator=FVector::ZeroVector;
+    float MeasuredNormalLoadG=0.f;
+    float MeasuredCStar=0.f;
+    float DemandedCStar=0.f;
+    float GroundControlBlend=0.f;
+    float CommandAgeSeconds=0.f;
+    int32 StatusFlags=0;
+    int32 FCSTickCount=0;
+    int32 LawTransitionCounter=0;
+};
+struct FAircraftMassBalancePhysicsPacket
+{
+    int32 ValidFields=0;
+    float TotalMassKg=0.f;
+    float SimulatedMassKg=0.f;
+    float FuelMassKg=0.f;
+    uint8 TankCount=0;
+    float TankFuelKg[AircraftLimits::MaxTanks]{};
+    FVector CenterOfMassDatum_m=FVector::ZeroVector;
+    FVector CenterOfMassLocal_cm=FVector::ZeroVector;
+    FVector PrincipalInertia_kgm2=FVector::ZeroVector;
+    FVector InertiaOffDiagonal_kgm2=FVector::ZeroVector;
+    FQuat PrincipalOrientation=FQuat::Identity;
+    float EffectiveGravity_mps2=9.80665f;
+    float TotalGravityLoad_N=0.f;
+    float LeakedFuelKg=0.f;
+    float DetachedFuelKg=0.f;
+    bool bMassApplicationFault=false;
+};
+struct FAircraftDamagePhysicsPacket
 {
     bool bValid=false;
     int32 SeveredAeroStationMask=0, LostControlSurfaceMask=0, DetachedEngineMask=0, LostFuelTankMask=0, LostLandingGearMask=0;
@@ -921,47 +956,58 @@ struct FAircraftDamagePhysicsOutput
     float AppliedSeverity[AircraftLimits::MaxDamageTargets]{};
     uint8 AppliedStatus[AircraftLimits::MaxDamageTargets]{};
 };
-struct FAircraftSystemsPhysicsOutput
+struct FAircraftFlightPhysicsPacket
 {
-    FFlightAeroOutput FlightAeroOutput;
+    FAircraftSafetyOutput Safety;
+    FAircraftAirDataOutput AirData;
+    FAircraftAeroOutput Aero;
     uint8 EngineCount=0, SurfaceCount=0, AeroDeviceCount=0;
     FAircraftAeroDeviceOutput AeroDevices[AircraftLimits::MaxAeroDevices];
     FAircraftEngineOutput Engines[AircraftLimits::MaxEngines];
     FAircraftSurfaceOutput Surfaces[AircraftLimits::MaxActuators];
-    FAircraftControlSystemOutput Controls;
-    FAircraftMassBalanceOutput MassBalance;
-    FAircraftDamagePhysicsOutput Damage;
+    FAircraftControlSystemPhysicsPacket Controls;
+    FAircraftMassBalancePhysicsPacket MassBalance;
+    FAircraftDamagePhysicsPacket Damage;
     FAircraftAeroDiagnostics AeroDiagnostics;
     FAircraftSurfaceQueryDiagnostics SurfaceQueries;
-    FAircraftOverspeedOutput Overspeed;
-    void Reset() { FlightAeroOutput={};EngineCount=SurfaceCount=AeroDeviceCount=0;Controls={};MassBalance={};Damage={};AeroDiagnostics={};SurfaceQueries={};Overspeed={}; }
+    void Reset() { Safety={};AirData={};Aero={};EngineCount=SurfaceCount=AeroDeviceCount=0;Controls={};MassBalance={};Damage={};AeroDiagnostics={};SurfaceQueries={}; }
 };
-struct FGearPhysicsOutputPacket
+struct FAircraftGearPhysicsPacket
 {
     uint8 WheelCount=0;
-    FWheelResultOutput Wheels[AircraftLimits::MaxGearWheels];
+    FAircraftWheelPhysicsPacket Wheels[AircraftLimits::MaxGearWheels];
     bool bAnyWheelOnGround=false;
+    uint16 WheelContactMask=0;
     float GroundSupportRatio=0;
     bool bSprungLoadEquilibriumValid=false;
     int32 NumWheelsOnGround=0;
     float AppliedSteeringCommand=0, AppliedLeftBrakePressure=0, AppliedRightBrakePressure=0;
     bool bParkingBrakeCommand=false;
     float EffectiveGravityMagnitude=9.80665f;
-    void Reset() { WheelCount=0; bAnyWheelOnGround=false; GroundSupportRatio=0; bSprungLoadEquilibriumValid=false; NumWheelsOnGround=0; AppliedSteeringCommand=AppliedLeftBrakePressure=AppliedRightBrakePressure=0; bParkingBrakeCommand=false; EffectiveGravityMagnitude=9.80665f; }
+    void Reset() { WheelCount=0; bAnyWheelOnGround=false; WheelContactMask=0; GroundSupportRatio=0; bSprungLoadEquilibriumValid=false; NumWheelsOnGround=0; AppliedSteeringCommand=AppliedLeftBrakePressure=AppliedRightBrakePressure=0; bParkingBrakeCommand=false; EffectiveGravityMagnitude=9.80665f; }
 };
 static_assert(std::is_trivially_copyable_v<FAircraftInput>);
-static_assert(std::is_trivially_copyable_v<FFlightControlInput>);
+static_assert(std::is_trivially_copyable_v<FAircraftFlightInput>);
 static_assert(std::is_trivially_copyable_v<FAircraftTrimState>);
 static_assert(std::is_trivially_copyable_v<FAircraftTrimCheckpoint>);
-static_assert(std::is_trivially_copyable_v<FEngineCommandInput>);
-static_assert(std::is_trivially_copyable_v<FGroundControlInput>);
-static_assert(std::is_trivially_copyable_v<FFuelCommandInput>);
+static_assert(std::is_trivially_copyable_v<FAircraftEngineInput>);
+static_assert(std::is_trivially_copyable_v<FAircraftGearInput>);
+static_assert(std::is_trivially_copyable_v<FAircraftFuelInput>);
 static_assert(sizeof(FAircraftPhysicsConfig)<=256*1024, "Snapshot exceeds the reviewed 256 KiB budget");
 static_assert(std::is_trivially_copyable_v<FAircraftPhysicsConfig>);
 static_assert(std::is_trivially_copyable_v<FAircraftPhysicsState>);
-static_assert(std::is_trivially_copyable_v<FAircraftMassBalanceOutput>);
-static_assert(std::is_trivially_copyable_v<FAircraftSystemsPhysicsOutput>);
-static_assert(std::is_trivially_copyable_v<FGearPhysicsOutputPacket>);
+static_assert(std::is_trivially_copyable_v<FAircraftSafetyOutput>);
+static_assert(std::is_trivially_copyable_v<FAircraftAirDataOutput>);
+static_assert(std::is_trivially_copyable_v<FAircraftAeroOutput>);
+static_assert(std::is_trivially_copyable_v<FAircraftEngineOutput>);
+static_assert(std::is_trivially_copyable_v<FAircraftSurfaceOutput>);
+static_assert(std::is_trivially_copyable_v<FAircraftAeroDeviceOutput>);
+static_assert(std::is_trivially_copyable_v<FAircraftControlSystemPhysicsPacket>);
+static_assert(std::is_trivially_copyable_v<FAircraftMassBalancePhysicsPacket>);
+static_assert(std::is_trivially_copyable_v<FAircraftDamagePhysicsPacket>);
+static_assert(std::is_trivially_copyable_v<FAircraftFlightPhysicsPacket>);
+static_assert(std::is_trivially_copyable_v<FAircraftWheelPhysicsPacket>);
+static_assert(std::is_trivially_copyable_v<FAircraftGearPhysicsPacket>);
 static_assert(std::is_trivially_copyable_v<FAircraftWheelPhysicsConfig>);
 static_assert(std::is_trivially_copyable_v<FGearWheelRuntimeState>);
 
