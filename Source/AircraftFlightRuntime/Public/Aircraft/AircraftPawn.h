@@ -45,14 +45,6 @@ public:
     UFUNCTION(BlueprintCallable, Category = "Aircraft|Assistance")
     void SetAssistedInput(float InputX, float InputY);
 
-    /** Returns current 3D world space position of the virtual target point being chased. */
-    UFUNCTION(BlueprintPure, Category = "Aircraft|Assistance")
-    FVector GetVirtualTargetLocation() const;
-
-    /** Returns current unit direction vector in world space from aircraft to the virtual target. */
-    UFUNCTION(BlueprintPure, Category = "Aircraft|Assistance")
-    FVector GetVirtualTargetDirection() const;
-
     /** Adds delta movement to the virtual target point (e.g. mouse look delta in Enhanced Input). */
     UFUNCTION(BlueprintCallable, Category = "Aircraft|Assistance")
     void AddAssistedInput(float DeltaX, float DeltaY);
@@ -81,33 +73,17 @@ public:
     UFUNCTION(BlueprintCallable, Category = "Aircraft|Assistance")
     void SetAssistanceEnabled(bool bEnabled);
 
-    /** Returns true if flight assistance is currently enabled. */
-    UFUNCTION(BlueprintPure, Category = "Aircraft|Assistance")
-    bool IsAssistanceEnabled() const;
-
     /** Enables or disables assistance control over pitch (elevator). */
     UFUNCTION(BlueprintCallable, Category = "Aircraft|Assistance")
     void SetPitchControlEnabled(bool bEnabled);
-
-    /** Returns true if pitch assistance is enabled. */
-    UFUNCTION(BlueprintPure, Category = "Aircraft|Assistance")
-    bool IsPitchControlEnabled() const;
 
     /** Enables or disables assistance control over roll (ailerons). */
     UFUNCTION(BlueprintCallable, Category = "Aircraft|Assistance")
     void SetRollControlEnabled(bool bEnabled);
 
-    /** Returns true if roll assistance is enabled. */
-    UFUNCTION(BlueprintPure, Category = "Aircraft|Assistance")
-    bool IsRollControlEnabled() const;
-
     /** Enables or disables assistance control over yaw (rudder). */
     UFUNCTION(BlueprintCallable, Category = "Aircraft|Assistance")
     void SetYawControlEnabled(bool bEnabled);
-
-    /** Returns true if yaw assistance is enabled. */
-    UFUNCTION(BlueprintPure, Category = "Aircraft|Assistance")
-    bool IsYawControlEnabled() const;
 
     /** Sets pitch input [-1, 1]. Informs assistance for manual override if enabled, else dispatches directly. */
     UFUNCTION(BlueprintCallable, Category = "Aircraft|Input")

@@ -311,16 +311,6 @@ public:
     UFUNCTION(BlueprintPure, Category = "Aircraft|Input")
     bool GetEngineInput(int32 EngineIndex, FAircraftEngineInput& OutEngineInput) const;
 
-    /** Copies all eight raw engine input slots, including pending commands before configuration.
-     *  GetInstalledEngineCount() identifies installed engines. Allocates the returned array; prefer GetEngineInput(Index) for per-tick Blueprint graphs. */
-    UFUNCTION(BlueprintPure, Category = "Aircraft|Input")
-    TArray<FAircraftEngineInput> GetEngineInputs() const
-    {
-        TArray<FAircraftEngineInput> Commands;
-        Commands.Append(RawAircraftInput.Engines, UE_ARRAY_COUNT(RawAircraftInput.Engines));
-        return Commands;
-    }
-
     /** Raw held fuel switch state before physics processing. */
     UFUNCTION(BlueprintPure, Category = "Aircraft|Input")
     const FAircraftFuelInput& GetFuelInput() const { return RawAircraftInput.Fuel; }

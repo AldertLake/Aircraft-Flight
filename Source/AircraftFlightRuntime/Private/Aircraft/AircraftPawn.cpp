@@ -92,16 +92,6 @@ void AAircraftPawn::ResetAssistedTarget()
     }
 }
 
-FVector AAircraftPawn::GetVirtualTargetLocation() const
-{
-    return FlightAssistanceComponent ? FlightAssistanceComponent->GetVirtualTargetLocation() : (AircraftMesh ? AircraftMesh->GetComponentLocation() + AircraftMesh->GetForwardVector() * 50000.0f : GetActorLocation() + GetActorForwardVector() * 50000.0f);
-}
-
-FVector AAircraftPawn::GetVirtualTargetDirection() const
-{
-    return FlightAssistanceComponent ? FlightAssistanceComponent->GetVirtualTargetDirection() : (AircraftMesh ? AircraftMesh->GetForwardVector() : GetActorForwardVector());
-}
-
 void AAircraftPawn::SetAimDirection(FVector WorldDirection)
 {
     if (FlightAssistanceComponent)
@@ -134,22 +124,12 @@ void AAircraftPawn::SetAssistanceEnabled(bool bEnabled)
     }
 }
 
-bool AAircraftPawn::IsAssistanceEnabled() const
-{
-    return FlightAssistanceComponent && FlightAssistanceComponent->IsAssistanceEnabled();
-}
-
 void AAircraftPawn::SetPitchControlEnabled(bool bEnabled)
 {
     if (FlightAssistanceComponent)
     {
         FlightAssistanceComponent->SetPitchControlEnabled(bEnabled);
     }
-}
-
-bool AAircraftPawn::IsPitchControlEnabled() const
-{
-    return FlightAssistanceComponent && FlightAssistanceComponent->IsPitchControlEnabled();
 }
 
 void AAircraftPawn::SetRollControlEnabled(bool bEnabled)
@@ -160,22 +140,12 @@ void AAircraftPawn::SetRollControlEnabled(bool bEnabled)
     }
 }
 
-bool AAircraftPawn::IsRollControlEnabled() const
-{
-    return FlightAssistanceComponent && FlightAssistanceComponent->IsRollControlEnabled();
-}
-
 void AAircraftPawn::SetYawControlEnabled(bool bEnabled)
 {
     if (FlightAssistanceComponent)
     {
         FlightAssistanceComponent->SetYawControlEnabled(bEnabled);
     }
-}
-
-bool AAircraftPawn::IsYawControlEnabled() const
-{
-    return FlightAssistanceComponent && FlightAssistanceComponent->IsYawControlEnabled();
 }
 
 void AAircraftPawn::SetPitchInput(float Pitch)
